@@ -1,6 +1,6 @@
 #include "std.ex"
 
-[Main]
+[Main2]
 
 global Start() i32 {
     // 1. Testando math

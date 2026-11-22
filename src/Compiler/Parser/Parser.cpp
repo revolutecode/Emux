@@ -981,6 +981,42 @@ void Parser::ParseStruct(
         return;
     }
 
+    // Replacement (ideia 2): 'struct Derived : Base { ... }'
+    // O ':' e seguido do nome qualificado (simples ou 'Escopo::Nome') da
+    // struct base. Funcoes de replacement nunca sao inline; o layout concreto
+    // e calculado pela semantica (hierarquia sem vtable, Zero Runtime Bloat).
+    std::optional<Token> baseName;
+    if (Match(TokenType::Colon))
+    {
+        SkipNewLines();
+        // Aceita 'Base' ou 'Escopo::Base' (duas leituras de Identifier com '::')
+        const OptionalToken baseFirst = Consume(TokenType::Identifier,
+            "Expected base struct name after ':'.");
+        if (!baseFirst)
+        {
+            Synchronize();
+            return;
+        }
+        Token baseToken = baseFirst->get();
+        // Se vier '::Ident' e um qualificador de modulo ('Escopo::Nome'),
+        // consume os dois ':' e o sufixo (mesmo mecanismo de ParseTypeToken).
+        if (Check(TokenType::Colon) && Peek(1).Type == TokenType::Colon)
+        {
+            Advance(); // consume primeiro ':'
+            Advance(); // consume segundo ':'
+            const OptionalToken baseSuffix = Consume(TokenType::Identifier,
+                "Expected struct name after '::'.");
+            if (!baseSuffix)
+            {
+                Synchronize();
+                return;
+            }
+            baseToken.Text = baseToken.Text + "::" + baseSuffix->get().Text;
+        }
+        baseName = baseToken;
+        SkipNewLines();
+    }
+
     if (!Consume(TokenType::LeftBrace, "Expected '{' after the struct name."))
     {
         Synchronize();
@@ -1055,6 +1091,7 @@ void Parser::ParseStruct(
     auto structNode = std::make_unique<StructNode>(scopedToken.Location);
     structNode->Name = scopedToken;
     structNode->Fields = std::move(fields);
+    structNode->BaseName = baseName;
     structNode->IsExported = exported;
     // So os atributos explicitos definem o layout/restricao da struct, como no
     // 'using'; os do escopo nao devem alterar o tipo de todas as structs.

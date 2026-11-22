@@ -1,8 +1,4 @@
-#include "io.ex"
-
 [Main]
-
-//[[const]] global text : B13 = "Hello, World"
 
 global Start() u8 {
 
@@ -17,5 +13,5 @@ global Start() u8 {
   std::println_int(i)
   std::println_int(i2)
   
-  return 0
+  return Main2::Start() - 42
 }

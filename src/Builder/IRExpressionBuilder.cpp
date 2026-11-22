@@ -974,9 +974,17 @@ ExprResult BuildFunctionCall(FunctionCallNode& node, IRContext& ctx)
 
         // Struct por valor: GetValue devolve o endereco da regiao; passa os
         // bytes crus como carrier inteiro (o callee fica com uma copia propria).
+        // Replacement (ideia 2): se a funcao espera uma struct base, carrega
+        // apenas o carrier da struct esperada pelo callee.
         if (argNode && IsStructValue(argNode->EvaluatedType))
         {
-            arg = LoadStructCarrier(arg.Val, argNode->EvaluatedType, ctx);
+            Type structType = argNode->EvaluatedType;
+            if (signature && i < signature->ParameterTypes.size() &&
+                IsStructValue(signature->ParameterTypes[i]))
+            {
+                structType = signature->ParameterTypes[i];
+            }
+            arg = LoadStructCarrier(arg.Val, structType, ctx);
         }
         else if (signature && i < signature->ParameterTypes.size())
         {
@@ -1345,7 +1353,12 @@ ExprResult GetAddress(Node& node, IRContext& ctx)
     if (node.GetType() == NodeType::MemberAccess)
     {
         auto& member = static_cast<MemberAccessNode&>(node);
-        ExprResult baseAddr = GetAddress(*member.Children[0], ctx);
+        // Se o receptor do membro e um ponteiro (ex.: 'p.x' com p : Base*),
+        // o valor de p ja e o endereco da struct; senao (ex.: 's.x' com s : Base),
+        // obtemos o endereco da variavel local/global.
+        ExprResult baseAddr = member.Children[0]->EvaluatedType.IsPointer()
+            ? GetValue(*member.Children[0], ctx)
+            : GetAddress(*member.Children[0], ctx);
 
         if (member.FieldOffsetBytes != 0)
         {

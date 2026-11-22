@@ -24,14 +24,6 @@ Todas as ideias respeitam a política Zero Runtime Bloat do README: verificaçã
 em comptime sempre que possível e nenhum runtime oculto nem verificação de
 limites em execução.
 
-2. Replacement: hierarquia sem vtable
-   Base e derivado partilham o início da memória: Derived ocupa o mesmo
-   endereço que Base e as funções de Base continuam válidas sobre a região de
-   Derived. Chamar funções de Base ou de Derived sobre esse endereço produz o
-   mesmo resultado. Funções de replacement nunca são inline. O layout concreto
-   (offsets e prefixo comum) será definido sobre as structs (já implementadas;
-   ver docs/TypesAndMemory.md §3).
-
 5. Diagnósticos configuráveis e [[control]]
    - Erros e avisos podem ser ligados/desligados por atributo, por exemplo
      exigir que uma função não declare locais ou que use sempre ';'.
@@ -85,10 +77,10 @@ limites em execução.
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-8 (ELF), 2 (replacement), 5 (diagnósticos configuráveis).
-As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4) e as
-propriedades/atributos uniformes (antiga ideia 1) já estão implementadas e
-documentadas em docs/, pelo que as dependências de 2 estão satisfeitas.
+8 (ELF), 5 (diagnósticos configuráveis).
+As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4), as
+propriedades/atributos uniformes (antiga ideia 1) e o replacement de structs (antiga ideia 2)
+já estão implementadas e documentadas em docs/.
 As ideias 6 e 7 são transversais e avançam à medida que os itens acima entram.
 
 === Ideias deprecadas ===

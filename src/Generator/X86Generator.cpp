@@ -802,6 +802,16 @@ void X86Generator::StoreScalarAt(const std::string& mem, std::uint32_t bytes,
         return;
     }
 
+    if (bytes == 3)
+    {
+        out << "    mov word " << mem << ", " << RegName(reg, 16) << '\n';
+        const std::string scratch = ScratchOf(reg);
+        out << "    mov " << scratch << ", " << reg << '\n';
+        out << "    shr " << scratch << ", 16\n";
+        out << "    mov byte " << AddMemOffset(mem, 2) << ", " << RegName(scratch, 8) << '\n';
+        return;
+    }
+
     if (bytes == 2)
     {
         out << "    mov word " << mem << ", " << RegName(reg, 16) << '\n';

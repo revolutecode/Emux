@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include <Emux/Compiler/AST/Node.hpp>
@@ -22,6 +23,9 @@ struct StructFieldDecl
 // [[packed]] struct Nome { x:u24, y:u8 }. Name e a chave canonica
 // 'escopo::nome'; os atributos da struct (packed/align/unrestrict) ficam em
 // Attrs. A semantica calcula o layout e regista o tipo nominal.
+// Replacement: 'struct Derived : Base { ... }' armazena o nome base em
+// BaseName. Se presente, a semantica prefixa os campos de Base antes dos
+// campos proprios de Derived (hierarquia sem vtable, Zero Runtime Bloat).
 class StructNode final : public Node
 {
 public:
@@ -33,6 +37,10 @@ public:
     }
 
     std::vector<StructFieldDecl> Fields;
+
+    // 'struct Derived : Base': nome da struct base, sem qualificador de escopo
+    // resolvido ainda (pode ser 'Base' ou 'Scope::Base'). Vazio se nao houver.
+    std::optional<Token> BaseName;
 
     // 'global struct' (ou struct sem keyword) e exportada entre modulos;
     // 'local struct' e privada ao modulo. Decidido pelo despacho de seccao.

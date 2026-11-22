@@ -35,6 +35,10 @@ struct StructInfo
     bool Unrestricted = false;
     // 'local struct': privada ao modulo, nao propagada entre modulos.
     bool IsExported = true;
+    // Replacement (ideia 2): chave canonica da struct base, vazia se nao houver.
+    // Os campos de Base aparecem prefixados em Fields com os seus offsets originais
+    // (zero Runtime Bloat: hierarquia sem vtable, sem ponteiro oculto).
+    std::string BaseName;
 };
 
 }

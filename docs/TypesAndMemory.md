@@ -133,6 +133,31 @@ struct Teste {
 - A cópia de structs (`local t : Teste = s`, `a = b`) copia o bloco de memória
   byte a byte; o inicializador de uma `local` sem valor zero-a a região.
 
+### Replacement (hierarquia sem vtable)
+
+Emux suporta composição e hierarquia de structs sem vtable nem ponteiros ocultos (`vptr`), cumprindo estritamente a política **Zero Runtime Bloat**. A relação declara-se com `struct Derivada : Base { .. }`:
+
+```emux
+[[packed]]
+struct Base {
+    x : u8,
+    y : u8
+}
+
+[[packed]]
+struct Derived : Base {
+    z : u8
+}
+```
+
+- **Layout e partilha de prefixo**: `Derived` partilha exatamente o início da memória com `Base`. Todos os campos de `Base` ocupam os seus offsets originais (`0 .. Base.SizeBytes - 1`) na região de `Derived`, e os novos campos de `Derived` começam a partir de `Base.SizeBytes` (respeitando alinhamentos). Chamar funções de `Base` ou de `Derived` sobre esse endereço produz o mesmo resultado.
+- **Acesso direto a membros**: Uma instância de `Derived` acede diretamente a todos os campos da base e aos seus próprios (`d.x`, `d.y`, `d.z`).
+- **Atribuição e fatiamento (slice copy)**: `local b : Base = d` copia apenas a fatia inicial (`Base.SizeBytes` bytes) de `Derived` para a variável `Base`, sem erro de tamanho e sem aliasing.
+- **Passagem por valor**: Funções que esperam `Base` por valor aceitam `Derived` (`SumBase(d)`). O compilador carrega o carrier com a largura exata da `Base` esperada pela função, passando uma cópia limpa do prefixo comum.
+- **Ponteiros polimórficos sem overhead**: `Base*` aceita diretamente um endereço `Derived*` (em variáveis `local p : Base* = &d`, atribuições, retornos e argumentos de função). Leituras e escritas através do ponteiro `Base*` (`p.x`, `p.x = val`) operam sobre o endereço real da instância derivada sem custos de dispatch dinâmico.
+- **Funções de replacement**: Funções escritas sobre o tipo base operam indistintamente sobre instâncias de `Base` ou `Derived`; preservam a identidade da chamada de função regular sobre o endereço partilhado.
+- **Deteção estática de ciclos**: Ciclos na cadeia de herança (`struct A : B` e `struct B : A`) ou bases inexistentes são diagnosticados em comptime com erro explícito.
+
 ### Visibilidade (local vs global)
 
 Tal como funções e variáveis, uma struct pode ser exportada ou privada ao módulo:

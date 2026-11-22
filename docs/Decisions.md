@@ -1406,6 +1406,36 @@ Contrato e versionamento:
 - Ideia 7.1 totalmente resolvida e removida de Ideias.txt; ideia 7.2 preservada como
   '7. Lacunas de linguagem e runtime'.
 
+
+=== 2026-11-21: Replacement: hierarquia de structs sem vtable (ideia 2) ===
+
+Implementação de replacement e hierarquia de structs sem vtable (antiga ideia 2 de Ideias.txt):
+
+1. Sintaxe e AST:
+   - Suporte a `struct Derived : Base { .. }` e `struct Derived : Escopo::Base { .. }`.
+   - Adicionado `std::optional<Token> BaseName` em `StructNode` e campo `std::string BaseName` em `StructInfo`.
+
+2. Layout e semântica de replacement:
+   - Em `ComputeStructLayout`: se `info.BaseName` estiver presente, resolve a struct base (com ou sem prefixo de módulo), valida ciclos usando `m_ComputingStructs` e prefixa todos os campos de `Base` com os seus offsets e tipos exatos nos primeiros `Base.SizeBytes` de `Derived`.
+   - Os novos campos de `Derived` começam a partir de `offset = Base.SizeBytes`, respeitando o alinhamento da struct e de cada campo.
+   - Zero Runtime Bloat: nenhum ponteiro oculto (`vptr`), nenhuma tabela virtual (vtable), layout 100% estático em comptime.
+
+3. Compatibilidade e subtipagem:
+   - Em `StructsCompatible`: `src` é compatível com `dst` se derivar direta ou indiretamente de `dst` na cadeia de herança.
+   - Em atribuições e inicializações (`local b : Base = d`): reconhecido como slice copy (cópia dos primeiros `Base.SizeBytes`), ignorando o erro de tamanho estrito que bloqueava structs maiores.
+   - Em chamadas de função por valor (`SumBase(d)`): o `IRExpressionBuilder` carrega o carrier com a largura exata da struct esperada pelo callee (`Base.SizeBytes`), passando uma cópia limpa do prefixo comum.
+   - Em ponteiros (`Base*`): `Base*` aceita instâncias `Derived*` em variáveis (`local p : Base* = &d`), atribuições, retornos e argumentos de função (`ValidateModuleCalls`).
+   - Acesso a membros via ponteiro (`p.campo`): `IRExpressionBuilder::GetAddress` e `SemanticAnalyzer::AnalyzeMember` suportam acesso e mutação diretos através de ponteiros para struct sem requerer desreferenciação explícita.
+   - `StoreScalarAt` em x86: corrigido o armazenamento de escalares de 3 bytes (`u24`), garantindo que temporários e carriers de tamanho ímpar preservam os bytes altos.
+
+4. Testes e validação:
+   - Casos adicionados: `struct_replacement_basic` (herança e acesso a campos próprios e da base), `struct_replacement_assign` (slice copy de Derived para Base), `struct_replacement_func` (passagem de Derived onde Base é esperada), `struct_replacement_ptr` (ponteiros Base* sobre &Derived com mutação e leitura), `struct_replacement_cycle_error` (rejeição de ciclo A : B e B : A).
+   - Suíte smoke verde em x64 e x86.
+
+Contrato e versionamento:
+- Mudança na semântica da linguagem sem alteração de formatos binários de objeto: compiler 0.7.3 e object_format 17 mantêm-se.
+- Ideia 2 completamente implementada e removida de Ideias.txt.
+
 === 2026-11-22: AstOptimizer entre a semantica e o IR ===
 
 Criada uma etapa propria de transformacoes gerais sobre a AST, entre a analise

@@ -718,6 +718,28 @@ bool StructsCompatible(
         return true;
     }
 
+    // Replacement (ideia 2): 'src' e compativel com 'dst' se 'src' deriva de
+    // 'dst' (ou de um ancestral de 'dst'). O prefixo de Base em Derived
+    // ocupa os mesmos offsets, pelo que a copia por bloco dos primeiros
+    // SizeBytes de dst e valida sobre a regiao de src (hierarquia sem vtable).
+    // Percorre a cadeia de heranca de 'src' ate encontrar 'dst' ou esgotar.
+    {
+        const StructInfo* cur = s;
+        while (!cur->BaseName.empty())
+        {
+            auto it = semantic.Structs.find(cur->BaseName);
+            if (it == semantic.Structs.end())
+            {
+                break;
+            }
+            cur = &it->second;
+            if (cur->Name == d->Name)
+            {
+                return true;
+            }
+        }
+    }
+
     return false;
 }
 
@@ -1013,6 +1035,11 @@ void SemanticAnalyzer::RegisterStructs()
         info.IsExported = node.IsExported;
         info.Unrestricted =
             node.Attrs.Has(AttrId::Unrestrict) && !node.Attrs.Has(AttrId::Restrict);
+        // Replacement (ideia 2): regista o nome da base se houver ':'
+        if (node.BaseName.has_value())
+        {
+            info.BaseName = ToLower(node.BaseName->Text);
+        }
 
         m_Semantic.Structs.emplace(key, std::move(info));
         m_Semantic.ResolvedTypes.emplace(key, Type::MakeNominal(key, Type::MakeBuffer(0)));
@@ -1080,6 +1107,66 @@ void SemanticAnalyzer::ComputeStructLayout(
     std::uint32_t maxFieldAlign = 1;
     bool failed = false;
     std::vector<StructField> fields;
+
+    // Replacement (ideia 2): se a struct tem base, garante o layout da base
+    // e prefixa todos os seus campos com os mesmos offsets (hierarquia sem
+    // vtable, Zero Runtime Bloat). A base deve estar no mesmo modulo ou ser
+    // exportada; ciclos sao detetados pelo m_ComputingStructs ja activo.
+    if (!info.BaseName.empty())
+    {
+        // Resolve o nome da base: pode ser simples ('base') ou qualificado
+        // ('modulo::base'). Primeiro tenta com o escopo atual como prefixo
+        // (scope nao inclui '::'); se falhar, usa o nome literal (pode ja
+        // estar qualificado na fonte como 'Modulo::Base').
+        std::string baseKey = scope.empty()
+            ? info.BaseName
+            : scope + "::" + info.BaseName;
+        if (!m_Semantic.Structs.contains(baseKey))
+        {
+            baseKey = info.BaseName; // ja qualificado na fonte
+        }
+
+        auto baseNodeIt = m_StructNodes.find(baseKey);
+        if (baseNodeIt == m_StructNodes.end())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.Name.Location,
+                "Base struct '" + info.BaseName + "' not found for '" +
+                node.Name.Text + "'."
+            );
+            m_ComputingStructs.erase(key);
+            m_Semantic.ResolvedTypes[key] = Type::MakeInvalid();
+            node.EvaluatedType = Type::MakeInvalid();
+            return;
+        }
+
+        // Garante que o layout da base esta calculado (detecta ciclos).
+        ComputeStructLayout(*baseNodeIt->second);
+
+        const auto baseInfoIt = m_Semantic.Structs.find(baseKey);
+        if (baseInfoIt == m_Semantic.Structs.end() ||
+            !baseInfoIt->second.LaidOut)
+        {
+            // Ciclo ou base invalida: ja diagnosticado acima
+            m_ComputingStructs.erase(key);
+            m_Semantic.ResolvedTypes[key] = Type::MakeInvalid();
+            node.EvaluatedType = Type::MakeInvalid();
+            return;
+        }
+
+        // Actualiza o BaseName canonico (pode ter sido resolvido por escopo)
+        info.BaseName = baseKey;
+
+        const StructInfo& base = baseInfoIt->second;
+        // Prefixa todos os campos da base com os seus offsets originais.
+        for (const StructField& bf : base.Fields)
+        {
+            fields.push_back(bf);
+        }
+        offset = base.SizeBytes;
+        maxFieldAlign = std::max(maxFieldAlign, base.Align);
+    }
 
     for (auto& field : node.Fields)
     {
@@ -1230,7 +1317,11 @@ Type SemanticAnalyzer::AnalyzeMember(
         return node.EvaluatedType;
     }
 
-    const Type baseType = AnalyzeExpression(*node.Children[0]);
+    Type baseType = AnalyzeExpression(*node.Children[0]);
+    if (baseType.IsPointer() && baseType.Pointee())
+    {
+        baseType = *baseType.Pointee();
+    }
     const StructInfo* info = FindStruct(baseType);
 
     if (!info || !info->LaidOut)
@@ -2057,14 +2148,38 @@ void SemanticAnalyzer::ValidateInitializer(
                 }
                 else if (found->second.GetByteSize() > type.GetByteSize())
                 {
-                    m_Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        init->GetLocation(),
-                        "Struct '" + source.Name.Text + "' of " +
-                        std::to_string(found->second.GetByteSize()) +
-                        " bytes does not fit in local '" + name + "' of " +
-                        std::to_string(type.GetByteSize()) + " bytes."
-                    );
+                    // Replacement (ideia 2): se 'src' deriva de 'dst',
+                    // a copia e um slice dos primeiros dst.SizeBytes da
+                    // regiao de src -- nao e erro de tamanho.
+                    const StructInfo* dstInfo = FindStruct(type);
+                    const StructInfo* srcInfo = FindStruct(found->second);
+                    bool isReplacement = false;
+                    if (dstInfo && srcInfo)
+                    {
+                        const StructInfo* cur = srcInfo;
+                        while (!cur->BaseName.empty())
+                        {
+                            auto it = m_Semantic.Structs.find(cur->BaseName);
+                            if (it == m_Semantic.Structs.end()) break;
+                            cur = &it->second;
+                            if (cur->Name == dstInfo->Name)
+                            {
+                                isReplacement = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!isReplacement)
+                    {
+                        m_Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            init->GetLocation(),
+                            "Struct '" + source.Name.Text + "' of " +
+                            std::to_string(found->second.GetByteSize()) +
+                            " bytes does not fit in local '" + name + "' of " +
+                            std::to_string(type.GetByteSize()) + " bytes."
+                        );
+                    }
                 }
                 return;
             }
@@ -2222,6 +2337,15 @@ void SemanticAnalyzer::ValidateInitializer(
         else if (type.IsValid() && exprType.IsValid())
         {
             bool compatible = type.CanAssignFrom(exprType);
+
+            // Replacement (ideia 2): ponteiro Base* aceita Derived*
+            if (!compatible && type.IsPointer() && exprType.IsPointer() &&
+                type.Pointee() && exprType.Pointee() &&
+                IsStructType(*type.Pointee()) && IsStructType(*exprType.Pointee()) &&
+                StructsCompatible(*type.Pointee(), *exprType.Pointee()))
+            {
+                compatible = true;
+            }
 
             // Ponteiro nulo: 0 e o unico inteiro que converte para ponteiro
             // sem cast explicito.
@@ -3423,6 +3547,15 @@ void SemanticAnalyzer::AnalyzeAssignment(
 
         bool compatible = targetType.CanAssignFrom(exprType);
 
+        // Replacement (ideia 2): ponteiro Base* aceita Derived*
+        if (!compatible && targetType.IsPointer() && exprType.IsPointer() &&
+            targetType.Pointee() && exprType.Pointee() &&
+            IsStructType(*targetType.Pointee()) && IsStructType(*exprType.Pointee()) &&
+            StructsCompatible(*targetType.Pointee(), *exprType.Pointee()))
+        {
+            compatible = true;
+        }
+
         // Ponteiro nulo: apenas o inteiro constante 0 converte sem cast.
         if (!compatible && targetType.IsPointer() && exprType.IsInteger() &&
             IsNullPointerConstant(*node.Children[0]))
@@ -3594,7 +3727,9 @@ Type SemanticAnalyzer::AnalyzeUnary(
             {
                 const auto& var = static_cast<VariableCallNode&>(operand);
                 const auto declared = m_Semantic.Variables.find(var.Name.Text);
-                if (declared != m_Semantic.Variables.end() && declared->second.IsBuffer())
+                if (declared != m_Semantic.Variables.end() &&
+                    declared->second.IsBuffer() &&
+                    !IsStructType(declared->second))
                 {
                     node.EvaluatedType =
                         Type::MakePointer(Type::MakeUnsigned(8), m_PointerBits);
@@ -4507,6 +4642,10 @@ Type SemanticAnalyzer::AnalyzeExpression(
                 );
             }
             else if (valueType.IsValid() && !returnType.CanAssignFrom(valueType) &&
+                     !(returnType.IsPointer() && valueType.IsPointer() &&
+                       returnType.Pointee() && valueType.Pointee() &&
+                       IsStructType(*returnType.Pointee()) && IsStructType(*valueType.Pointee()) &&
+                       StructsCompatible(*returnType.Pointee(), *valueType.Pointee())) &&
                      !(returnType.IsPointer() && valueType.IsInteger() &&
                        ret.Children[0] && IsNullPointerConstant(*ret.Children[0])))
             {
@@ -4667,6 +4806,15 @@ void ValidateModuleCalls(
                 bool compatible = restricted
                     ? right.CanAssignFrom(left)
                     : right.Representation().CanAssignFrom(left.Representation());
+
+                // Replacement (ideia 2): ponteiro Base* aceita Derived*
+                if (!compatible && right.IsPointer() && left.IsPointer() &&
+                    right.Pointee() && left.Pointee() &&
+                    IsStructType(semantic, *right.Pointee()) && IsStructType(semantic, *left.Pointee()) &&
+                    StructsCompatible(semantic, *right.Pointee(), *left.Pointee()))
+                {
+                    compatible = true;
+                }
 
                 if (!compatible &&
                     right.IsPointer() && left.IsInteger() &&
