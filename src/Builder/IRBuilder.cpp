@@ -220,99 +220,6 @@ void EmitAggregateInit(
     }
 }
 
-// Recolhe os nomes das chamadas de um ramo da arvore. Os nos de controlo de
-// fluxo guardam condicao e blocos em membros proprios, nao em Children, por
-// isso o percurso tem de os visitar a mao: sem isto, uma chamada dentro de um
-// while seria invisivel e o respetivo import seria podado em -O1+.
-void CollectFunctionCalls(const Node& node, std::unordered_set<std::string>& calls)
-{
-    if (node.GetType() == NodeType::FunctionCall)
-    {
-        calls.insert(IRContext::ReplaceDoublePoints(node.GetName().Text));
-    }
-
-    switch (node.GetType())
-    {
-        case NodeType::If:
-        {
-            const auto& flow = static_cast<const IfNode&>(node);
-            if (flow.Condition) CollectFunctionCalls(*flow.Condition, calls);
-            if (flow.Then) CollectFunctionCalls(*flow.Then, calls);
-            if (flow.Else) CollectFunctionCalls(*flow.Else, calls);
-            return;
-        }
-        case NodeType::While:
-        {
-            const auto& flow = static_cast<const WhileNode&>(node);
-            if (flow.Condition) CollectFunctionCalls(*flow.Condition, calls);
-            if (flow.Body) CollectFunctionCalls(*flow.Body, calls);
-            return;
-        }
-        case NodeType::For:
-        {
-            const auto& flow = static_cast<const ForNode&>(node);
-            const NodePtr* parts[] = { &flow.Init, &flow.Condition, &flow.Step };
-            for (const NodePtr* part : parts)
-            {
-                if (*part) CollectFunctionCalls(**part, calls);
-            }
-            if (flow.Body) CollectFunctionCalls(*flow.Body, calls);
-            return;
-        }
-        case NodeType::Block:
-        {
-            const auto& block = static_cast<const BlockNode&>(node);
-            for (const NodePtr& child : block.Statements)
-            {
-                if (child) CollectFunctionCalls(*child, calls);
-            }
-            return;
-        }
-        default:
-            break;
-    }
-
-    for (const NodePtr& child : node.Children)
-    {
-        if (child) CollectFunctionCalls(*child, calls);
-    }
-}
-
-// Uma expressao usada como statement so pode ficar por construir se nao escreve
-// nem chama nada. Um 'static_cast<i32>(g)' descartado e o caso tipico: so
-// produziria um load morto.
-bool IsSideEffectFree(const Node& node)
-{
-    if (node.Attrs.Has(AttrId::Volatile))
-    {
-        return false;
-    }
-
-    switch (node.GetType())
-    {
-        case NodeType::FunctionCall:
-        case NodeType::Assign:
-        case NodeType::Declaration:
-        case NodeType::Return:
-        case NodeType::Break:
-        case NodeType::Continue:
-        case NodeType::IR:
-            return false;
-        default:
-            break;
-    }
-
-    for (const NodePtr& child : node.Children)
-    {
-        if (child && !IsSideEffectFree(*child))
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // Atribuicao para um escalar float/fixo: o numero tem de ser codificado, um
 // imediato '10' cru num slot f32 nao e o 10.0f que o programa pediu. Entre
 // inteiros (e para ponteiros/blocos) o padrao de bits nao muda, logo nao ha
@@ -352,14 +259,12 @@ std::unique_ptr<Exir::Module> IRBuilder::BuildModule(
     const Program& program,
     const std::unordered_map<std::string, Type>* globalVariables,
     const std::unordered_map<std::string, ImportInfo>* imports,
-    [[maybe_unused]] const std::unordered_map<std::string, FunctionSignature>* functions,
-    std::uint32_t pointerBits,
-    bool optimize)
+    const std::unordered_map<std::string, FunctionSignature>* functions,
+    std::uint32_t pointerBits)
 {
     m_Context->CurrentModule = std::make_unique<Exir::Module>();
     m_Context->CurrentModule->TargetPointerBits = pointerBits;
     m_Context->pointerBits = pointerBits;
-    m_Context->optimize = optimize;
     m_Context->globalTypes = globalVariables;
 
     // A assinatura de cada funcao fica visivel ao builder das chamadas para
@@ -379,21 +284,9 @@ std::unique_ptr<Exir::Module> IRBuilder::BuildModule(
         }
     }
 
-    // Registra imports. Em -O1+ um import nunca chamado e podado antes de
-    // virar Exir: a chamada resolve-se para o simbolo nativo, por isso o
-    // casamento vale tanto para o nome IR como para o simbolo.
-    std::unordered_set<std::string> calledFunctions;
-    if (optimize)
-    {
-        for (const auto& ptr : program.Children)
-        {
-            if (ptr)
-            {
-                CollectFunctionCalls(*ptr, calledFunctions);
-            }
-        }
-    }
-
+    // Registra os imports que restaram depois da poda feita pelo AstOptimizer.
+    // A chamada resolve-se para o simbolo nativo, por isso o mapeamento cobre
+    // o nome IR, o nome escrito e o proprio simbolo.
     if (imports)
     {
         for (const auto& [name, info] : *imports)
@@ -402,12 +295,6 @@ std::unique_ptr<Exir::Module> IRBuilder::BuildModule(
             imp.Name = IRContext::ReplaceDoublePoints(name);
             imp.Symbol = info.Symbol;
             imp.Convention = info.CallingConvention;
-
-            if (optimize && !calledFunctions.contains(imp.Name) &&
-                !calledFunctions.contains(imp.Symbol))
-            {
-                continue;
-            }
 
             m_Context->importSymbols[name] = info.Symbol;
             m_Context->importSymbols[imp.Name] = info.Symbol;
@@ -479,16 +366,15 @@ std::string IRBuilder::Build(
     const std::unordered_map<std::string, Type>* globalVariables,
     const std::unordered_map<std::string, ImportInfo>* imports,
     const std::unordered_map<std::string, FunctionSignature>* functions,
-    std::uint32_t pointerBits,
-    bool optimize)
+    std::uint32_t pointerBits)
 {
-    auto mod = BuildModule(program, globalVariables, imports, functions, pointerBits, optimize);
+    auto mod = BuildModule(program, globalVariables, imports, functions, pointerBits);
     return Exir::Printer::ToString(*mod);
 }
 
 std::string IRBuilder::Build(const Program& program)
 {
-    return Build(program, nullptr, nullptr, nullptr, 64, false);
+    return Build(program, nullptr, nullptr, nullptr, 64);
 }
 
 void IRBuilder::BuildDeclaration(const DeclarationNode& node)
@@ -640,20 +526,8 @@ void IRBuilder::BuildEnum(const EnumNode& node)
             continue;
         }
 
-        if (!elem.FoldedValue)
-        {
-            continue;
-        }
-
-        // A tabela de constantes e indexada pelo nome IR, tal como as
-        // referencias que o gerador procura.
-        const BigInt& value = *elem.FoldedValue;
-        const std::int64_t as64 = value.FitsInt64()
-            ? value.ToInt64()
-            : static_cast<std::int64_t>(value.ToUInt64());
-
-        m_Context->constValues[irName] = as64;
-        m_Context->constValues[elem.Key] = as64;
+        // Elementos escalares ja chegam ao builder com FoldedValue preenchido
+        // pela semantica; nao ha tabela paralela de constantes no IR.
     }
 }
 
@@ -1268,11 +1142,6 @@ void IRBuilder::BuildBreakContinue(const Node& node)
 
 void IRBuilder::BuildExpression(Node& node)
 {
-    if (m_Context->optimize && IsSideEffectFree(node))
-    {
-        return;
-    }
-
     IRExpressionBuilder::GetValue(node, *m_Context);
 }
 

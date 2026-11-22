@@ -46,8 +46,7 @@ public:
         const std::unordered_map<std::string, Type>* globalVariables,
         const std::unordered_map<std::string, ImportInfo>* imports = nullptr,
         const std::unordered_map<std::string, FunctionSignature>* functions = nullptr,
-        std::uint32_t pointerBits = 64,
-        bool optimize = false
+        std::uint32_t pointerBits = 64
     );
 
     // Compatibilidade: exporta o modulo como texto .exir para debug
@@ -56,8 +55,7 @@ public:
         const std::unordered_map<std::string, Type>* globalVariables,
         const std::unordered_map<std::string, ImportInfo>* imports = nullptr,
         const std::unordered_map<std::string, FunctionSignature>* functions = nullptr,
-        std::uint32_t pointerBits = 64,
-        bool optimize = false
+        std::uint32_t pointerBits = 64
     );
 
 private:

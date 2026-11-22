@@ -24,6 +24,7 @@
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
+#include <Emux/Compiler/Optimizer/AstOptimizer.hpp>
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 
@@ -730,6 +731,17 @@ int Application::Run(
             return EXIT_FAILURE;
         }
 
+        // Etapa geral sobre a AST, entre a semantica e o IR: constantes
+        // resolvidas, statements sem efeitos removidos e imports nao usados
+        // podados. -O0 salta a etapa para preservar o codigo literal.
+        for (BuildModule& module : modules)
+        {
+            if (!module.Context.AST) continue;
+
+            AstOptimizer optimizer(*module.Context.AST, module.Semantic);
+            optimizer.Run(project.opt);
+        }
+
         // Bibliotecas pedidas por [[import("...")]] em qualquer módulo.
         std::set<std::string> libraryNames;
         for (const auto& [name, info] : projectInterface.Imports)
@@ -914,8 +926,7 @@ int Application::Run(
                     &module.Semantic.Variables,
                     &module.Semantic.Imports,
                     &module.Semantic.Functions,
-                    PointerBits(project.arch),
-                    project.opt > 0
+                    PointerBits(project.arch)
                 );
 
                 // A exportacao de texto e so debug: o smoke conta 'load' e

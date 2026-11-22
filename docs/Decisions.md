@@ -1406,3 +1406,44 @@ Contrato e versionamento:
 - Ideia 7.1 totalmente resolvida e removida de Ideias.txt; ideia 7.2 preservada como
   '7. Lacunas de linguagem e runtime'.
 
+=== 2026-11-22: AstOptimizer entre a semantica e o IR ===
+
+Criada uma etapa propria de transformacoes gerais sobre a AST, entre a analise
+semantica e o IRBuilder. O antigo IROptimizer foi removido: vivia no builder,
+depois de a IR existir, e limitava-se a uma avaliacao de constantes que a
+semantica ja tinha resolvido (FoldedValue).
+
+1. Localizacao e responsabilidade:
+   - `include/Emux/Compiler/Optimizer/AstOptimizer.hpp` e
+     `src/Compiler/Optimizer/AstOptimizer.cpp`.
+   - Corre em Application depois de `ValidateModuleCalls`/`ValidateProjectSemantic`
+     e antes do loop paralelo que constroi a IR.
+   - O nome fixa o alvo (AST) e o alcance (passes independentes do backend).
+
+2. Passes (nivel -O1+; -O0 salta a etapa):
+   - Folding/compile-time resolution: propaga `FoldedValue` por expressoes
+     inteiras que a semantica deixou em aberto e resolve referencias a elementos
+     de enum. O IRBuilder consome `FoldedValue` como qualquer outro literal.
+   - DCE: remove statements de expressao sem efeitos observaveis (por exemplo um
+     `static_cast<T>(x)` descartado). O corpo de if/while/for nunca e candidato,
+     porque os respetivos blocos vivem em membros proprios e nao em `Children`.
+   - Poda de imports: recolhe as chamadas de todos os ramos do modulo e remove
+     de `SemanticContext::Imports` os imports que nenhum ramo usa.
+
+3. Simplificacao do IRBuilder:
+   - Removido o parametro `optimize` de `IRBuilder::BuildModule`/`Build`, bem
+     como `IRContext::optimize`, `IRContext::constValues`, `CollectFunctionCalls`,
+     `IsSideEffectFree` e o gate de DCE em `BuildExpression`.
+   - O builder passa a receber os imports ja podados e constroi sempre a IR
+     completa do que resta na AST.
+
+4. Fronteira com os backends:
+   - Optimizacoes dependentes de arquitetura continuam nos geradores (por
+     exemplo NasmPeephole, escolha de registos e sequencias de instrucoes).
+   - A etapa garante que x64 e x86 recebem a mesma AST optimizada.
+
+Validacao:
+- `cmake --build build -- -j 8` concluido.
+- Smoke completo em x64 e x86: todas as verificacoes ok, incluindo
+  `dce_dead_load`, `opt_unused_import`, `opt_import_in_loop` e os casos
+  `_O2`/`_x86`.

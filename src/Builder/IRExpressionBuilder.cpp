@@ -1,5 +1,4 @@
 #include "Emux/Builder/IRExpressionBuilder.hpp"
-#include "Emux/Builder/IROptimizer.hpp"
 #include "Emux/Compiler/AST/BinaryNode.hpp"
 #include "Emux/Compiler/AST/CastNode.hpp"
 #include "Emux/Compiler/AST/FunctionCallNode.hpp"
@@ -1120,17 +1119,9 @@ ExprResult GetValue(Node& node, IRContext& ctx)
             auto& varCall = static_cast<VariableCallNode&>(node);
             const std::string name = varCall.Name.Text;
 
-            // Elementos de enum e [[const]] escalares existem so na tabela de
-            // constantes: nao ha memoria a ler, o valor e um literal.
-            if (auto constValue = IROptimizer::TryEvaluateConst(node, ctx);
-                constValue.has_value() && !varCall.EvaluatedType.IsBuffer())
-            {
-                return ExprResult{
-                    Exir::Value::MakeConstant(
-                        static_cast<std::uint64_t>(*constValue), varCall.EvaluatedType),
-                    false
-                };
-            }
+            // Enum e [[const]] escalares chegam com FoldedValue preenchido e
+            // sao materializados pelo caminho comum de constante no inicio de
+            // GetValue: nao ha memoria a ler.
 
             // Um bloco e a propria regiao de armazenamento: em contexto de
             // valor decai para o endereco do primeiro byte, tal como um array.

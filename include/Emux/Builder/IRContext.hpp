@@ -21,7 +21,6 @@ class IRContext
 {
 public:
     std::uint32_t pointerBits = 64;
-    bool optimize = false;
 
     // Modulo Exir sob construcao
     std::unique_ptr<Exir::Module> CurrentModule;
@@ -60,9 +59,6 @@ public:
 
     std::string funcName;
     Type funcRet;
-
-    // Valores constantes conhecidos para folding
-    std::unordered_map<std::string, int64_t> constValues;
 
     const std::unordered_map<std::string, Type>* globalTypes = nullptr;
     std::unordered_map<std::string, const FunctionSignature*> functionSignatures;
