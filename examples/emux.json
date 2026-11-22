@@ -3,7 +3,7 @@
         "name": "testing",
         "type": "executable",
         "include": ["."],
-        "sources": ["test.ex", "test_stl.ex"]
+        "sources": ["test.ex"]
     },
     "build": {
         "arch": "64",

@@ -62,7 +62,7 @@ Passa a valer SemVer clássico:
 3. Esquema de `project.json`.
 4. ABI e símbolos gerados (`[[export]]`, `[[import]]`, convenções de chamada).
 5. Formatos `.exir` e `.emo`.
-6. O SDK em `examples/emux/sdk`.
+6. O SDK em `.sdk`.
 
 O texto exato de um diagnóstico não é API estável; pode mudar num `patch`.
 
@@ -86,6 +86,7 @@ O texto exato de um diagnóstico não é API estável; pode mudar num `patch`.
 - ABI gerada: convenções de chamada, decoração de símbolos, layout de frames
   assumido pelos objetos em cache;
 - composição da chave de cache (o que entra nela).
+- em caso de mudança no otimizador
 
 Regras:
 
