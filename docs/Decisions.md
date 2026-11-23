@@ -1433,7 +1433,7 @@ Implementação de replacement e hierarquia de structs sem vtable (antiga ideia 
    - Suíte smoke verde em x64 e x86.
 
 Contrato e versionamento:
-- Mudança na semântica da linguagem sem alteração de formatos binários de objeto: compiler 0.7.3 e object_format 17 mantêm-se.
+- Neste commit, a semântica da linguagem muda sem alterar os formatos binários de objeto: compiler 0.7.3 e object_format 17 mantêm-se. O bump para 18 acompanha a entrada do AstOptimizer (entrada seguinte).
 - Ideia 2 completamente implementada e removida de Ideias.txt.
 
 === 2026-11-22: AstOptimizer entre a semantica e o IR ===
@@ -1471,6 +1471,11 @@ semantica ja tinha resolvido (FoldedValue).
    - Optimizacoes dependentes de arquitetura continuam nos geradores (por
      exemplo NasmPeephole, escolha de registos e sequencias de instrucoes).
    - A etapa garante que x64 e x86 recebem a mesma AST optimizada.
+
+Contrato e versionamento:
+- object_format sobe de 17 para 18 (compiler mantem-se 0.7.3): o VERSIONING.md
+  passa a listar mudancas no otimizador como gatilho de bump, porque a etapa
+  altera a IR emitida em -O1+ e os artefatos em cache deixam de ser equivalentes.
 
 Validacao:
 - `cmake --build build -- -j 8` concluido.

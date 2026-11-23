@@ -85,8 +85,8 @@ O texto exato de um diagnóstico não é API estável; pode mudar num `patch`.
 - layout do `.emo`: magic, cabeçalho, campos JSON, algoritmo de hash do código;
 - ABI gerada: convenções de chamada, decoração de símbolos, layout de frames
   assumido pelos objetos em cache;
-- composição da chave de cache (o que entra nela).
-- em caso de mudança no otimizador
+- composição da chave de cache (o que entra nela);
+- mudança no passe de otimização (AstOptimizer) que altere a IR emitida.
 
 Regras:
 
@@ -119,6 +119,9 @@ Histórico:
 | 13 | Instrucao `cmpmem` (comparacao byte a byte de dois blocos) na gramatica da Exir (2026-11-09) |
 | 14 | Mig para a Exir v3 em memoria (IR tipada como objetos, nao texto) e expansao da STL (2026-11-09) |
 | 15 | Constantes float/fixed codificadas no builder, instrucao `conv` e `Function::Convention` propagada; muda a ABI gerada (`ret N`, decoracao fastcall) (2026-11-13) |
+| 16 | Structs por valor em parametros/retornos: carrier inteiro na ABI gerada, em vez de ponteiro (2026-11-16) |
+| 17 | Instrucao `gep`, diretiva `extern` e globais `@external_N` na gramatica e texto da Exir (2026-11-21) |
+| 18 | Mudanca no otimizador: `AstOptimizer` substitui o `IROptimizer` e altera a IR emitida em `-O1+` (2026-11-22) |
 
 O bump de `1` para `2` foi feito precisamente porque a Exir v2 mudou a
 gramática e a semântica da IR guardada nos `.emo`; sem o bump, a cache poderia
