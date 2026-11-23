@@ -192,6 +192,16 @@ private:
     void AnalyzeStatements(std::vector<NodePtr>& statements);
     void AnalyzeCondition(Node* condition, const SourceLocation& location);
 
+    // Factos do corpo em analise (pode ser nulo fora de AnalyzeFunctionBody).
+    void RecordRead(const std::string& name);
+    void RecordWrite(const std::string& name);
+    // Verdadeiro quando o alvo de atribuicao cai integralmente na memoria
+    // local (variavel/struct/buffer do proprio corpo), sem ponteiro pelo meio.
+    bool IsLocalMemoryPath(const Node& node) const;
+    // Fecha pureza e recursividade depois de todos os corpos terem sido
+    // analisados; o AstOptimizer consome estes valores.
+    void FinalizeFunctionFacts();
+
     // Resolve um tipo escrito na fonte, incluindo usings e ponteiros.
     std::optional<Type> ResolveType(
         std::string_view text,
@@ -230,6 +240,13 @@ private:
     // Nomes escopados dos 'local' declarados no corpo em analise; saem do
     // ambito quando AnalyzeFunctionBody termina, como os parametros.
     std::vector<std::string> m_BodyLocals;
+
+    // Locais + parametros do corpo em analise (chaves canonicas). Serve para
+    // distinguir escritas na frame de escritas a globais/memoria alcancada.
+    std::unordered_set<std::string> m_BodyVariables;
+
+    // Factos da funcao em analise; nulo fora de AnalyzeFunctionBody.
+    FunctionFacts* m_CurrentFacts = nullptr;
 
     // Soma dos bytes dos 'local' declarados no corpo em analise; comparada com
     // kMaxFrameBytes para diagnosticar frames grandes demais em comptime.

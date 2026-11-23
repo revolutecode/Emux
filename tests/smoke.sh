@@ -950,6 +950,9 @@ run_case enum_step 2
 run_case enum_anon 2
 run_case enum_unrestrict 8
 run_case casts 42
+run_case opt_inline_basic 42
+run_case opt_dead_code 42
+run_case opt_useless_elim 42
 run_case address_of_param 42
 run_case string_literal 65
 run_case string_param 42
@@ -1025,6 +1028,9 @@ run_case export_symbol 3 emux_entry_point
 run_opt_dce
 run_opt_import
 run_opt_import_in_loop
+run_opt_case opt_inline_basic 42 2
+run_opt_case opt_dead_code 42 2
+run_opt_case opt_useless_elim 42 2
 run_opt_case casts 42 2
 run_opt_case float_cast 42 2
 run_opt_case using_types 42 2

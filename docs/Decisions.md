@@ -1482,3 +1482,54 @@ Validacao:
 - Smoke completo em x64 e x86: todas as verificacoes ok, incluindo
   `dce_dead_load`, `opt_unused_import`, `opt_import_in_loop` e os casos
   `_O2`/`_x86`.
+
+
+=== 2026-11-24: Inlining, DCE e Eliminacao de Instrucoes Inuteis no AstOptimizer ===
+
+Evolucao do AstOptimizer e reaproveitamento integral dos factos do SemanticContext
+para eliminar re-varreduras e elevar a otimizacao estatica:
+
+1. Enriquecimento e consumo de SemanticContext:
+   - SemanticContext::FunctionFactsMap preenchido durante o SemanticAnalyzer
+     com factos estaticos de cada funcao: Callees, ImportCalls, Reads, Writes,
+     AddressTaken, WritesGlobal, WritesMemory, HasIr, HasStructSignature,
+     IsPure, IsRecursive, Statements, Expressions, HasLocals e FrameBytes.
+   - Propagacao de pureza em ponto fixo pelo grafo de chamadas; detecao estatica
+     de ciclos e recursao.
+   - SemanticContext::FunctionNodes fornece mapeamento canonico O(1) para
+     os nos FunctionNode*, eliminando buscas lineares em m_Program.Children.
+   - IsSideEffectFree consulta diretamente facts.IsPure: chamadas a funcoes
+     puras com argumentos puros sao reconhecidas como livres de efeitos colaterais.
+   - Poda de imports nativos (PruneUnusedImports) consulta diretamente o conjunto
+     de funcoes vivas e FunctionFacts::ImportCalls sem varrer a AST.
+
+2. Inlining funcional no AstOptimizer:
+   - Inlining de expressoes para funcoes de retorno unico (return <expr>;):
+     clonagem da expressao com substituicao de parametros por argumentos.
+   - Inlining de declaracoes para funcoes void pequenas com expressao unica.
+   - Invariantes estritas de inlining:
+     * Nunca faz inline de funcoes recursivas (facts.IsRecursive).
+     * Nunca faz inline de funcoes com blocos exir inline (facts.HasIr).
+     * Nunca faz inline de funcoes com parametros/retorno struct (carrier ABI da ideia 2).
+     * Nao duplica argumentos com efeitos colaterais ao substituir parametros referenciados multiplas vezes.
+   - Multi-pass loop (ate 4 iteracoes) propagando constantes dobradas atraves
+     do codigo inlined.
+
+3. Dead Code Elimination (DCE) funcional:
+   - Eliminacao de statements inalcancaveis apos terminadores incondicionais
+     (return, break, continue) em listas lineares de instrucoes.
+   - Dobramento de desvios condicionais com condicao constante (if (1) -> splice do Then,
+     if (0) -> splice do Else ou remocao total se sem Else).
+   - Dobramento de loops com condicao constante falsa (while (0) eliminado por completo).
+   - Poda de funcoes mortas (PruneDeadFunctions): funcoes locais privadas (IsExported == false)
+     que se tornam inalcancaveis da raiz de execucao apos o inlining sao podadas do binario final.
+
+4. Eliminacao de instrucoes inuteis:
+   - Auto-atribuicoes (x = x) sem atributos volatile eliminadas.
+   - Statements de expressao descartados sem efeito colateral eliminados (incluindo chamadas puras).
+   - Eliminacao de variaveis locais escalares mortas cujos valores nao sao lidos
+     nem tem endereco tomado (&x).
+
+Validacao:
+- Smoke suite completo em x64 e x86 passa a 100% (incluindo novos casos dedicados
+  opt_inline_basic, opt_dead_code e opt_useless_elim em -O0 e -O2).

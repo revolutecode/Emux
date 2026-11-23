@@ -316,11 +316,8 @@ bool IsWideInteger(const Type& type)
     return type.IsInteger() && type.Bits > 64;
 }
 
-// Orcamento de frame por funcao, em bytes. A analise semantica corre uma unica
-// vez para os dois alvos, logo este limite e identico em x86 e x64: um 'local'
-// (ou a soma deles) que o exceda e diagnosticado em comptime em vez de rebentar
-// a pilha em execucao. Fica bem abaixo da reserva tipica de 1 MiB da stack.
-constexpr std::uint32_t kMaxFrameBytes = 256 * 1024;
+// Orcamento de frame por funcao, em bytes: kMaxFrameBytes, definido em
+// SemanticContext.hpp para o AstOptimizer poder validar o custo do inlining.
 
 // Float e ponto fixo so tem codegen em x86_64; em x86 qualquer uso em runtime
 // recebe um diagnostico explicito em vez de cair num caminho errado.
@@ -1419,6 +1416,7 @@ bool SemanticAnalyzer::AnalyzeAggregate(
             if (element.GetType() == NodeType::VariableCall)
             {
                 auto& var = static_cast<VariableCallNode&>(element);
+                RecordRead(var.Name.Text);
                 const auto found = m_Semantic.Variables.find(var.Name.Text);
 
                 if (found != m_Semantic.Variables.end() && IsStructType(found->second))
@@ -1876,8 +1874,12 @@ void SemanticAnalyzer::AnalyzeBodies()
     for (auto& child : m_Program.Children)
     {
         if (!child || child->GetType() != NodeType::Function) continue;
-        AnalyzeFunctionBody(*static_cast<FunctionNode*>(child.get()));
+        auto* fn = static_cast<FunctionNode*>(child.get());
+        m_Semantic.FunctionNodes[fn->Name.Text] = fn;
+        AnalyzeFunctionBody(*fn);
     }
+
+    FinalizeFunctionFacts();
 }
 
 void SemanticAnalyzer::AnalyzeDeclaration(
@@ -1913,6 +1915,7 @@ void SemanticAnalyzer::AnalyzeDeclaration(
         if (isLocal)
         {
             m_BodyLocals.push_back(name);
+            if (m_CurrentFacts) m_BodyVariables.insert(name);
         }
 
         return;
@@ -1924,6 +1927,7 @@ void SemanticAnalyzer::AnalyzeDeclaration(
     if (isLocal)
     {
         m_BodyLocals.push_back(name);
+        if (m_CurrentFacts) m_BodyVariables.insert(name);
     }
     else
     {
@@ -2122,6 +2126,7 @@ void SemanticAnalyzer::ValidateInitializer(
         if (init->GetType() == NodeType::VariableCall)
         {
             auto& source = static_cast<VariableCallNode&>(*init);
+            RecordRead(source.Name.Text);
             const auto found = m_Semantic.Variables.find(source.Name.Text);
 
             if (found != m_Semantic.Variables.end() && IsStructType(found->second))
@@ -2263,6 +2268,7 @@ void SemanticAnalyzer::ValidateInitializer(
             if (init->GetType() == NodeType::VariableCall)
             {
                 auto& source = static_cast<VariableCallNode&>(*init);
+                RecordRead(source.Name.Text);
                 const auto found = m_Semantic.Variables.find(source.Name.Text);
 
                 if (found != m_Semantic.Variables.end() && found->second.IsBuffer())
@@ -2550,6 +2556,11 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
 
     auto it = m_Semantic.Variables.find(name);
 
+    if (it != m_Semantic.Variables.end())
+    {
+        RecordRead(name);
+    }
+
     // O tipo do buffer mantem-se na expressao: o decaimento para T* acontece
     // no local de uso, onde o tamanho da regiao e o tipo alvo sao conhecidos.
     variable.EvaluatedType = it->second;
@@ -2561,6 +2572,7 @@ void SemanticAnalyzer::DeclareFunction(
 )
 {
     std::string name = function.Name.Text;
+    m_Semantic.FunctionNodes[name] = &function;
     if(m_Semantic.Functions.contains(name))
     {
         m_Diagnostics.Add(
@@ -2881,9 +2893,33 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         return;
     }
 
+    // Um [[import]] so tem assinatura: nao ha corpo nem factos de corpo.
+    if (function.Attrs.Has(AttrId::Import))
+    {
+        return;
+    }
+
+    // Factos recolhidos nesta mesma travessia: chamadas, leituras/escritas,
+    // enderecos tomados, tamanho e frame. O AstOptimizer consome-os em vez de
+    // analisar a AST outra vez.
+    FunctionFacts& facts = m_Semantic.FunctionFactsMap[name];
+    facts = FunctionFacts{};
+    m_CurrentFacts = &facts;
+    m_BodyVariables.clear();
+
+    const FunctionSignature& signature = m_Semantic.Functions.at(name);
+    facts.HasStructSignature = IsStructType(signature.ReturnType);
+    for (const Type& parameter : signature.ParameterTypes)
+    {
+        if (IsStructType(parameter))
+        {
+            facts.HasStructSignature = true;
+            break;
+        }
+    }
+
     m_CurrentReturnType = m_Semantic.Functions.at(name).ReturnType;
     m_CurrentFunctionName = name;
-
     auto scopeEnd = name.rfind("::");
     std::string scopePrefix = (scopeEnd == std::string::npos) ? name : name.substr(0, scopeEnd);
     m_CurrentScopePrefix = scopePrefix;
@@ -2925,6 +2961,7 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         }
 
         std::string key = scopePrefix + "::" + pname;
+        m_BodyVariables.insert(key);
         auto existing = m_Semantic.Variables.find(key);
         parameterVariables.emplace_back(
             key,
@@ -2934,6 +2971,8 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         );
         m_Semantic.Variables.insert_or_assign(key, param.EvaluatedType);
     }
+
+    facts.Statements = function.Children.size();
 
     for (auto& child : function.Children)
     {
@@ -2948,6 +2987,13 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         m_Semantic.ConstVariables.erase(local);
         m_Semantic.RestrictedBuffers.erase(local);
     }
+
+    facts.Statements = function.Children.size();
+    facts.HasLocals = !m_BodyLocals.empty();
+    facts.FrameBytes = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(m_CurrentFrameBytes, UINT32_MAX));
+    m_CurrentFacts = nullptr;
+    m_BodyVariables.clear();
 
     m_BodyLocals.clear();
     m_CurrentFunctionNoFrame = false;
@@ -2998,6 +3044,15 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
 )
 {
     std::string name = function.Name.Text;
+
+    if (m_CurrentFacts)
+    {
+        m_CurrentFacts->Callees.insert(name);
+        if (m_Semantic.Imports.contains(name))
+        {
+            m_CurrentFacts->ImportCalls.insert(name);
+        }
+    }
 
     FunctionCallSignature signature;
     signature.Location = function.GetLocation();
@@ -3260,6 +3315,11 @@ void SemanticAnalyzer::AnalyzeAssignment(
         else
         {
             targetType = it->second;
+            RecordWrite(name);
+            if (node.CompoundOp.has_value())
+            {
+                RecordRead(name);
+            }
 
             if (m_Semantic.ConstVariables.contains(name))
             {
@@ -3287,6 +3347,13 @@ void SemanticAnalyzer::AnalyzeAssignment(
         }
 
         targetType = AnalyzeExpression(*node.Target);
+
+        if (m_CurrentFacts && !IsLocalMemoryPath(*node.Target))
+        {
+            // Escrita que pode cair fora da frame (ponteiro, indice de
+            // ponteiro, deref ou global): a funcao deixa de ser pura.
+            m_CurrentFacts->WritesMemory = true;
+        }
     }
 
     if (node.Children.empty() || !node.Children[0])
@@ -3719,6 +3786,15 @@ Type SemanticAnalyzer::AnalyzeUnary(
 
             node.EvaluatedType = Type::MakePointer(operandType, m_PointerBits);
 
+            if (m_CurrentFacts)
+            {
+                const auto& variable = static_cast<const VariableCallNode&>(operand);
+                if (m_BodyVariables.contains(variable.Name.Text))
+                {
+                    m_CurrentFacts->AddressTaken.insert(variable.Name.Text);
+                }
+            }
+
             // O endereco de um bloco b e o endereco do primeiro byte, como
             // um u8*. O bloco em si NAO decai aqui: apenas `&` produz o
             // ponteiro. Os limites passam a viver so na view (`b + n`), nao
@@ -3949,6 +4025,123 @@ void SemanticAnalyzer::AnalyzeStatements(std::vector<NodePtr>& statements)
         if (child)
         {
             AnalyzeExpression(*child);
+        }
+    }
+}
+
+void SemanticAnalyzer::RecordRead(const std::string& name)
+{
+    if (m_CurrentFacts)
+    {
+        m_CurrentFacts->Reads.insert(name);
+    }
+}
+
+void SemanticAnalyzer::RecordWrite(const std::string& name)
+{
+    if (m_CurrentFacts)
+    {
+        m_CurrentFacts->Writes.insert(name);
+        if (!m_BodyVariables.contains(name))
+        {
+            m_CurrentFacts->WritesGlobal = true;
+        }
+    }
+}
+
+bool SemanticAnalyzer::IsLocalMemoryPath(const Node& node) const
+{
+    switch (node.GetType())
+    {
+        case NodeType::VariableCall:
+        {
+            const auto& var = static_cast<const VariableCallNode&>(node);
+            return m_BodyVariables.contains(var.Name.Text);
+        }
+        case NodeType::MemberAccess:
+        {
+            if (node.Children.empty() || !node.Children[0]) return false;
+            if (node.Children[0]->EvaluatedType.IsPointer()) return false;
+            return IsLocalMemoryPath(*node.Children[0]);
+        }
+        case NodeType::Index:
+        {
+            if (node.Children.empty() || !node.Children[0]) return false;
+            if (!node.Children[0]->EvaluatedType.IsBuffer()) return false;
+            return IsLocalMemoryPath(*node.Children[0]);
+        }
+        default:
+            return false;
+    }
+}
+
+void SemanticAnalyzer::FinalizeFunctionFacts()
+{
+    // 1. Detectar recursao (direta ou indireta) atraves do grafo de chamadas
+    for (auto& [name, facts] : m_Semantic.FunctionFactsMap)
+    {
+        std::unordered_set<std::string> visited;
+        std::vector<std::string> stack;
+        for (const std::string& callee : facts.Callees)
+        {
+            stack.push_back(callee);
+        }
+
+        while (!stack.empty())
+        {
+            std::string current = std::move(stack.back());
+            stack.pop_back();
+
+            if (current == name)
+            {
+                facts.IsRecursive = true;
+                break;
+            }
+
+            if (!visited.insert(current).second)
+            {
+                continue;
+            }
+
+            auto it = m_Semantic.FunctionFactsMap.find(current);
+            if (it != m_Semantic.FunctionFactsMap.end())
+            {
+                for (const std::string& nextCallee : it->second.Callees)
+                {
+                    stack.push_back(nextCallee);
+                }
+            }
+        }
+    }
+
+    // 2. Pureza inicial
+    for (auto& [name, facts] : m_Semantic.FunctionFactsMap)
+    {
+        facts.IsPure = !facts.WritesGlobal &&
+                       !facts.WritesMemory &&
+                       facts.ImportCalls.empty() &&
+                       !facts.HasIr;
+    }
+
+    // 3. Propagacao de pureza (ponto fixo)
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (auto& [name, facts] : m_Semantic.FunctionFactsMap)
+        {
+            if (!facts.IsPure) continue;
+
+            for (const std::string& callee : facts.Callees)
+            {
+                auto it = m_Semantic.FunctionFactsMap.find(callee);
+                if (it == m_Semantic.FunctionFactsMap.end() || !it->second.IsPure)
+                {
+                    facts.IsPure = false;
+                    changed = true;
+                    break;
+                }
+            }
         }
     }
 }
