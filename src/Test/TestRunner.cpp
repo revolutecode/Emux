@@ -1,5 +1,6 @@
 #include <Emux/Test/TestRunner.hpp>
 
+#include <Emux/Compiler/CompilerDriver.hpp>
 #include <Emux/Compiler/CompilerContext.hpp>
 #include <Emux/CLI/FileReader.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
@@ -268,6 +269,18 @@ std::vector<TestItem> TestRunner::DiscoverTests()
             target = ".";
     }
 
+    // Um diretorio com suite.json descreve os testes (saida esperada, erros,
+    // otimizacoes) melhor do que a varredura dos .ex: os casos de erro de
+    // compilacao so podem ser distinguidos pela suite.
+    if (fs::is_directory(target))
+    {
+        const fs::path suite = target / "suite.json";
+        if (fs::is_regular_file(suite))
+        {
+            target = suite;
+        }
+    }
+
     // Se apontar para um suite.json
     if (fs::is_regular_file(target) && target.extension() == ".json")
     {
@@ -425,6 +438,10 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
         {
             SemanticContext semantic;
             RegisterBuiltinTypes(semantic, 64);
+            for (const auto& [name, scope] : context.Scopes)
+            {
+                semantic.Scopes.emplace(name, scope);
+            }
             SemanticAnalyzer analyzer(*context.AST, semantic, context.Diagnostics, 64);
             analyzer.RegisterTypeAliases();
             analyzer.RegisterEnums();
@@ -517,31 +534,68 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     uint64_t id = ++s_Counter;
     fs::path exePath = outDir / ("_t_" + std::to_string(id) + "_" + item.name + ".exe");
 
-    // Monta comando de compilacao
-    std::string emuxExe = m_Options.emuxPath.empty() ? "build/emux.exe" : m_Options.emuxPath.string();
-    std::string buildCmd;
+    // Compilação direta in-process via CompilerDriver
+    CompilerDriverOptions driverOpts;
+    driverOpts.arch = arch;
+    driverOpts.optLevel = opt;
+    driverOpts.output = exePath;
+    driverOpts.executablePath = m_Options.emuxPath;
+    driverOpts.forceRebuild = true;
+    driverOpts.quiet = true;
+
+    CompilerDriver driver(driverOpts);
+    Diagnostics compileDiags;
+    bool compileSuccess = false;
+
     if (item.path.filename() == "project.json" || item.path.extension() == ".json")
     {
-        buildCmd = "\"" + emuxExe + "\" -c \"" + item.path.string() + "\" -o \"" + exePath.string() + "\"";
+        auto loaded = Config::Load(item.path);
+        if (!loaded)
+        {
+            result.passed = false;
+            result.message = "Could not load project config: " + item.path.string();
+            auto end = std::chrono::high_resolution_clock::now();
+            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return result;
+        }
+        Config::Project project = *loaded;
+        project.arch = arch;
+        project.opt = opt;
+        project.output = exePath;
+
+        std::unordered_set<std::string> visited;
+        visited.insert(fs::absolute(item.path).lexically_normal().string());
+        std::string depError;
+        if (!CompilerDriver::ResolveProjectDependencies(project, visited, depError))
+        {
+            result.passed = false;
+            result.message = "Project dependency error: " + depError;
+            auto end = std::chrono::high_resolution_clock::now();
+            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return result;
+        }
+
+        compileSuccess = driver.CompileProject(project, compileDiags);
     }
     else
     {
-        buildCmd = "\"" + emuxExe + "\" \"" + item.path.string() + "\" -o \"" + exePath.string() + "\"";
-    }
-    if (opt > 0)
-    {
-        buildCmd += " -O " + std::to_string(opt);
-    }
-    if (arch == Emux::Architecture::X86)
-    {
-        buildCmd += " -a x86";
+        compileSuccess = driver.CompileFile(item.path, exePath, compileDiags);
     }
 
-    ProcessOutput buildProc = ExecProcess(buildCmd, 30000);
-    if (!buildProc.started || buildProc.exitCode != 0)
+    if (!compileSuccess || compileDiags.HasErrors())
     {
         result.passed = false;
-        result.message = "Compilation failed (exit code " + std::to_string(buildProc.exitCode) + ")";
+        std::string err;
+        for (const auto& diag : compileDiags.All())
+        {
+            if (diag.level == DiagnosticLevel::Error || diag.level == DiagnosticLevel::Fatal)
+            {
+                err = diag.message;
+                break;
+            }
+        }
+        if (err.empty()) err = "Compilation failed";
+        result.message = "Compilation failed: " + err;
         auto end = std::chrono::high_resolution_clock::now();
         result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
         return result;
@@ -550,10 +604,14 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     // Executa o binario gerado
     ProcessOutput runProc = ExecProcess("\"" + exePath.string() + "\"", 10000);
 
-    // Remove executavel temporario e sidecar
+    // Remove executavel temporario e artefactos do driver (o cache .emux e o
+    // .exir usam o caminho sem extensao, nao o nome do .exe).
     std::error_code ec;
+    fs::path artifactBase = exePath;
+    artifactBase.replace_extension();
     fs::remove(exePath, ec);
-    fs::remove(exePath.string() + ".emux", ec);
+    fs::remove(artifactBase.string() + ".exir", ec);
+    fs::remove_all(artifactBase.string() + ".emux", ec);
 
     if (runProc.timedOut)
     {
@@ -637,6 +695,11 @@ TestResult TestRunner::RunSingleTest(const TestItem& item)
 
 int TestRunner::Run()
 {
+    // O runner compila in-process: sem silenciar, cada modulo despeja o
+    // ruido normal do compilador entre os resultados dos testes.
+    const bool previousQuiet = Logger::IsQuiet();
+    Logger::SetQuiet(true);
+
     std::cout << "=== Emux Integrated Test Runner ===\n";
 
     auto tests = DiscoverTests();
@@ -708,6 +771,8 @@ int TestRunner::Run()
               << tests.size() << " tests.\n";
     std::cout << "Completed in " << totalSeconds << "s using " << jobs << " parallel workers.\n";
     std::cout << "==================================================\n";
+
+    Logger::SetQuiet(previousQuiet);
 
     return failedCount.load() == 0 ? 0 : 1;
 }

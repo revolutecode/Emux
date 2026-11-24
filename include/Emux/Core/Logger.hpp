@@ -50,6 +50,9 @@ public:
     static void Fatal(
         const std::string& message
     );
+
+    static void SetQuiet(bool quiet);
+    static bool IsQuiet();
 };
 
 }

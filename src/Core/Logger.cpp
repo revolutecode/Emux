@@ -5,9 +5,22 @@
 #include <sstream>
 
 
+#include <atomic>
+
 namespace Emux
 {
 
+static std::atomic<bool> s_Quiet{false};
+
+void Logger::SetQuiet(bool quiet)
+{
+    s_Quiet.store(quiet, std::memory_order_relaxed);
+}
+
+bool Logger::IsQuiet()
+{
+    return s_Quiet.load(std::memory_order_relaxed);
+}
 
 static const char* LevelName(LogLevel level)
 {
@@ -41,6 +54,12 @@ void Logger::Log(
     const std::string& message
 )
 {
+    if (s_Quiet.load(std::memory_order_relaxed) &&
+        (level == LogLevel::Info || level == LogLevel::Debug || level == LogLevel::Trace))
+    {
+        return;
+    }
+
     std::ostringstream line;
     line
         << "["

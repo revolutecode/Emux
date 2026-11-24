@@ -1895,6 +1895,7 @@ void SemanticAnalyzer::AnalyzeDeclaration(
     if(m_Semantic.Variables.contains(name))
     {
         m_Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
             DiagnosticLevel::Error,
             variable.Name.Location,
             std::string(isLocal ? "Local variable '" : "Variable '") + name +
@@ -2589,6 +2590,7 @@ void SemanticAnalyzer::DeclareFunction(
     else if (m_Semantic.Variables.contains(name))
     {
         m_Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
             DiagnosticLevel::Error,
             function.Name.Location,
             "'" + name + "' is already declared as a variable."
@@ -5093,6 +5095,46 @@ void ValidateProjectSemantic(
                 "Entry point function '" + std::string(entry) + "' cannot be imported."
             );
         }
+    }
+
+    // A assinatura da entrada e validada aqui, na semantica, para que qualquer
+    // consumidor (CLI, runner de diagnostico ou testes in-process) a rejeite
+    // antes de gerar codigo.
+    const FunctionSignature* entrySignature = nullptr;
+    for (const char* entry : { "main::Start", "main::_Start" })
+    {
+        const auto found = semantic.Functions.find(entry);
+        if (found != semantic.Functions.end())
+        {
+            entrySignature = &found->second;
+            break;
+        }
+    }
+
+    if (!entrySignature)
+    {
+        return;
+    }
+
+    if (entrySignature->ReturnType.IsValid() && !entrySignature->ReturnType.IsInteger())
+    {
+        diagnostics.Add(
+            DiagnosticCode::E0200_TypeMismatch,
+            DiagnosticLevel::Fatal,
+            {},
+            "Entry point function must return an integer type, but returns '" +
+            entrySignature->ReturnType.ToString() + "'."
+        );
+    }
+
+    if (!entrySignature->ParameterTypes.empty())
+    {
+        diagnostics.Add(
+            DiagnosticCode::E0208_ArgumentCountMismatch,
+            DiagnosticLevel::Fatal,
+            {},
+            "Entry point function must not declare parameters."
+        );
     }
 }
 

@@ -2,10 +2,12 @@
 #include "Emux/Core/Version.hpp"
 #include "Emux/Utilities/Hash.hpp"
 
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <system_error>
+#include <thread>
 
 namespace Emux
 {
@@ -91,13 +93,36 @@ bool WriteObject(
     if (ec)
     {
         std::filesystem::remove(path, ec);
-        ec.clear();
-        std::filesystem::rename(temporary, path, ec);
+
+        // No Windows o rename falha se o destino estiver aberto (scanner,
+        // antivirus, outro processo a reler o cache). Algumas tentativas
+        // resolvem a janela transitoria.
+        for (int attempt = 0; attempt < 3 && ec; ++attempt)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            ec.clear();
+            std::filesystem::rename(temporary, path, ec);
+        }
+
         if (ec)
         {
-            error = "Could not replace object file - " + path.string();
-            std::filesystem::remove(temporary, ec);
-            return false;
+            // Ultimo recurso: copia sobre o destino. O objeto e um artefacto
+            // de cache reconstruivel, por isso perder a atomicidade e aceitavel.
+            std::error_code copyEc;
+            std::filesystem::copy_file(
+                temporary,
+                path,
+                std::filesystem::copy_options::overwrite_existing,
+                copyEc
+            );
+            std::error_code cleanupEc;
+            std::filesystem::remove(temporary, cleanupEc);
+
+            if (copyEc)
+            {
+                error = "Could not replace object file - " + path.string();
+                return false;
+            }
         }
     }
 

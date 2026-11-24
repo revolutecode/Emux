@@ -1573,3 +1573,59 @@ Validacao:
        `// test: opt = 0,2`
      * Validacao nativa de traps e excecoes de hardware no Windows: deteta STATUS_ILLEGAL_INSTRUCTION (0xC000001D / 132)
        para traps ud2 e STATUS_ACCESS_VIOLATION (0xC0000005 / 139) para SIGSEGV.
+
+
+=== 2026-11-24: CompilerDriver reutilizavel e runner de testes in-process ===
+
+Extracao do pipeline do Application e consolidacao do runner integrado:
+
+1. CompilerDriver (include/Emux/Compiler/CompilerDriver.hpp, src/Compiler/CompilerDriver.cpp):
+   - Todo o pipeline que vivia em Application.cpp (leitura/preprocessamento,
+     parsing, fases semanticas, otimizacao, IR, codegen, cache e link) passou
+     para CompilerDriver::CompileProject. O Application trata apenas da CLI:
+     argumentos, escolha de projeto/ficheiro, overrides e impressao de diagnosticos.
+   - CompileFile monta um Config::Project de um unico ficheiro e reutiliza
+     CompileProject, permitindo compilar in-process sem invocar emux.exe.
+   - CompilerDriverOptions (arch, optLevel, subsystem, semicolons, output,
+     includes, executablePath, jobs, forceRebuild, quiet) e BuildModule
+     (contexto, semantica, hashes, IR, objeto e caminhos de cache) formam a API
+     reutilizavel. DefaultIncludeDirectories e ResolveProjectDependencies
+     passaram a metodos estaticos do driver.
+   - Regressao corrigida: as secoes que o Parser regista em
+     CompilerContext.Scopes voltam a ser copiadas para SemanticContext.Scopes
+     antes das fases semanticas. Sem essa copia, CompileProject in-process
+     falhava sempre com "Section 'Main' not found!"; a CLI antiga escapava
+     porque a copia estava no Application.
+
+2. Runner de testes in-process (src/Test/TestRunner.cpp):
+   - RunExecutionTest deixou de lancar um processo build/emux.exe por caso:
+     instancia CompilerDriver (quiet=true, forceRebuild=true) e compila
+     diretamente para o executavel temporario. Os testes de diagnostico
+     mantem a analise em memoria, agora tambem com as secoes propagadas.
+   - O runner ativa Logger::SetQuiet(true) durante toda a execucao e restaura
+     o valor no fim; SetQuiet so suprime Info/Debug/Trace, mantendo erros e
+     fatais visiveis.
+   - Descoberta: quando o alvo e um diretorio que contem suite.json, a suite
+     passa a ser a fonte de verdade (exit/error/trap/opt/arch). Antes,
+     `--test tests` varria os .ex e tratava casos compile_error_* como testes
+     de execucao.
+   - Os artefactos temporarios (.exe, .exir e diretorio .emux) sao removidos
+     depois de cada caso; o caminho do cache usa o nome sem extensao.
+   - WriteObject ganhou retry e fallback de copia para a janela em que o
+     Windows mantem o destino aberto (scanner/antivirus); o objeto e cache
+     reconstruivel, pelo que a atomicidade estrita nao e um requisito.
+   - Entry point (retorno inteiro, sem parametros) passou a ser validado em
+     ValidateProjectSemantic, para que CLI, runner de diagnostico e compilacao
+     in-process o rejeitem antes do codegen. Colisoes variavel/funcao usam
+     E0202_RedeclaredSymbol.
+
+Contrato e versionamento:
+- Sem mudanca de linguagem, ABI, Exir ou layout do .emo: object_format
+  mantem-se 18 e o compiler 0.7.3. O smoke.sh continua valido para a CLI;
+  suite.json + runner integrado cobrem a mesma matriz de casos.
+
+Validacao:
+- `cmake --build build -- -j 8` concluido.
+- `build/emux.exe --test tests -j 4`: 356 passed, 0 failed of 356 tests,
+  incluindo struct_replacement_basic/assign/func/ptr, os casos _O2 e os
+  compile_error_*.
