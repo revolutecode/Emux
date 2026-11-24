@@ -875,6 +875,7 @@ Token Lexer::ScanString()
     else
     {
         m_Context.Diagnostics.Add(
+            DiagnosticCode::E0002_UnterminatedString,
             DiagnosticLevel::Error,
             location,
             "Unterminated string literal."

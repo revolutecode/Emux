@@ -28,7 +28,7 @@ struct TestDirective
 {
     ExpectationKind kind = ExpectationKind::ExitCode;
     int expectedExit = 0;
-    std::string expectedDiagnostic; // Ex: "E0201"
+    std::vector<std::string> expectedDiagnostics; // Ex: {"E0201"} ou {"E0201", "E0208"}
     ExpectedTrap expectedTrap = ExpectedTrap::TrapUD2;
     std::vector<Emux::Architecture> archs = { Emux::Architecture::X86_64 };
     std::vector<unsigned> optLevels = { 0 };

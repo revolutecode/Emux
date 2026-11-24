@@ -801,6 +801,7 @@ void SemanticAnalyzer::RegisterTypeAliases()
         if (m_Semantic.TypeAliases.contains(key) || m_Semantic.ResolvedTypes.contains(key))
         {
             m_Diagnostics.Add(
+                DiagnosticCode::E0202_RedeclaredSymbol,
                 DiagnosticLevel::Error,
                 alias.Name.Location,
                 "Type alias '" + alias.Name.Text + "' already defined."
@@ -1019,6 +1020,7 @@ void SemanticAnalyzer::RegisterStructs()
             m_Semantic.ResolvedTypes.contains(key))
         {
             m_Diagnostics.Add(
+                DiagnosticCode::E0202_RedeclaredSymbol,
                 DiagnosticLevel::Error,
                 node.Name.Location,
                 "Type '" + node.Name.Text + "' already defined."
@@ -1632,6 +1634,7 @@ void SemanticAnalyzer::AnalyzeEnum(
             m_Semantic.ResolvedTypes.contains(enumKey))
         {
             m_Diagnostics.Add(
+                DiagnosticCode::E0202_RedeclaredSymbol,
                 DiagnosticLevel::Error,
                 node.Name.Location,
                 "Type '" + node.Name.Text + "' already defined."
@@ -2512,6 +2515,7 @@ void SemanticAnalyzer::RegisterExportSymbol(
     if (!inserted)
     {
         m_Diagnostics.Add(
+            DiagnosticCode::E0403_DuplicateExport,
             DiagnosticLevel::Error,
             location,
             "Export symbol '" + symbol + "' is already defined by " + it->second + "."
@@ -2576,6 +2580,7 @@ void SemanticAnalyzer::DeclareFunction(
     if(m_Semantic.Functions.contains(name))
     {
         m_Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
             DiagnosticLevel::Error,
             function.Name.Location,
             "Function '" + name + "' already defined."
@@ -4342,6 +4347,7 @@ Type SemanticAnalyzer::AnalyzeBinary(
                 if (divisor.has_value() && divisor->IsZero())
                 {
                     m_Diagnostics.Add(
+                        DiagnosticCode::E0224_DivisionByZero,
                         DiagnosticLevel::Error,
                         node.GetLocation(),
                         "Division by zero in a constant expression."
@@ -4386,6 +4392,7 @@ Type SemanticAnalyzer::AnalyzeBinary(
                 divisor.has_value() && divisor->IsZero())
             {
                 m_Diagnostics.Add(
+                    DiagnosticCode::E0224_DivisionByZero,
                     DiagnosticLevel::Error,
                     node.GetLocation(),
                     "Modulo by zero in a constant expression."
@@ -4430,6 +4437,7 @@ Type SemanticAnalyzer::AnalyzeBinary(
                 }
 
                 m_Diagnostics.Add(
+                    DiagnosticCode::E0205_InvalidBinaryOperandTypes,
                     DiagnosticLevel::Error,
                     node.GetLocation(),
                     std::string("The ") + side + " operand of a logical operator must be an integer or a pointer, but got '" +
@@ -4468,6 +4476,7 @@ Type SemanticAnalyzer::AnalyzeBinary(
             if (!integerPair && !pointerPair && !bufferPair)
             {
                 m_Diagnostics.Add(
+                    DiagnosticCode::E0205_InvalidBinaryOperandTypes,
                     DiagnosticLevel::Error,
                     node.GetLocation(),
                     "Comparison requires two integers, two pointers or two blocks, but got '" +
@@ -4877,7 +4886,11 @@ Type SemanticAnalyzer::AnalyzeExpression(
             // garante que o statement esta de facto dentro de um loop.
             if (m_LoopDepth == 0)
             {
+                DiagnosticCode code = (node.GetType() == NodeType::Break)
+                    ? DiagnosticCode::E0212_BreakOutsideLoop
+                    : DiagnosticCode::E0213_ContinueOutsideLoop;
                 m_Diagnostics.Add(
+                    code,
                     DiagnosticLevel::Error,
                     node.GetLocation(),
                     std::string("'") + (node.GetType() == NodeType::Break ? "break" : "continue") +

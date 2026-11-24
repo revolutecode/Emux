@@ -196,10 +196,17 @@ std::optional<TestDirective> TestRunner::ParseDirectives(const fs::path& file)
                 directive.kind = ExpectationKind::ExitCode;
                 try { directive.expectedExit = std::stoi(val); } catch (...) {}
             }
-            else if (key == "error" || key == "diagnostic" || key == "diag" || key == "code")
+            else if (key == "error" || key == "errors" || key == "diagnostic" || key == "diag" || key == "code")
             {
                 directive.kind = ExpectationKind::Diagnostic;
-                directive.expectedDiagnostic = val;
+                std::istringstream valStream(val);
+                std::string code;
+                while (std::getline(valStream, code, ','))
+                {
+                    code = Trim(code);
+                    if (!code.empty())
+                        directive.expectedDiagnostics.push_back(code);
+                }
             }
             else if (key == "trap" || key == "signal" || key == "fault")
             {
@@ -288,10 +295,26 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                             continue;
 
                         TestDirective dir;
-                        if (item.contains("error"))
+                        if (item.contains("error") || item.contains("errors") || item.contains("diagnostic"))
                         {
                             dir.kind = ExpectationKind::Diagnostic;
-                            dir.expectedDiagnostic = item.at("error").get<std::string>();
+                            const auto& errVal = item.contains("errors") ? item["errors"] : (item.contains("error") ? item["error"] : item["diagnostic"]);
+                            if (errVal.is_array())
+                            {
+                                for (const auto& codeItem : errVal)
+                                    dir.expectedDiagnostics.push_back(codeItem.get<std::string>());
+                            }
+                            else if (errVal.is_string())
+                            {
+                                std::istringstream valStream(errVal.get<std::string>());
+                                std::string code;
+                                while (std::getline(valStream, code, ','))
+                                {
+                                    code = Trim(code);
+                                    if (!code.empty())
+                                        dir.expectedDiagnostics.push_back(code);
+                                }
+                            }
                         }
                         else if (item.contains("trap"))
                         {
@@ -413,9 +436,9 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
         }
 
         bool passed = false;
-        if (item.directive.expectedDiagnostic.empty() ||
-            item.directive.expectedDiagnostic == "any" ||
-            item.directive.expectedDiagnostic == "error")
+        if (item.directive.expectedDiagnostics.empty() ||
+            (item.directive.expectedDiagnostics.size() == 1 &&
+             (item.directive.expectedDiagnostics[0] == "any" || item.directive.expectedDiagnostics[0] == "error")))
         {
             passed = context.Diagnostics.HasErrors();
             if (passed)
@@ -425,11 +448,27 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
         }
         else
         {
-            passed = context.Diagnostics.HasCode(item.directive.expectedDiagnostic);
-            if (passed)
-                result.message = "Diagnostic [" + item.directive.expectedDiagnostic + "] correctly reported";
+            std::vector<std::string> missingCodes;
+            for (const auto& code : item.directive.expectedDiagnostics)
+            {
+                if (!context.Diagnostics.HasCode(code))
+                    missingCodes.push_back(code);
+            }
+
+            if (missingCodes.empty())
+            {
+                passed = true;
+                std::string codesStr;
+                for (size_t i = 0; i < item.directive.expectedDiagnostics.size(); ++i)
+                {
+                    if (i > 0) codesStr += ", ";
+                    codesStr += item.directive.expectedDiagnostics[i];
+                }
+                result.message = "Diagnostic [" + codesStr + "] correctly reported";
+            }
             else
             {
+                passed = false;
                 std::string actualCodes;
                 for (auto c : context.Diagnostics.GetCodes())
                 {
@@ -439,8 +478,15 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
                 if (actualCodes.empty())
                     actualCodes = "none (compilation succeeded without errors)";
 
-                result.message = "Expected diagnostic [" + item.directive.expectedDiagnostic +
-                                 "], but got codes: " + actualCodes;
+                std::string missingStr;
+                for (size_t i = 0; i < missingCodes.size(); ++i)
+                {
+                    if (i > 0) missingStr += ", ";
+                    missingStr += missingCodes[i];
+                }
+
+                result.message = "Missing expected diagnostic(s): [" + missingStr +
+                                 "], got: [" + actualCodes + "]";
             }
         }
         result.passed = passed;

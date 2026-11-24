@@ -297,6 +297,7 @@ void Preprocessor::ExpandSequence(const std::vector<Token>& input, std::vector<T
                     if (args.size() != macro.Params.size())
                     {
                         m_Context.Diagnostics.Add(
+                            DiagnosticCode::E0010_InvalidMacroArguments,
                             DiagnosticLevel::Error,
                             t.Location,
                             "Macro '" + t.Text + "' expects " + std::to_string(macro.Params.size()) +
@@ -842,6 +843,7 @@ void Preprocessor::Process()
                                 if (existing == param.Text)
                                 {
                                     m_Context.Diagnostics.Add(
+                                        DiagnosticCode::E0010_InvalidMacroArguments,
                                         DiagnosticLevel::Error,
                                         param.Location,
                                         "Duplicate macro parameter '" + param.Text + "'"
@@ -974,6 +976,7 @@ void Preprocessor::Process()
                         if (end == std::string::npos)
                         {
                             m_Context.Diagnostics.Add(
+                                DiagnosticCode::E0010_InvalidMacroArguments,
                                 DiagnosticLevel::Error,
                                 tk.Location,
                                 "Unterminated argument list for macro '" + tk.Text + "'"
@@ -990,6 +993,7 @@ void Preprocessor::Process()
                         if (args.size() != macro.Params.size())
                         {
                             m_Context.Diagnostics.Add(
+                                DiagnosticCode::E0010_InvalidMacroArguments,
                                 DiagnosticLevel::Error,
                                 tk.Location,
                                 "Macro '" + tk.Text + "' expects " + std::to_string(macro.Params.size()) +

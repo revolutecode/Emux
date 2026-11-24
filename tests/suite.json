@@ -68,12 +68,12 @@
     {
       "name": "compile_error_macro_fn_argcount_error",
       "path": "cases/macro_fn_argcount_error.ex",
-      "error": "error"
+      "error": "E0010"
     },
     {
       "name": "compile_error_macro_fn_dup_param_error",
       "path": "cases/macro_fn_dup_param_error.ex",
-      "error": "error"
+      "error": "E0010"
     },
     {
       "name": "compile_error_macro_fn_recursion",
@@ -1403,7 +1403,7 @@
     {
       "name": "compile_error_undefined_function",
       "path": "cases/undefined_function.ex",
-      "error": "error"
+      "error": "E0201"
     },
     {
       "name": "compile_error_import_with_body",
@@ -1463,17 +1463,17 @@
     {
       "name": "compile_error_unterminated_string",
       "path": "cases/unterminated_string.ex",
-      "error": "error"
+      "error": "E0002"
     },
     {
       "name": "compile_error_duplicate_symbol_error",
       "path": "cases/duplicate_symbol_error.ex",
-      "error": "error"
+      "error": "E0202"
     },
     {
       "name": "compile_error_export_collision_error",
       "path": "cases/export_collision_error.ex",
-      "error": "error"
+      "error": "E0403"
     },
     {
       "name": "compile_error_entry_return_error",
@@ -1778,22 +1778,22 @@
     {
       "name": "compile_error_logical_bad_operand_error",
       "path": "cases/logical_bad_operand_error.ex",
-      "error": "error"
+      "error": "E0205"
     },
     {
       "name": "compile_error_break_outside_loop_error",
       "path": "cases/break_outside_loop_error.ex",
-      "error": "error"
+      "error": "E0212"
     },
     {
       "name": "compile_error_continue_outside_loop_error",
       "path": "cases/continue_outside_loop_error.ex",
-      "error": "error"
+      "error": "E0213"
     },
     {
       "name": "compile_error_block_cmp_int_error",
       "path": "cases/block_cmp_int_error.ex",
-      "error": "error"
+      "error": "E0205"
     },
     {
       "name": "compile_error_exir_unimplemented_error",
@@ -1818,12 +1818,12 @@
     {
       "name": "compile_error_div_zero_error",
       "path": "cases/div_zero_error.ex",
-      "error": "error"
+      "error": "E0224"
     },
     {
       "name": "compile_error_mod_zero_error",
       "path": "cases/mod_zero_error.ex",
-      "error": "error"
+      "error": "E0224"
     },
     {
       "name": "compile_error_frame_limit_error",
