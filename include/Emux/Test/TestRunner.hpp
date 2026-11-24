@@ -1,0 +1,81 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <filesystem>
+#include <optional>
+
+#include <Emux/Core/Arch.hpp>
+#include <Emux/Compiler/DiagnosticCode.hpp>
+
+namespace Emux::Test
+{
+
+enum class ExpectationKind
+{
+    ExitCode,
+    Diagnostic,
+    Trap
+};
+
+enum class ExpectedTrap
+{
+    TrapUD2,
+    TrapSIGSEGV
+};
+
+struct TestDirective
+{
+    ExpectationKind kind = ExpectationKind::ExitCode;
+    int expectedExit = 0;
+    std::string expectedDiagnostic; // Ex: "E0201"
+    ExpectedTrap expectedTrap = ExpectedTrap::TrapUD2;
+    std::vector<Emux::Architecture> archs = { Emux::Architecture::X86_64 };
+    std::vector<unsigned> optLevels = { 0 };
+    std::string requiredExport;
+};
+
+struct TestItem
+{
+    std::string name;
+    std::filesystem::path path;
+    TestDirective directive;
+};
+
+struct TestResult
+{
+    std::string name;
+    bool passed = false;
+    std::string message;
+    double durationMs = 0.0;
+};
+
+class TestRunner
+{
+public:
+    struct Options
+    {
+        std::filesystem::path targetPath; // diretorio, ficheiro ou suite.json
+        std::string filter;               // filtro de nome
+        std::filesystem::path emuxPath;   // caminho para o emux.exe
+        unsigned jobs = 0;                // 0 = auto (threads de hardware)
+    };
+
+    explicit TestRunner(Options options);
+
+    // Executa todos os testes descobertos. Devolve 0 em caso de sucesso geral, 1 se houver falhas.
+    int Run();
+
+    // Analisa diretivas de teste embutidas nos comentarios do ficheiro .ex
+    static std::optional<TestDirective> ParseDirectives(const std::filesystem::path& file);
+
+private:
+    Options m_Options;
+
+    std::vector<TestItem> DiscoverTests();
+    TestResult RunSingleTest(const TestItem& item);
+    TestResult RunDiagnosticTest(const TestItem& item);
+    TestResult RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt);
+};
+
+}

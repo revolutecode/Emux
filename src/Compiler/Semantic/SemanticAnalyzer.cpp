@@ -2532,7 +2532,7 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
         if (!element.has_value())
         {
             m_Diagnostics.Add(
-                DiagnosticLevel::Error,
+                DiagnosticCode::E0201_UndefinedSymbol,
                 variable.Name.Location,
                 "Variable '" + name + "' not defined."
             );
@@ -3307,7 +3307,7 @@ void SemanticAnalyzer::AnalyzeAssignment(
         if (it == m_Semantic.Variables.end())
         {
             m_Diagnostics.Add(
-                DiagnosticLevel::Error,
+                DiagnosticCode::E0201_UndefinedSymbol,
                 node.Name.Location,
                 "Variable '" + name + "' not defined."
             );
@@ -4906,7 +4906,7 @@ void ValidateModuleCalls(
             for (const FunctionCallSignature& signature : signatures)
             {
                 diagnostics.Add(
-                    DiagnosticLevel::Error,
+                    DiagnosticCode::E0201_UndefinedSymbol,
                     signature.Location,
                     "Function '" + name + "' not defined."
                 );

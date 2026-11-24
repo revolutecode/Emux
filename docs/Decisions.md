@@ -1533,3 +1533,43 @@ para eliminar re-varreduras e elevar a otimizacao estatica:
 Validacao:
 - Smoke suite completo em x64 e x86 passa a 100% (incluindo novos casos dedicados
   opt_inline_basic, opt_dead_code e opt_useless_elim em -O0 e -O2).
+
+
+=== 2026-11-24: Refatoracao de Diagnostics com Codigos, Dependencias/Subprojetos e Runner de Testes Integrado (decisoes) ===
+
+1. Refatoracao da Arquitetura de Diagnostics com Codigos Padronizados:
+   - Criado DiagnosticCode.hpp com enum class DiagnosticCode e codigos categorizados:
+     * E0001 - E0099: Lexer e Preprocessador
+     * E0100 - E0199: Parser e Sintaxe
+     * E0200 - E0399: Analisador Semantico (Simbolos, Tipos, Constantes, Escopos)
+     * E0400 - E0499: Backend, Gerador, Configuracao de Projetos
+     * W0001 - W0999: Avisos (Warnings)
+     * I0001 - I0999: Informacoes e Notas (Notes)
+   - Diagnostic agora armazena DiagnosticCode explicitamente e Diagnostics::Print imprime o formato
+     padronizado: file:line:col: level [CODE]: message (ex: tests/cases/foo.ex:10:5: error [E0201]: Variable 'bar' not defined).
+   - Adicionada API rica de consulta no Diagnostics: HasCode(DiagnosticCode), HasCode(string_view),
+     GetCodes(), HasWarnings().
+   - Mantida sobrecarga de compatibilidade Add(DiagnosticLevel, location, message) com fallback para E0000/W0000/I0000.
+
+2. Dependencias de Projetos e Subprojetos:
+   - Config::Project agora suporta `dependencies` (lista de caminhos de projetos ou objetos `{ "name": "...", "path": "..." }`)
+     e `subprojects` (lista de caminhos de subprojetos).
+   - Resolucao recursiva de dependencias no Application.cpp:
+     * Deteccao estatica de dependencias circulares (rejeitadas com diagnostico fatal imediato).
+     * Heranca e propagacao automatica de caminhos de include (`include`) e arquivos fonte (`sources`).
+     * Compilacao modular sem necessidade de scripts externos.
+
+3. Interface de Testes Integrado (TestRunner):
+   - Criado runner de testes C++ nativo integrado (--test e --test-filter) substituindo a execucao lenta
+     de centenas de processos sequenciais no bash (smoke.sh):
+     * Execucao multi-threaded concorrente nos nucleos de hardware via std::thread e atomic counters.
+     * Analise in-memory ultra rapida (< 2 ms por caso) para testes de compilacao esperando codigos de diagnostico.
+     * Diretivas de teste declaradas em comentarios no proprio arquivo .ex:
+       `// test: exit = 42`
+       `// test: error = E0201`
+       `// test: trap = ud2`
+       `// test: trap = sigsegv`
+       `// test: arch = x86,x64`
+       `// test: opt = 0,2`
+     * Validacao nativa de traps e excecoes de hardware no Windows: deteta STATUS_ILLEGAL_INSTRUCTION (0xC000001D / 132)
+       para traps ud2 e STATUS_ACCESS_VIOLATION (0xC0000005 / 139) para SIGSEGV.

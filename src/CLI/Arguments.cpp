@@ -28,6 +28,8 @@ Arguments ParseArguments(
         ("j,jobs", "Parallel jobs (default: hardware threads)", cxxopts::value<unsigned>())
         ("force", "Rebuild all modules, ignoring the cache")
         ("c,config", "Config file", cxxopts::value<std::string>()->default_value("./emux.json"))
+        ("test", "Run integrated test runner on specified directory, file, or suite", cxxopts::value<std::string>()->implicit_value(""))
+        ("test-filter", "Filter test names by substring pattern", cxxopts::value<std::string>())
         ("input", "Input file", cxxopts::value<std::string>());
    
     options.parse_positional({"input"});
@@ -45,6 +47,29 @@ Arguments ParseArguments(
     {
         args.version = true;
         return args;
+    }
+
+
+    if (result.count("input"))
+    {
+        args.file = result["input"].as<std::string>();
+    }
+
+    if (result.count("test"))
+    {
+        args.test = true;
+        args.testPath = result["test"].as<std::string>();
+        if (args.testPath.empty() && !args.file.empty())
+        {
+            args.testPath = args.file;
+            args.file.clear();
+        }
+    }
+
+    if (result.count("test-filter"))
+    {
+        args.test = true;
+        args.testFilter = result["test-filter"].as<std::string>();
     }
 
     if (result.count("arch"))
@@ -67,10 +92,6 @@ Arguments ParseArguments(
         args.opt = result["opt"].as<std::string>();
     }
 
-    if (result.count("input"))
-    {
-        args.file = result["input"].as<std::string>();
-    }
 
     if (result.count("config"))
     {

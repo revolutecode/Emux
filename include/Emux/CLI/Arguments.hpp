@@ -19,6 +19,11 @@ struct Arguments
     bool force = false;
     bool help = false;
     bool version = false;
+
+    // Integrated Test Runner
+    bool test = false;
+    std::string testPath;
+    std::string testFilter;
 };
 
 Arguments ParseArguments(

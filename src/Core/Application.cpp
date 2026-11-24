@@ -16,6 +16,8 @@
 #include "Emux/Utilities/Hash.hpp"
 #include <Emux/Core/Application.hpp>
 #include <Emux/Core/Logger.hpp>
+#include <Emux/Test/TestRunner.hpp>
+#include <unordered_set>
 
 #include <Emux/CLI/Arguments.hpp>
 #include <Emux/CLI/FileReader.hpp>
@@ -248,6 +250,112 @@ void PrintToolLog(const fs::path& logPath)
 
 }
 
+
+bool ResolveProjectDependencies(
+    Config::Project& project,
+    std::unordered_set<std::string>& visited,
+    std::string& outError
+)
+{
+    for (const auto& dep : project.dependencies)
+    {
+        fs::path depConfig = dep.path;
+        if (fs::is_directory(depConfig))
+        {
+            depConfig = depConfig / "project.json";
+        }
+
+        if (!fs::exists(depConfig))
+        {
+            outError = "Dependency '" + dep.name + "' not found at " + depConfig.string();
+            return false;
+        }
+
+        std::string absPath = fs::absolute(depConfig).lexically_normal().string();
+        if (visited.contains(absPath))
+        {
+            outError = "Circular dependency detected involving '" + dep.name + "' (" + absPath + ")";
+            return false;
+        }
+        visited.insert(absPath);
+
+        auto depLoaded = Config::Load(depConfig);
+        if (!depLoaded)
+        {
+            outError = "Failed to load dependency project at " + depConfig.string();
+            return false;
+        }
+
+        if (!ResolveProjectDependencies(*depLoaded, visited, outError))
+        {
+            return false;
+        }
+
+        AppendIncludePath(project.include, depConfig.parent_path());
+        for (const auto& inc : depLoaded->include)
+        {
+            AppendIncludePath(project.include, inc);
+        }
+        for (const auto& src : depLoaded->sources)
+        {
+            if (std::find(project.sources.begin(), project.sources.end(), src) == project.sources.end())
+            {
+                project.sources.push_back(src);
+            }
+        }
+    }
+
+    for (const auto& sub : project.subprojects)
+    {
+        fs::path subConfig = sub;
+        if (fs::is_directory(subConfig))
+        {
+            subConfig = subConfig / "project.json";
+        }
+
+        if (!fs::exists(subConfig))
+        {
+            outError = "Subproject not found at " + subConfig.string();
+            return false;
+        }
+
+        std::string absPath = fs::absolute(subConfig).lexically_normal().string();
+        if (visited.contains(absPath))
+        {
+            outError = "Circular subproject dependency detected: " + absPath;
+            return false;
+        }
+        visited.insert(absPath);
+
+        auto subLoaded = Config::Load(subConfig);
+        if (!subLoaded)
+        {
+            outError = "Failed to load subproject at " + subConfig.string();
+            return false;
+        }
+
+        if (!ResolveProjectDependencies(*subLoaded, visited, outError))
+        {
+            return false;
+        }
+
+        AppendIncludePath(project.include, subConfig.parent_path());
+        for (const auto& inc : subLoaded->include)
+        {
+            AppendIncludePath(project.include, inc);
+        }
+        for (const auto& src : subLoaded->sources)
+        {
+            if (std::find(project.sources.begin(), project.sources.end(), src) == project.sources.end())
+            {
+                project.sources.push_back(src);
+            }
+        }
+    }
+
+    return true;
+}
+
 int Application::Run(
     int argc,
     char** argv
@@ -268,6 +376,17 @@ int Application::Run(
     } else if(args.help)
     {
         return EXIT_SUCCESS;
+    }
+
+    if (args.test)
+    {
+        Test::TestRunner::Options testOptions;
+        testOptions.targetPath = args.testPath;
+        testOptions.filter = args.testFilter;
+        testOptions.emuxPath = argv[0];
+        testOptions.jobs = args.jobs;
+        Test::TestRunner runner(testOptions);
+        return runner.Run();
     }
 
     try
@@ -307,6 +426,17 @@ int Application::Run(
             if (cliArch)
             {
                 project.arch = *cliArch;
+            }
+
+            {
+                std::unordered_set<std::string> visitedProjects;
+                visitedProjects.insert(fs::absolute(args.config).lexically_normal().string());
+                std::string depError;
+                if (!ResolveProjectDependencies(project, visitedProjects, depError))
+                {
+                    Logger::Fatal(depError);
+                    return EXIT_FAILURE;
+                }
             }
         }
         else if (!args.file.empty())

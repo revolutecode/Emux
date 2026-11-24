@@ -11,11 +11,17 @@
 
 namespace Emux::Config
 {
+    struct Dependency
+    {
+        std::string name;
+        std::filesystem::path path; // path to project directory or project.json
+    };
+
     struct Project
     {
         std::string name;
-        std::string type;
-        Architecture arch;
+        std::string type = "executable";
+        Architecture arch = Architecture::X86_64;
         Subsystem subsystem = Subsystem::Console;
         SemicolonMode semicolons = SemicolonMode::Optional;
         unsigned opt = 0;
@@ -23,6 +29,8 @@ namespace Emux::Config
         std::filesystem::path output;
         std::vector<std::filesystem::path> include;
         std::vector<std::filesystem::path> sources;
+        std::vector<Dependency> dependencies;
+        std::vector<std::filesystem::path> subprojects;
     };
 
     std::optional<Project> Load(const std::filesystem::path& path);

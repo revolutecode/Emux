@@ -1,5 +1,7 @@
 #pragma once
+
 #include <Emux/Compiler/SourceLocation.hpp>
+#include <Emux/Compiler/DiagnosticCode.hpp>
 #include <string>
 #include <cstdint>
 
@@ -16,12 +18,15 @@ enum class DiagnosticLevel
 
 struct Diagnostic
 {
-    DiagnosticLevel level;
-
+    DiagnosticCode code = DiagnosticCode::None;
+    DiagnosticLevel level = DiagnosticLevel::Error;
     SourceLocation location;
-
     std::string message;
-};
 
+    std::string_view CodeString() const
+    {
+        return DiagnosticCodeToString(code);
+    }
+};
 
 }
