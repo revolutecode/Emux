@@ -1,0 +1,1839 @@
+{
+  "tests": [
+    {
+      "name": "test_visibility_syntax",
+      "path": "cases/test_visibility_syntax.ex",
+      "exit": 16
+    },
+    {
+      "name": "elif_chain",
+      "path": "cases/elif_chain.ex",
+      "exit": 4
+    },
+    {
+      "name": "null_pointer",
+      "path": "cases/null_pointer.ex",
+      "exit": 7
+    },
+    {
+      "name": "signed_literal_fit",
+      "path": "cases/signed_literal_fit.ex",
+      "exit": 0
+    },
+    {
+      "name": "fold",
+      "path": "cases/fold.ex",
+      "exit": 0
+    },
+    {
+      "name": "hex",
+      "path": "cases/hex.ex",
+      "exit": 8
+    },
+    {
+      "name": "lnot",
+      "path": "cases/lnot.ex",
+      "exit": 1
+    },
+    {
+      "name": "preprocessor_neq",
+      "path": "cases/preprocessor_neq.ex",
+      "exit": 7
+    },
+    {
+      "name": "macro_fn_basic",
+      "path": "cases/macro_fn_basic.ex",
+      "exit": 42
+    },
+    {
+      "name": "macro_fn_nested",
+      "path": "cases/macro_fn_nested.ex",
+      "exit": 42
+    },
+    {
+      "name": "macro_fn_chain",
+      "path": "cases/macro_fn_chain.ex",
+      "exit": 42
+    },
+    {
+      "name": "macro_fn_multiline",
+      "path": "cases/macro_fn_multiline.ex",
+      "exit": 42
+    },
+    {
+      "name": "macro_obj_paren",
+      "path": "cases/macro_obj_paren.ex",
+      "exit": 42
+    },
+    {
+      "name": "compile_error_macro_fn_argcount_error",
+      "path": "cases/macro_fn_argcount_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_macro_fn_dup_param_error",
+      "path": "cases/macro_fn_dup_param_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_macro_fn_recursion",
+      "path": "cases/macro_fn_recursion.ex",
+      "error": "error"
+    },
+    {
+      "name": "shift64_left",
+      "path": "cases/shift64_left.ex",
+      "exit": 0
+    },
+    {
+      "name": "shift64_right",
+      "path": "cases/shift64_right.ex",
+      "exit": 1
+    },
+    {
+      "name": "const_fold",
+      "path": "cases/const_fold.ex",
+      "exit": 6
+    },
+    {
+      "name": "comparison_int",
+      "path": "cases/comparison_int.ex",
+      "exit": 6
+    },
+    {
+      "name": "comparison_signed",
+      "path": "cases/comparison_signed.ex",
+      "exit": 1
+    },
+    {
+      "name": "if_else",
+      "path": "cases/if_else.ex",
+      "exit": 10
+    },
+    {
+      "name": "if_elseif",
+      "path": "cases/if_elseif.ex",
+      "exit": 2
+    },
+    {
+      "name": "while_loop",
+      "path": "cases/while_loop.ex",
+      "exit": 15
+    },
+    {
+      "name": "for_loop",
+      "path": "cases/for_loop.ex",
+      "exit": 20
+    },
+    {
+      "name": "local_basic",
+      "path": "cases/local_basic.ex",
+      "exit": 36
+    },
+    {
+      "name": "local_ptr",
+      "path": "cases/local_ptr.ex",
+      "exit": 7
+    },
+    {
+      "name": "local_init_expr",
+      "path": "cases/local_init_expr.ex",
+      "exit": 42
+    },
+    {
+      "name": "local_recursion",
+      "path": "cases/local_recursion.ex",
+      "exit": 120
+    },
+    {
+      "name": "local_frame_attrs",
+      "path": "cases/local_frame_attrs.ex",
+      "exit": 42
+    },
+    {
+      "name": "local_buffer",
+      "path": "cases/local_buffer.ex",
+      "exit": 66
+    },
+    {
+      "name": "local_buffer_zero",
+      "path": "cases/local_buffer_zero.ex",
+      "exit": 0
+    },
+    {
+      "name": "local_buffer_copy",
+      "path": "cases/local_buffer_copy.ex",
+      "exit": 32
+    },
+    {
+      "name": "local_buffer_arg",
+      "path": "cases/local_buffer_arg.ex",
+      "exit": 215
+    },
+    {
+      "name": "logical_shortcircuit",
+      "path": "cases/logical_shortcircuit.ex",
+      "exit": 12
+    },
+    {
+      "name": "logical_values",
+      "path": "cases/logical_values.ex",
+      "exit": 5
+    },
+    {
+      "name": "logical_loops",
+      "path": "cases/logical_loops.ex",
+      "exit": 26
+    },
+    {
+      "name": "logical_bitwise",
+      "path": "cases/logical_bitwise.ex",
+      "exit": 117
+    },
+    {
+      "name": "break_while",
+      "path": "cases/break_while.ex",
+      "exit": 10
+    },
+    {
+      "name": "break_for",
+      "path": "cases/break_for.ex",
+      "exit": 3
+    },
+    {
+      "name": "continue_for",
+      "path": "cases/continue_for.ex",
+      "exit": 20
+    },
+    {
+      "name": "continue_while",
+      "path": "cases/continue_while.ex",
+      "exit": 16
+    },
+    {
+      "name": "break_continue_mixed",
+      "path": "cases/break_continue_mixed.ex",
+      "exit": 19
+    },
+    {
+      "name": "nested_break",
+      "path": "cases/nested_break.ex",
+      "exit": 36
+    },
+    {
+      "name": "nested_continue",
+      "path": "cases/nested_continue.ex",
+      "exit": 6
+    },
+    {
+      "name": "infinite_for_break",
+      "path": "cases/infinite_for_break.ex",
+      "exit": 5
+    },
+    {
+      "name": "break_dead_code",
+      "path": "cases/break_dead_code.ex",
+      "exit": 3
+    },
+    {
+      "name": "block_cmp_equal",
+      "path": "cases/block_cmp_equal.ex",
+      "exit": 43
+    },
+    {
+      "name": "block_cmp_size",
+      "path": "cases/block_cmp_size.ex",
+      "exit": 54
+    },
+    {
+      "name": "block_cmp_content",
+      "path": "cases/block_cmp_content.ex",
+      "exit": 10
+    },
+    {
+      "name": "block_cmp_slice",
+      "path": "cases/block_cmp_slice.ex",
+      "exit": 30
+    },
+    {
+      "name": "block_cmp_local",
+      "path": "cases/block_cmp_local.ex",
+      "exit": 3
+    },
+    {
+      "name": "bigint_div",
+      "path": "cases/bigint_div.ex",
+      "exit": 10
+    },
+    {
+      "name": "bigint_shift",
+      "path": "cases/bigint_shift.ex",
+      "exit": 64
+    },
+    {
+      "name": "bigint_negshift",
+      "path": "cases/bigint_negshift.ex",
+      "exit": 17
+    },
+    {
+      "name": "bigint_bitwise",
+      "path": "cases/bigint_bitwise.ex",
+      "exit": 255
+    },
+    {
+      "name": "bigint_cast",
+      "path": "cases/bigint_cast.ex",
+      "exit": 35
+    },
+    {
+      "name": "bigint_u64max",
+      "path": "cases/bigint_u64max.ex",
+      "exit": 127
+    },
+    {
+      "name": "bigint_fits",
+      "path": "cases/bigint_fits.ex",
+      "exit": 63
+    },
+    {
+      "name": "bigint_assign_trunc",
+      "path": "cases/bigint_assign_trunc.ex",
+      "exit": 42
+    },
+    {
+      "name": "wide_runtime_mul",
+      "path": "cases/wide_runtime_mul.ex",
+      "exit": 43
+    },
+    {
+      "name": "wide_runtime_div",
+      "path": "cases/wide_runtime_div.ex",
+      "exit": 255
+    },
+    {
+      "name": "wide_runtime_shift",
+      "path": "cases/wide_runtime_shift.ex",
+      "exit": 4
+    },
+    {
+      "name": "wide_runtime_signed",
+      "path": "cases/wide_runtime_signed.ex",
+      "exit": 42
+    },
+    {
+      "name": "wide_runtime_sar",
+      "path": "cases/wide_runtime_sar.ex",
+      "exit": 255
+    },
+    {
+      "name": "wide_runtime_cast",
+      "path": "cases/wide_runtime_cast.ex",
+      "exit": 5
+    },
+    {
+      "name": "wide_const_global",
+      "path": "cases/wide_const_global.ex",
+      "exit": 135
+    },
+    {
+      "name": "wide_runtime_u72",
+      "path": "cases/wide_runtime_u72.ex",
+      "exit": 212
+    },
+    {
+      "name": "wide_runtime_u256",
+      "path": "cases/wide_runtime_u256.ex",
+      "exit": 255
+    },
+    {
+      "name": "wide_runtime_pointer",
+      "path": "cases/wide_runtime_pointer.ex",
+      "exit": 5
+    },
+    {
+      "name": "wide_subbyte_u65",
+      "path": "cases/wide_subbyte_u65.ex",
+      "exit": 0
+    },
+    {
+      "name": "wide_subbyte_u100",
+      "path": "cases/wide_subbyte_u100.ex",
+      "exit": 0
+    },
+    {
+      "name": "wide_subbyte_i129",
+      "path": "cases/wide_subbyte_i129.ex",
+      "exit": 255
+    },
+    {
+      "name": "subbyte_u1",
+      "path": "cases/subbyte_u1.ex",
+      "exit": 42
+    },
+    {
+      "name": "subbyte_i7",
+      "path": "cases/subbyte_i7.ex",
+      "exit": 42
+    },
+    {
+      "name": "subbyte_u24",
+      "path": "cases/subbyte_u24.ex",
+      "exit": 0
+    },
+    {
+      "name": "subbyte_i24",
+      "path": "cases/subbyte_i24.ex",
+      "exit": 255
+    },
+    {
+      "name": "subbyte_u33",
+      "path": "cases/subbyte_u33.ex",
+      "exit": 0
+    },
+    {
+      "name": "subbyte_i40",
+      "path": "cases/subbyte_i40.ex",
+      "exit": 255
+    },
+    {
+      "name": "mod_i32",
+      "path": "cases/mod_i32.ex",
+      "exit": 32
+    },
+    {
+      "name": "mod_signed",
+      "path": "cases/mod_signed.ex",
+      "exit": 28
+    },
+    {
+      "name": "mod_i64",
+      "path": "cases/mod_i64.ex",
+      "exit": 28
+    },
+    {
+      "name": "mod_u128",
+      "path": "cases/mod_u128.ex",
+      "exit": 13
+    },
+    {
+      "name": "mod_i128",
+      "path": "cases/mod_i128.ex",
+      "exit": 7
+    },
+    {
+      "name": "mod_u65",
+      "path": "cases/mod_u65.ex",
+      "exit": 3
+    },
+    {
+      "name": "mod_const",
+      "path": "cases/mod_const.ex",
+      "exit": 2
+    },
+    {
+      "name": "mod_u3",
+      "path": "cases/mod_u3.ex",
+      "exit": 3
+    },
+    {
+      "name": "div_zero_runtime_trap_ud2",
+      "path": "cases/div_zero_runtime.ex",
+      "trap": "ud2"
+    },
+    {
+      "name": "div_min_overflow_trap_ud2",
+      "path": "cases/div_min_overflow.ex",
+      "trap": "ud2"
+    },
+    {
+      "name": "wide_div_zero_trap_ud2",
+      "path": "cases/wide_div_zero.ex",
+      "trap": "ud2"
+    },
+    {
+      "name": "float_ops",
+      "path": "cases/float_ops.ex",
+      "exit": 42
+    },
+    {
+      "name": "fixed_ops",
+      "path": "cases/fixed_ops.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_wide",
+      "path": "cases/float_wide.ex",
+      "exit": 42
+    },
+    {
+      "name": "fixed_wide",
+      "path": "cases/fixed_wide.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_half",
+      "path": "cases/float_half.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_subbyte",
+      "path": "cases/float_subbyte.ex",
+      "exit": 42
+    },
+    {
+      "name": "fixed_subbyte",
+      "path": "cases/fixed_subbyte.ex",
+      "exit": 42
+    },
+    {
+      "name": "fixed_wide40",
+      "path": "cases/fixed_wide40.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_param",
+      "path": "cases/float_param.ex",
+      "exit": 42
+    },
+    {
+      "name": "fixed_param",
+      "path": "cases/fixed_param.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_cast",
+      "path": "cases/float_cast.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_bits",
+      "path": "cases/float_bits.ex",
+      "exit": 42
+    },
+    {
+      "name": "float_inf",
+      "path": "cases/float_inf.ex",
+      "exit": 42
+    },
+    {
+      "name": "fixed_divzero_trap_ud2",
+      "path": "cases/fixed_divzero.ex",
+      "trap": "ud2"
+    },
+    {
+      "name": "fixed_uppercase",
+      "path": "cases/fixed_uppercase.ex",
+      "exit": 42
+    },
+    {
+      "name": "prepared_types",
+      "path": "cases/prepared_types.ex",
+      "exit": 0
+    },
+    {
+      "name": "const_reassign",
+      "path": "cases/const_reassign.ex",
+      "exit": 2
+    },
+    {
+      "name": "underscore_start",
+      "path": "cases/underscore_start.ex",
+      "exit": 7
+    },
+    {
+      "name": "signed_widen",
+      "path": "cases/signed_widen.ex",
+      "exit": 251
+    },
+    {
+      "name": "truncate",
+      "path": "cases/truncate.ex",
+      "exit": 44
+    },
+    {
+      "name": "copy_memory",
+      "path": "cases/copy_memory.ex",
+      "exit": 9
+    },
+    {
+      "name": "call_with_arg",
+      "path": "cases/call_with_arg.ex",
+      "exit": 42
+    },
+    {
+      "name": "wide_immediate",
+      "path": "cases/wide_immediate.ex",
+      "exit": 37
+    },
+    {
+      "name": "native_import",
+      "path": "cases/native_import.ex",
+      "exit": 42
+    },
+    {
+      "name": "pointer",
+      "path": "cases/pointer.ex",
+      "exit": 42
+    },
+    {
+      "name": "wide_math",
+      "path": "cases/wide_math.ex",
+      "exit": 42
+    },
+    {
+      "name": "wide_params",
+      "path": "cases/wide_params.ex",
+      "exit": 42
+    },
+    {
+      "name": "abi_local",
+      "path": "cases/abi_local.ex",
+      "exit": 42
+    },
+    {
+      "name": "abi_mixed",
+      "path": "cases/abi_mixed.ex",
+      "exit": 42
+    },
+    {
+      "name": "attr_group",
+      "path": "cases/attr_group.ex",
+      "exit": 42
+    },
+    {
+      "name": "semicolons",
+      "path": "cases/semicolons.ex",
+      "exit": 42
+    },
+    {
+      "name": "native_abi",
+      "path": "cases/native_abi.ex",
+      "exit": 42
+    },
+    {
+      "name": "native_fastcall",
+      "path": "cases/native_fastcall.ex",
+      "exit": 42
+    },
+    {
+      "name": "std_types",
+      "path": "cases/std_types.ex",
+      "exit": 42
+    },
+    {
+      "name": "using_types",
+      "path": "cases/using_types.ex",
+      "exit": 42
+    },
+    {
+      "name": "using_unrestrict_param",
+      "path": "cases/using_unrestrict_param.ex",
+      "exit": 42
+    },
+    {
+      "name": "enum_basic",
+      "path": "cases/enum_basic.ex",
+      "exit": 41
+    },
+    {
+      "name": "enum_step",
+      "path": "cases/enum_step.ex",
+      "exit": 2
+    },
+    {
+      "name": "enum_anon",
+      "path": "cases/enum_anon.ex",
+      "exit": 2
+    },
+    {
+      "name": "enum_unrestrict",
+      "path": "cases/enum_unrestrict.ex",
+      "exit": 8
+    },
+    {
+      "name": "casts",
+      "path": "cases/casts.ex",
+      "exit": 42
+    },
+    {
+      "name": "opt_inline_basic",
+      "path": "cases/opt_inline_basic.ex",
+      "exit": 42
+    },
+    {
+      "name": "opt_dead_code",
+      "path": "cases/opt_dead_code.ex",
+      "exit": 42
+    },
+    {
+      "name": "opt_useless_elim",
+      "path": "cases/opt_useless_elim.ex",
+      "exit": 42
+    },
+    {
+      "name": "address_of_param",
+      "path": "cases/address_of_param.ex",
+      "exit": 42
+    },
+    {
+      "name": "string_literal",
+      "path": "cases/string_literal.ex",
+      "exit": 65
+    },
+    {
+      "name": "string_param",
+      "path": "cases/string_param.ex",
+      "exit": 42
+    },
+    {
+      "name": "string_shared",
+      "path": "cases/string_shared.ex",
+      "exit": 104
+    },
+    {
+      "name": "buffer_block",
+      "path": "cases/buffer_block.ex",
+      "exit": 65
+    },
+    {
+      "name": "buffer_copy",
+      "path": "cases/buffer_copy.ex",
+      "exit": 104
+    },
+    {
+      "name": "buffer_param",
+      "path": "cases/buffer_param.ex",
+      "exit": 90
+    },
+    {
+      "name": "buffer_pointer",
+      "path": "cases/buffer_pointer.ex",
+      "exit": 65
+    },
+    {
+      "name": "buffer_deref_store",
+      "path": "cases/buffer_deref_store.ex",
+      "exit": 66
+    },
+    {
+      "name": "buffer_return",
+      "path": "cases/buffer_return.ex",
+      "exit": 81
+    },
+    {
+      "name": "buffer_const",
+      "path": "cases/buffer_const.ex",
+      "exit": 65
+    },
+    {
+      "name": "buffer_const_zero",
+      "path": "cases/buffer_const_zero.ex",
+      "exit": 0
+    },
+    {
+      "name": "buffer_index",
+      "path": "cases/buffer_index.ex",
+      "exit": 66
+    },
+    {
+      "name": "buffer_index_write",
+      "path": "cases/buffer_index_write.ex",
+      "exit": 66
+    },
+    {
+      "name": "buffer_convert_pointer",
+      "path": "cases/buffer_convert_pointer.ex",
+      "exit": 65
+    },
+    {
+      "name": "buffer_restrict_cast",
+      "path": "cases/buffer_restrict_cast.ex",
+      "exit": 65
+    },
+    {
+      "name": "buffer_restrict_index",
+      "path": "cases/buffer_restrict_index.ex",
+      "exit": 131
+    },
+    {
+      "name": "buffer_slice",
+      "path": "cases/buffer_slice.ex",
+      "exit": 87
+    },
+    {
+      "name": "buffer_slice_chain",
+      "path": "cases/buffer_slice_chain.ex",
+      "exit": 87
+    },
+    {
+      "name": "buffer_cast_read",
+      "path": "cases/buffer_cast_read.ex",
+      "exit": 65
+    },
+    {
+      "name": "buffer_cast_slice_read",
+      "path": "cases/buffer_cast_slice_read.ex",
+      "exit": 68
+    },
+    {
+      "name": "buffer_slice_write",
+      "path": "cases/buffer_slice_write.ex",
+      "exit": 90
+    },
+    {
+      "name": "buffer_slice_compound",
+      "path": "cases/buffer_slice_compound.ex",
+      "exit": 132
+    },
+    {
+      "name": "buffer_data_init",
+      "path": "cases/buffer_data_init.ex",
+      "exit": 65
+    },
+    {
+      "name": "struct_basic",
+      "path": "cases/struct_basic.ex",
+      "exit": 54
+    },
+    {
+      "name": "struct_natural",
+      "path": "cases/struct_natural.ex",
+      "exit": 112
+    },
+    {
+      "name": "struct_unrestrict",
+      "path": "cases/struct_unrestrict.ex",
+      "exit": 10
+    },
+    {
+      "name": "struct_align",
+      "path": "cases/struct_align.ex",
+      "exit": 5
+    },
+    {
+      "name": "struct_aggregate",
+      "path": "cases/struct_aggregate.ex",
+      "exit": 112
+    },
+    {
+      "name": "struct_aggregate_natural",
+      "path": "cases/struct_aggregate_natural.ex",
+      "exit": 4
+    },
+    {
+      "name": "struct_aggregate_nested_copy",
+      "path": "cases/struct_aggregate_nested_copy.ex",
+      "exit": 18
+    },
+    {
+      "name": "struct_local",
+      "path": "cases/struct_local.ex",
+      "exit": 7
+    },
+    {
+      "name": "struct_byval",
+      "path": "cases/struct_byval.ex",
+      "exit": 37
+    },
+    {
+      "name": "struct_byval_mutate",
+      "path": "cases/struct_byval_mutate.ex",
+      "exit": 104
+    },
+    {
+      "name": "struct_byval_natural",
+      "path": "cases/struct_byval_natural.ex",
+      "exit": 3
+    },
+    {
+      "name": "struct_restrict_nominal",
+      "path": "cases/struct_restrict_nominal.ex",
+      "exit": 30
+    },
+    {
+      "name": "struct_unrestrict_arg",
+      "path": "cases/struct_unrestrict_arg.ex",
+      "exit": 30
+    },
+    {
+      "name": "struct_to_buffer",
+      "path": "cases/struct_to_buffer.ex",
+      "exit": 24
+    },
+    {
+      "name": "struct_to_buffer_member",
+      "path": "cases/struct_to_buffer_member.ex",
+      "exit": 50
+    },
+    {
+      "name": "struct_to_buffer_assign",
+      "path": "cases/struct_to_buffer_assign.ex",
+      "exit": 5
+    },
+    {
+      "name": "struct_to_buffer_return",
+      "path": "cases/struct_to_buffer_return.ex",
+      "exit": 6
+    },
+    {
+      "name": "struct_to_buffer_copy",
+      "path": "cases/struct_to_buffer_copy.ex",
+      "exit": 2
+    },
+    {
+      "name": "struct_replacement_basic",
+      "path": "cases/struct_replacement_basic.ex",
+      "exit": 15
+    },
+    {
+      "name": "struct_replacement_assign",
+      "path": "cases/struct_replacement_assign.ex",
+      "exit": 30
+    },
+    {
+      "name": "struct_replacement_func",
+      "path": "cases/struct_replacement_func.ex",
+      "exit": 15
+    },
+    {
+      "name": "struct_replacement_ptr",
+      "path": "cases/struct_replacement_ptr.ex",
+      "exit": 105
+    },
+    {
+      "name": "section_attr_inline",
+      "path": "cases/section_attr_inline.ex",
+      "exit": 5
+    },
+    {
+      "name": "section_attr_multi",
+      "path": "cases/section_attr_multi.ex",
+      "exit": 7
+    },
+    {
+      "name": "section_attr_func",
+      "path": "cases/section_attr_func.ex",
+      "exit": 3
+    },
+    {
+      "name": "global_init_scalar",
+      "path": "cases/global_init_scalar.ex",
+      "exit": 5
+    },
+    {
+      "name": "pointer_index",
+      "path": "cases/pointer_index.ex",
+      "exit": 67
+    },
+    {
+      "name": "pointer_add",
+      "path": "cases/pointer_add.ex",
+      "exit": 67
+    },
+    {
+      "name": "pointer_scale",
+      "path": "cases/pointer_scale.ex",
+      "exit": 67
+    },
+    {
+      "name": "pointer_distance",
+      "path": "cases/pointer_distance.ex",
+      "exit": 3
+    },
+    {
+      "name": "pointer_increment",
+      "path": "cases/pointer_increment.ex",
+      "exit": 66
+    },
+    {
+      "name": "pointer_compound",
+      "path": "cases/pointer_compound.ex",
+      "exit": 66
+    },
+    {
+      "name": "integer_increment",
+      "path": "cases/integer_increment.ex",
+      "exit": 65
+    },
+    {
+      "name": "compound_assign",
+      "path": "cases/compound_assign.ex",
+      "exit": 51
+    },
+    {
+      "name": "index_compound",
+      "path": "cases/index_compound.ex",
+      "exit": 66
+    },
+    {
+      "name": "deref_compound",
+      "path": "cases/deref_compound.ex",
+      "exit": 66
+    },
+    {
+      "name": "decimal_fixed_assignment",
+      "path": "cases/decimal_fixed_assignment.ex",
+      "exit": 1
+    },
+    {
+      "name": "decimal_fixed_add",
+      "path": "cases/decimal_fixed_add.ex",
+      "exit": 2
+    },
+    {
+      "name": "decimal_fixed_func",
+      "path": "cases/decimal_fixed_func.ex",
+      "exit": 2
+    },
+    {
+      "name": "decimal_float_assignment",
+      "path": "cases/decimal_float_assignment.ex",
+      "exit": 2
+    },
+    {
+      "name": "decimal_float_func",
+      "path": "cases/decimal_float_func.ex",
+      "exit": 3
+    },
+    {
+      "name": "decimal_cast",
+      "path": "cases/decimal_cast.ex",
+      "exit": 3
+    },
+    {
+      "name": "const_scalar",
+      "path": "cases/const_scalar.ex",
+      "exit": 42
+    },
+    {
+      "name": "export_symbol",
+      "path": "cases/export_symbol.ex",
+      "exit": 3
+    },
+    {
+      "name": "opt_inline_basic_O2",
+      "path": "cases/opt_inline_basic.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "opt_dead_code_O2",
+      "path": "cases/opt_dead_code.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "opt_useless_elim_O2",
+      "path": "cases/opt_useless_elim.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "casts_O2",
+      "path": "cases/casts.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "float_cast_O2",
+      "path": "cases/float_cast.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "using_types_O2",
+      "path": "cases/using_types.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "address_of_param_O2",
+      "path": "cases/address_of_param.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "compound_assign_O2",
+      "path": "cases/compound_assign.ex",
+      "exit": 51,
+      "opt": 2
+    },
+    {
+      "name": "integer_increment_O2",
+      "path": "cases/integer_increment.ex",
+      "exit": 65,
+      "opt": 2
+    },
+    {
+      "name": "pointer_O2",
+      "path": "cases/pointer.ex",
+      "exit": 42,
+      "opt": 2
+    },
+    {
+      "name": "buffer_pointer_O2",
+      "path": "cases/buffer_pointer.ex",
+      "exit": 65,
+      "opt": 2
+    },
+    {
+      "name": "buffer_slice_O2",
+      "path": "cases/buffer_slice.ex",
+      "exit": 87,
+      "opt": 2
+    },
+    {
+      "name": "buffer_cast_read_O2",
+      "path": "cases/buffer_cast_read.ex",
+      "exit": 65,
+      "opt": 2
+    },
+    {
+      "name": "buffer_slice_write_O2",
+      "path": "cases/buffer_slice_write.ex",
+      "exit": 90,
+      "opt": 2
+    },
+    {
+      "name": "buffer_data_init_O2",
+      "path": "cases/buffer_data_init.ex",
+      "exit": 65,
+      "opt": 2
+    },
+    {
+      "name": "struct_basic_O2",
+      "path": "cases/struct_basic.ex",
+      "exit": 54,
+      "opt": 2
+    },
+    {
+      "name": "struct_natural_O2",
+      "path": "cases/struct_natural.ex",
+      "exit": 112,
+      "opt": 2
+    },
+    {
+      "name": "struct_aggregate_O2",
+      "path": "cases/struct_aggregate.ex",
+      "exit": 112,
+      "opt": 2
+    },
+    {
+      "name": "struct_aggregate_natural_O2",
+      "path": "cases/struct_aggregate_natural.ex",
+      "exit": 4,
+      "opt": 2
+    },
+    {
+      "name": "struct_aggregate_nested_copy_O2",
+      "path": "cases/struct_aggregate_nested_copy.ex",
+      "exit": 18,
+      "opt": 2
+    },
+    {
+      "name": "struct_local_O2",
+      "path": "cases/struct_local.ex",
+      "exit": 7,
+      "opt": 2
+    },
+    {
+      "name": "struct_byval_O2",
+      "path": "cases/struct_byval.ex",
+      "exit": 37,
+      "opt": 2
+    },
+    {
+      "name": "struct_byval_mutate_O2",
+      "path": "cases/struct_byval_mutate.ex",
+      "exit": 104,
+      "opt": 2
+    },
+    {
+      "name": "struct_byval_natural_O2",
+      "path": "cases/struct_byval_natural.ex",
+      "exit": 3,
+      "opt": 2
+    },
+    {
+      "name": "struct_restrict_nominal_O2",
+      "path": "cases/struct_restrict_nominal.ex",
+      "exit": 30,
+      "opt": 2
+    },
+    {
+      "name": "struct_unrestrict_arg_O2",
+      "path": "cases/struct_unrestrict_arg.ex",
+      "exit": 30,
+      "opt": 2
+    },
+    {
+      "name": "struct_to_buffer_O2",
+      "path": "cases/struct_to_buffer.ex",
+      "exit": 24,
+      "opt": 2
+    },
+    {
+      "name": "struct_to_buffer_return_O2",
+      "path": "cases/struct_to_buffer_return.ex",
+      "exit": 6,
+      "opt": 2
+    },
+    {
+      "name": "struct_replacement_basic_O2",
+      "path": "cases/struct_replacement_basic.ex",
+      "exit": 15,
+      "opt": 2
+    },
+    {
+      "name": "struct_replacement_ptr_O2",
+      "path": "cases/struct_replacement_ptr.ex",
+      "exit": 105,
+      "opt": 2
+    },
+    {
+      "name": "section_attr_inline_O2",
+      "path": "cases/section_attr_inline.ex",
+      "exit": 5,
+      "opt": 2
+    },
+    {
+      "name": "string_literal_O2",
+      "path": "cases/string_literal.ex",
+      "exit": 65,
+      "opt": 2
+    },
+    {
+      "name": "decimal_fixed_assignment_O2",
+      "path": "cases/decimal_fixed_assignment.ex",
+      "exit": 1,
+      "opt": 2
+    },
+    {
+      "name": "decimal_cast_O2",
+      "path": "cases/decimal_cast.ex",
+      "exit": 3,
+      "opt": 2
+    },
+    {
+      "name": "const_fold_O2",
+      "path": "cases/const_fold.ex",
+      "exit": 6,
+      "opt": 2
+    },
+    {
+      "name": "mod_const_O2",
+      "path": "cases/mod_const.ex",
+      "exit": 2,
+      "opt": 2
+    },
+    {
+      "name": "if_else_O2",
+      "path": "cases/if_else.ex",
+      "exit": 10,
+      "opt": 2
+    },
+    {
+      "name": "if_elseif_O2",
+      "path": "cases/if_elseif.ex",
+      "exit": 2,
+      "opt": 2
+    },
+    {
+      "name": "while_loop_O2",
+      "path": "cases/while_loop.ex",
+      "exit": 15,
+      "opt": 2
+    },
+    {
+      "name": "for_loop_O2",
+      "path": "cases/for_loop.ex",
+      "exit": 20,
+      "opt": 2
+    },
+    {
+      "name": "local_basic_O2",
+      "path": "cases/local_basic.ex",
+      "exit": 36,
+      "opt": 2
+    },
+    {
+      "name": "local_recursion_O2",
+      "path": "cases/local_recursion.ex",
+      "exit": 120,
+      "opt": 2
+    },
+    {
+      "name": "local_buffer_arg_O2",
+      "path": "cases/local_buffer_arg.ex",
+      "exit": 215,
+      "opt": 2
+    },
+    {
+      "name": "logical_shortcircuit_O2",
+      "path": "cases/logical_shortcircuit.ex",
+      "exit": 12,
+      "opt": 2
+    },
+    {
+      "name": "logical_loops_O2",
+      "path": "cases/logical_loops.ex",
+      "exit": 26,
+      "opt": 2
+    },
+    {
+      "name": "continue_for_O2",
+      "path": "cases/continue_for.ex",
+      "exit": 20,
+      "opt": 2
+    },
+    {
+      "name": "nested_break_O2",
+      "path": "cases/nested_break.ex",
+      "exit": 36,
+      "opt": 2
+    },
+    {
+      "name": "break_continue_mixed_O2",
+      "path": "cases/break_continue_mixed.ex",
+      "exit": 19,
+      "opt": 2
+    },
+    {
+      "name": "break_dead_code_O1",
+      "path": "cases/break_dead_code.ex",
+      "exit": 3,
+      "opt": 1
+    },
+    {
+      "name": "break_dead_code_O2",
+      "path": "cases/break_dead_code.ex",
+      "exit": 3,
+      "opt": 2
+    },
+    {
+      "name": "block_cmp_equal_O2",
+      "path": "cases/block_cmp_equal.ex",
+      "exit": 43,
+      "opt": 2
+    },
+    {
+      "name": "block_cmp_size_O2",
+      "path": "cases/block_cmp_size.ex",
+      "exit": 54,
+      "opt": 2
+    },
+    {
+      "name": "block_cmp_content_O2",
+      "path": "cases/block_cmp_content.ex",
+      "exit": 10,
+      "opt": 2
+    },
+    {
+      "name": "block_cmp_slice_O2",
+      "path": "cases/block_cmp_slice.ex",
+      "exit": 30,
+      "opt": 2
+    },
+    {
+      "name": "block_cmp_local_O2",
+      "path": "cases/block_cmp_local.ex",
+      "exit": 3,
+      "opt": 2
+    },
+    {
+      "name": "project_functions",
+      "path": "multifile/functions/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_vars",
+      "path": "multifile/vars/project.json",
+      "exit": 5
+    },
+    {
+      "name": "project_stl",
+      "path": "multifile/stl/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_stl_io",
+      "path": "multifile/stl_io/project.json",
+      "exit": 69
+    },
+    {
+      "name": "std_edge",
+      "path": "cases/std_edge.ex",
+      "exit": 42
+    },
+    {
+      "name": "project_usings",
+      "path": "multifile/usings/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_strings",
+      "path": "multifile/strings/project.json",
+      "exit": 65
+    },
+    {
+      "name": "project_consts",
+      "path": "multifile/consts/project.json",
+      "exit": 65
+    },
+    {
+      "name": "project_local_isolation",
+      "path": "multifile/local_isolation/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_struct_visibility",
+      "path": "multifile/struct_visibility/project.json",
+      "exit": 35
+    },
+    {
+      "name": "project_struct_byval",
+      "path": "multifile/struct_byval/project.json",
+      "exit": 37
+    },
+    {
+      "name": "project_struct_restrict",
+      "path": "multifile/struct_restrict/project.json",
+      "exit": 37
+    },
+    {
+      "name": "compile_error_undefined_function",
+      "path": "cases/undefined_function.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_import_with_body",
+      "path": "cases/import_with_body.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_big_literal_error",
+      "path": "cases/big_literal_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_bigint_arg_error",
+      "path": "cases/bigint_arg_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_wide_param_error",
+      "path": "cases/wide_param_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_wide_return_error",
+      "path": "cases/wide_return_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_wide_width_error",
+      "path": "cases/wide_width_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_fixed_width_error",
+      "path": "cases/fixed_width_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_float_param_error",
+      "path": "cases/float_param_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_float_return_error",
+      "path": "cases/float_return_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_void_value_error",
+      "path": "cases/void_value_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_invalid_type_width",
+      "path": "cases/invalid_type_width.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_unterminated_string",
+      "path": "cases/unterminated_string.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_duplicate_symbol_error",
+      "path": "cases/duplicate_symbol_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_export_collision_error",
+      "path": "cases/export_collision_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_entry_return_error",
+      "path": "cases/entry_return_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_using_restrict_error",
+      "path": "cases/using_restrict_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_bool_literal_error",
+      "path": "cases/bool_literal_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_builtin_redefine_error",
+      "path": "cases/builtin_redefine_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_invalid_escape_error",
+      "path": "cases/invalid_escape_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_overflow_error",
+      "path": "cases/buffer_overflow_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_assign_error",
+      "path": "cases/buffer_assign_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_index_oob_error",
+      "path": "cases/buffer_index_oob_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_slice_oob_error",
+      "path": "cases/buffer_slice_oob_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_cast_read_oob_error",
+      "path": "cases/buffer_cast_read_oob_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_convert_size_error",
+      "path": "cases/buffer_convert_size_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_cast_size_error",
+      "path": "cases/buffer_cast_size_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_restrict_assign_error",
+      "path": "cases/buffer_restrict_assign_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_restrict_arg_error",
+      "path": "cases/buffer_restrict_arg_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_restrict_return_error",
+      "path": "cases/buffer_restrict_return_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_compound_assign_error",
+      "path": "cases/compound_assign_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_pointer_add_error",
+      "path": "cases/pointer_add_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_increment_const_error",
+      "path": "cases/increment_const_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_decimal_int_error",
+      "path": "cases/decimal_int_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_const_error",
+      "path": "cases/buffer_const_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_const_reassign_error",
+      "path": "cases/const_reassign_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_const_deref_error",
+      "path": "cases/buffer_const_deref_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_const_init_error",
+      "path": "cases/buffer_const_init_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_const_fit_error",
+      "path": "cases/const_fit_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_global_init_pointer_error",
+      "path": "cases/global_init_pointer_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_buffer_empty_view_error",
+      "path": "cases/buffer_empty_view_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_nominal_error",
+      "path": "cases/struct_nominal_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_aggregate_count_error",
+      "path": "cases/struct_aggregate_count_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_aggregate_range_error",
+      "path": "cases/struct_aggregate_range_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_aggregate_global_error",
+      "path": "cases/struct_aggregate_global_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_byval_size_error",
+      "path": "cases/struct_byval_size_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_byval_import_error",
+      "path": "cases/struct_byval_import_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_restrict_layout_error",
+      "path": "cases/struct_restrict_layout_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_restrict_aggregate_error",
+      "path": "cases/struct_restrict_aggregate_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_to_buffer_error",
+      "path": "cases/struct_to_buffer_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_struct_replacement_cycle_error",
+      "path": "cases/struct_replacement_cycle_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_section_attr_const_error",
+      "path": "cases/section_attr_const_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_restrict_error",
+      "path": "cases/enum_restrict_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_duplicate_error",
+      "path": "cases/enum_duplicate_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_no_value_error",
+      "path": "cases/enum_no_value_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_overflow_error",
+      "path": "cases/enum_overflow_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_autoinc_error",
+      "path": "cases/enum_autoinc_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_buffer_error",
+      "path": "cases/enum_buffer_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_buffer_fit_error",
+      "path": "cases/enum_buffer_fit_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_type_error",
+      "path": "cases/enum_type_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_redefine_error",
+      "path": "cases/enum_redefine_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_step_value_error",
+      "path": "cases/enum_step_value_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_step_type_error",
+      "path": "cases/enum_step_type_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_enum_unsupported_error",
+      "path": "cases/enum_unsupported_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_global_in_function_error",
+      "path": "cases/global_in_function_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_var_in_function_error",
+      "path": "cases/var_in_function_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_local_noframe_error",
+      "path": "cases/local_noframe_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_frame_on_var_error",
+      "path": "cases/frame_on_var_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_noframe_on_local_error",
+      "path": "cases/noframe_on_local_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_local_buffer_bounds_error",
+      "path": "cases/local_buffer_bounds_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_local_const_buffer_write_error",
+      "path": "cases/local_const_buffer_write_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_frame_noframe_conflict_error",
+      "path": "cases/frame_noframe_conflict_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_local_export_error",
+      "path": "cases/local_export_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_attr_local_error",
+      "path": "cases/attr_local_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_attr_global_error",
+      "path": "cases/attr_global_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_logical_bad_operand_error",
+      "path": "cases/logical_bad_operand_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_break_outside_loop_error",
+      "path": "cases/break_outside_loop_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_continue_outside_loop_error",
+      "path": "cases/continue_outside_loop_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_block_cmp_int_error",
+      "path": "cases/block_cmp_int_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_exir_unimplemented_error",
+      "path": "cases/exir_unimplemented_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_signed_mismatch_error",
+      "path": "cases/signed_mismatch_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_pointer_from_int_error",
+      "path": "cases/pointer_from_int_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_negative_unsigned_error",
+      "path": "cases/negative_unsigned_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_div_zero_error",
+      "path": "cases/div_zero_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_mod_zero_error",
+      "path": "cases/mod_zero_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "compile_error_frame_limit_error",
+      "path": "cases/frame_limit_error.ex",
+      "error": "error"
+    },
+    {
+      "name": "project_app_with_dep",
+      "path": "projects/app_with_dep/project.json",
+      "exit": 49
+    }
+  ]
+}

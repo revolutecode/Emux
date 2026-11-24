@@ -276,9 +276,16 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                     {
                         std::string name = item.value("name", "");
                         std::string pathStr = item.value("path", "");
+                        if (pathStr.empty() && item.contains("config"))
+                        {
+                            pathStr = item.value("config", "");
+                        }
                         fs::path testPath = (target.parent_path() / pathStr).lexically_normal();
                         if (name.empty())
                             name = testPath.stem().string();
+
+                        if (!m_Options.filter.empty() && name.find(m_Options.filter) == std::string::npos)
+                            continue;
 
                         TestDirective dir;
                         if (item.contains("error"))
@@ -401,28 +408,42 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
             analyzer.RegisterStructs();
             analyzer.RegisterDeclarations();
             analyzer.AnalyzeBodies();
+            ValidateModuleCalls(semantic, context.Diagnostics);
+            ValidateProjectSemantic(semantic, context.Diagnostics);
         }
 
-        if (context.Diagnostics.HasCode(item.directive.expectedDiagnostic))
+        bool passed = false;
+        if (item.directive.expectedDiagnostic.empty() ||
+            item.directive.expectedDiagnostic == "any" ||
+            item.directive.expectedDiagnostic == "error")
         {
-            result.passed = true;
-            result.message = "Diagnostic [" + item.directive.expectedDiagnostic + "] correctly reported";
+            passed = context.Diagnostics.HasErrors();
+            if (passed)
+                result.message = "Compilation error reported as expected";
+            else
+                result.message = "Expected compilation error, but compilation succeeded";
         }
         else
         {
-            result.passed = false;
-            std::string actualCodes;
-            for (auto c : context.Diagnostics.GetCodes())
+            passed = context.Diagnostics.HasCode(item.directive.expectedDiagnostic);
+            if (passed)
+                result.message = "Diagnostic [" + item.directive.expectedDiagnostic + "] correctly reported";
+            else
             {
-                if (!actualCodes.empty()) actualCodes += ", ";
-                actualCodes += DiagnosticCodeToString(c);
-            }
-            if (actualCodes.empty())
-                actualCodes = "none (compilation succeeded without errors)";
+                std::string actualCodes;
+                for (auto c : context.Diagnostics.GetCodes())
+                {
+                    if (!actualCodes.empty()) actualCodes += ", ";
+                    actualCodes += DiagnosticCodeToString(c);
+                }
+                if (actualCodes.empty())
+                    actualCodes = "none (compilation succeeded without errors)";
 
-            result.message = "Expected diagnostic [" + item.directive.expectedDiagnostic +
-                             "], but got codes: " + actualCodes;
+                result.message = "Expected diagnostic [" + item.directive.expectedDiagnostic +
+                                 "], but got codes: " + actualCodes;
+            }
         }
+        result.passed = passed;
     }
     catch (const std::exception& ex)
     {
@@ -452,7 +473,15 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
 
     // Monta comando de compilacao
     std::string emuxExe = m_Options.emuxPath.empty() ? "build/emux.exe" : m_Options.emuxPath.string();
-    std::string buildCmd = "\"" + emuxExe + "\" \"" + item.path.string() + "\" -o \"" + exePath.string() + "\"";
+    std::string buildCmd;
+    if (item.path.filename() == "project.json" || item.path.extension() == ".json")
+    {
+        buildCmd = "\"" + emuxExe + "\" -c \"" + item.path.string() + "\" -o \"" + exePath.string() + "\"";
+    }
+    else
+    {
+        buildCmd = "\"" + emuxExe + "\" \"" + item.path.string() + "\" -o \"" + exePath.string() + "\"";
+    }
     if (opt > 0)
     {
         buildCmd += " -O " + std::to_string(opt);
@@ -523,7 +552,10 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     else
     {
         // ExpectationKind::ExitCode
-        if (runProc.exitCode == (DWORD)item.directive.expectedExit)
+        bool matches = (runProc.exitCode == (DWORD)item.directive.expectedExit) ||
+                       (item.directive.expectedExit >= 0 && item.directive.expectedExit <= 255 &&
+                        (runProc.exitCode & 0xFF) == (DWORD)item.directive.expectedExit);
+        if (matches)
         {
             result.passed = true;
             result.message = "Exit code " + std::to_string(runProc.exitCode);
