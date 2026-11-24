@@ -18,6 +18,19 @@ Emux é uma linguagem de programação de sistemas e médio nível (situada estr
 
 ## Compilação e Uso
 
+### Compilar o Compilador (fonte)
+
+O build usa CMake Presets (Ninja + GCC). O preset `release` compila com
+`-Werror` e deixa o binário em `build/release/`:
+
+```bash
+cmake --preset release
+cmake --build --preset fast
+```
+
+Presets disponíveis: `release` (build preset `fast`), `debug` (`fast-debug`)
+e `sanitize` (ASan/UBSan, Linux). Os build presets fixam `jobs: 4`.
+
 ### Linha de Comando Rápida
 
 ```bash

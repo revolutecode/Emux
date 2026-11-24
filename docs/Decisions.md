@@ -1625,7 +1625,7 @@ Contrato e versionamento:
   suite.json + runner integrado cobrem a mesma matriz de casos.
 
 Validacao:
-- `cmake --build build -- -j 8` concluido.
-- `build/emux.exe --test tests -j 4`: 356 passed, 0 failed of 356 tests,
+- `cmake --preset release` e `cmake --build --preset fast` (jobs=4) concluidos.
+- `build/release/emux.exe --test tests -j 4`: 356 passed, 0 failed of 356 tests,
   incluindo struct_replacement_basic/assign/func/ptr, os casos _O2 e os
   compile_error_*.

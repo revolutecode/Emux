@@ -5,6 +5,8 @@ set -o pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -n "${1:-}" ]; then
     emux="$1"
+elif [ -f "$root/build/release/emux.exe" ]; then
+    emux="$root/build/release/emux.exe"
 elif [ -f "$root/build/emux.exe" ]; then
     emux="$root/build/emux.exe"
 else

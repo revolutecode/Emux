@@ -62,14 +62,12 @@ int Application::Run(
             fs::path filePath = fs::absolute(args.file).lexically_normal();
             fs::path sourceDir = filePath.parent_path();
 
-            project = Config::Project{
-                .name = filePath.filename().string(),
-                .type = { "executable" },
-                .arch = cliArch.value_or(Architecture::X86_64),
-                .output = filePath.stem(),
-                .include = CompilerDriver::DefaultIncludeDirectories(sourceDir, executablePath),
-                .sources = { filePath }
-            };
+            project.name = filePath.filename().string();
+            project.type = "executable";
+            project.arch = cliArch.value_or(Architecture::X86_64);
+            project.output = filePath.stem();
+            project.include = CompilerDriver::DefaultIncludeDirectories(sourceDir, executablePath);
+            project.sources = { filePath };
         }
         else if (!args.config.empty() && fs::exists(args.config))
         {

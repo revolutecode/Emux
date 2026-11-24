@@ -1183,17 +1183,19 @@ bool CompilerDriver::CompileFile(
 )
 {
     fs::path absSource = fs::absolute(sourceFile).lexically_normal();
-    Config::Project project{
-        .name = absSource.filename().string(),
-        .type = "executable",
-        .arch = m_Options.arch,
-        .subsystem = m_Options.subsystem,
-        .semicolons = m_Options.semicolons,
-        .opt = m_Options.optLevel,
-        .output = outputFile.empty() ? absSource.stem() : outputFile,
-        .include = DefaultIncludeDirectories(absSource.parent_path(), m_Options.executablePath),
-        .sources = { absSource }
-    };
+
+    // Atribuicoes explicitas em vez de inicializacao agregada: o
+    // Config::Project pode ganhar campos novos sem quebrar -Werror.
+    Config::Project project;
+    project.name = absSource.filename().string();
+    project.type = "executable";
+    project.arch = m_Options.arch;
+    project.subsystem = m_Options.subsystem;
+    project.semicolons = m_Options.semicolons;
+    project.opt = m_Options.optLevel;
+    project.output = outputFile.empty() ? absSource.stem() : outputFile;
+    project.include = DefaultIncludeDirectories(absSource.parent_path(), m_Options.executablePath);
+    project.sources = { absSource };
 
     return CompileProject(project, diagnostics);
 }

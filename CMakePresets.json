@@ -51,16 +51,17 @@
     {
       "name": "fast",
       "configurePreset": "release",
-      "jobs": 2
+      "jobs": 4
     },
     {
       "name": "fast-debug",
       "configurePreset": "debug",
-      "jobs": 2
+      "jobs": 4
     },
     {
       "name": "sanitize",
-      "configurePreset": "sanitize"
+      "configurePreset": "sanitize",
+      "jobs": 4
     }
   ]
 }

@@ -108,7 +108,9 @@ TestRunner::TestRunner(Options options)
     if (m_Options.emuxPath.empty())
     {
         // Tenta localizar emux.exe no diretorio de execucao ou build
-        if (fs::exists("build/emux.exe"))
+        if (fs::exists("build/release/emux.exe"))
+            m_Options.emuxPath = fs::absolute("build/release/emux.exe");
+        else if (fs::exists("build/emux.exe"))
             m_Options.emuxPath = fs::absolute("build/emux.exe");
         else if (fs::exists("emux.exe"))
             m_Options.emuxPath = fs::absolute("emux.exe");
@@ -373,10 +375,7 @@ std::vector<TestItem> TestRunner::DiscoverTests()
     if (fs::is_regular_file(target) && target.extension() == ".ex")
     {
         auto dir = ParseDirectives(target);
-        TestDirective directive = dir.value_or(TestDirective{
-            .kind = ExpectationKind::ExitCode,
-            .expectedExit = 0
-        });
+        TestDirective directive = dir.value_or(TestDirective{});
         items.push_back({ target.stem().string(), fs::absolute(target), directive });
         return items;
     }
@@ -393,10 +392,7 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                     continue;
 
                 auto dir = ParseDirectives(entry.path());
-                TestDirective directive = dir.value_or(TestDirective{
-                    .kind = ExpectationKind::ExitCode,
-                    .expectedExit = 0
-                });
+                TestDirective directive = dir.value_or(TestDirective{});
                 items.push_back({ name, fs::absolute(entry.path()), directive });
             }
         }

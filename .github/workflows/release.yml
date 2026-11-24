@@ -41,7 +41,7 @@ jobs:
 
       - name: Build
         timeout-minutes: 30
-        run: cmake --build build/release
+        run: cmake --build --preset fast
 
       - name: Test
         timeout-minutes: 30
