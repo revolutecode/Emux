@@ -74,6 +74,8 @@ private:
     Options m_Options;
 
     std::vector<TestItem> DiscoverTests();
+    // Expande cada item em (arquitetura, otimizacao) e aplica o filtro de nome.
+    std::vector<TestItem> ExpandMatrix(std::vector<TestItem> items);
     TestResult RunSingleTest(const TestItem& item);
     TestResult RunDiagnosticTest(const TestItem& item);
     TestResult RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt);

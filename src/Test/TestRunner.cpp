@@ -9,6 +9,7 @@
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 #include <Emux/Core/Logger.hpp>
+#include <Emux/Generator/NumericRuntime.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -98,6 +99,25 @@ std::string Trim(std::string_view str)
     while (!str.empty() && (str.back() == ' ' || str.back() == '\t' || str.back() == '\r' || str.back() == '\n'))
         str.remove_suffix(1);
     return std::string(str);
+}
+
+void AppendArchTokens(const std::string& spec, std::vector<Emux::Architecture>& out)
+{
+    std::istringstream iss(spec);
+    std::string part;
+    while (std::getline(iss, part, ','))
+    {
+        std::string tok = Trim(part);
+        std::transform(tok.begin(), tok.end(), tok.begin(), ::tolower);
+        if (tok.empty()) continue;
+
+        const bool is64 = (tok == "x86_64" || tok == "x64" || tok == "64" || tok == "amd64");
+        const bool is32 = (tok == "x86" || tok == "i386" || tok == "32");
+        if (is64 && std::find(out.begin(), out.end(), Emux::Architecture::X86_64) == out.end())
+            out.push_back(Emux::Architecture::X86_64);
+        else if (is32 && std::find(out.begin(), out.end(), Emux::Architecture::X86) == out.end())
+            out.push_back(Emux::Architecture::X86);
+    }
 }
 
 } // namespace
@@ -228,10 +248,7 @@ std::optional<TestDirective> TestRunner::ParseDirectives(const fs::path& file)
             else if (key == "arch")
             {
                 directive.archs.clear();
-                if (val.find("x86") != std::string::npos && val.find("x86_64") == std::string::npos)
-                    directive.archs.push_back(Emux::Architecture::X86);
-                if (val.find("x64") != std::string::npos || val.find("x86_64") != std::string::npos || val.find("64") != std::string::npos)
-                    directive.archs.push_back(Emux::Architecture::X86_64);
+                AppendArchTokens(val, directive.archs);
                 if (directive.archs.empty())
                     directive.archs.push_back(Emux::Architecture::X86_64);
             }
@@ -306,9 +323,6 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                         if (name.empty())
                             name = testPath.stem().string();
 
-                        if (!m_Options.filter.empty() && name.find(m_Options.filter) == std::string::npos)
-                            continue;
-
                         TestDirective dir;
                         if (item.contains("error") || item.contains("errors") || item.contains("diagnostic"))
                         {
@@ -360,16 +374,35 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                         if (item.contains("arch"))
                         {
                             dir.archs.clear();
-                            std::string a = item.at("arch").get<std::string>();
-                            if (a.find("x86") != std::string::npos) dir.archs.push_back(Emux::Architecture::X86);
-                            if (a.find("64") != std::string::npos) dir.archs.push_back(Emux::Architecture::X86_64);
+                            const auto& archVal = item.at("arch");
+                            if (archVal.is_string())
+                            {
+                                AppendArchTokens(archVal.get<std::string>(), dir.archs);
+                            }
+                            else if (archVal.is_array())
+                            {
+                                for (const auto& a : archVal)
+                                    if (a.is_string())
+                                        AppendArchTokens(a.get<std::string>(), dir.archs);
+                            }
+                            if (dir.archs.empty())
+                                dir.archs.push_back(Emux::Architecture::X86_64);
                         }
 
                         if (item.contains("opt"))
                         {
                             dir.optLevels.clear();
-                            if (item.at("opt").is_number())
-                                dir.optLevels.push_back(item.at("opt").get<unsigned>());
+                            const auto& optVal = item.at("opt");
+                            if (optVal.is_number())
+                                dir.optLevels.push_back(optVal.get<unsigned>());
+                            else if (optVal.is_array())
+                            {
+                                for (const auto& level : optVal)
+                                    if (level.is_number())
+                                        dir.optLevels.push_back(level.get<unsigned>());
+                            }
+                            if (dir.optLevels.empty())
+                                dir.optLevels.push_back(0);
                         }
 
                         items.push_back({ name, testPath, dir });
@@ -378,7 +411,7 @@ std::vector<TestItem> TestRunner::DiscoverTests()
             }
             catch (...) {}
         }
-        return items;
+        return ExpandMatrix(std::move(items));
     }
 
     // Se apontar para um unico arquivo .ex
@@ -387,7 +420,7 @@ std::vector<TestItem> TestRunner::DiscoverTests()
         auto dir = ParseDirectives(target);
         TestDirective directive = dir.value_or(TestDirective{});
         items.push_back({ target.stem().string(), fs::absolute(target), directive });
-        return items;
+        return ExpandMatrix(std::move(items));
     }
 
     // Se for um diretorio, escaneia arquivos .ex
@@ -398,8 +431,6 @@ std::vector<TestItem> TestRunner::DiscoverTests()
             if (entry.is_regular_file() && entry.path().extension() == ".ex")
             {
                 std::string name = entry.path().stem().string();
-                if (!m_Options.filter.empty() && name.find(m_Options.filter) == std::string::npos)
-                    continue;
 
                 auto dir = ParseDirectives(entry.path());
                 TestDirective directive = dir.value_or(TestDirective{});
@@ -408,7 +439,56 @@ std::vector<TestItem> TestRunner::DiscoverTests()
         }
     }
 
-    return items;
+    return ExpandMatrix(std::move(items));
+}
+
+std::vector<TestItem> TestRunner::ExpandMatrix(std::vector<TestItem> items)
+{
+    std::vector<TestItem> expanded;
+    expanded.reserve(items.size());
+
+    for (const auto& item : items)
+    {
+        // Testes de diagnostico nao geram binario: o nivel de otimizacao
+        // nao se aplica.
+        if (item.directive.kind == ExpectationKind::Diagnostic)
+        {
+            if (m_Options.filter.empty() || item.name.find(m_Options.filter) != std::string::npos)
+                expanded.push_back(item);
+            continue;
+        }
+
+        const auto archs = item.directive.archs.empty()
+            ? std::vector<Emux::Architecture>{ Emux::Architecture::X86_64 }
+            : item.directive.archs;
+        const auto opts = item.directive.optLevels.empty()
+            ? std::vector<unsigned>{ 0 }
+            : item.directive.optLevels;
+
+        for (const auto arch : archs)
+        {
+            for (const auto opt : opts)
+            {
+                TestItem run = item;
+                run.directive.archs = { arch };
+                run.directive.optLevels = { opt };
+
+                // Nomes estaveis: O0 mantem o nome base e O1/O2 ganham sufixo,
+                // como as entradas antigas do suite.json.
+                if (archs.size() > 1)
+                    run.name += arch == Emux::Architecture::X86 ? "_x86" : "_x64";
+                if (opt != 0)
+                    run.name += "_O" + std::to_string(opt);
+
+                if (!m_Options.filter.empty() && run.name.find(m_Options.filter) == std::string::npos)
+                    continue;
+
+                expanded.push_back(std::move(run));
+            }
+        }
+    }
+
+    return expanded;
 }
 
 TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
@@ -420,7 +500,17 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
 
     try
     {
+        const Emux::Architecture arch = item.directive.archs.empty()
+            ? Emux::Architecture::X86_64
+            : item.directive.archs.front();
+        const unsigned ptrBits = PointerBits(arch);
+
         CompilerContext context;
+        context.Project.arch = arch;
+        context.Project.include = CompilerDriver::DefaultIncludeDirectories(
+            item.path.parent_path(),
+            m_Options.emuxPath
+        );
         SourceFile file = FileReader::Read(item.path);
         const std::string sourceKey = file.GetName();
         context.Sources[sourceKey] = std::move(file);
@@ -443,12 +533,12 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
         if (!context.Diagnostics.HasErrors() && context.AST)
         {
             SemanticContext semantic;
-            RegisterBuiltinTypes(semantic, 64);
+            RegisterBuiltinTypes(semantic, ptrBits);
             for (const auto& [name, scope] : context.Scopes)
             {
                 semantic.Scopes.emplace(name, scope);
             }
-            SemanticAnalyzer analyzer(*context.AST, semantic, context.Diagnostics, 64);
+            SemanticAnalyzer analyzer(*context.AST, semantic, context.Diagnostics, ptrBits);
             analyzer.RegisterTypeAliases();
             analyzer.RegisterEnums();
             analyzer.RegisterStructs();
@@ -579,6 +669,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     driverOpts.optLevel = opt;
     driverOpts.output = exePath;
     driverOpts.executablePath = m_Options.emuxPath;
+    driverOpts.runtimeCacheDir = outDir / ".runtime";
     driverOpts.forceRebuild = true;
     driverOpts.quiet = true;
 
@@ -749,6 +840,32 @@ int TestRunner::Run()
     }
 
     std::cout << "Discovered " << tests.size() << " test(s).\n\n";
+
+    // Pre-aquece o runtime numerico x64 uma unica vez em cache partilhada,
+    // evitando recompilar o mesmo C com gcc em cada teste de execucao.
+    bool needsX64Runtime = false;
+    for (const auto& t : tests)
+    {
+        if (t.directive.kind != ExpectationKind::Diagnostic)
+        {
+            const Emux::Architecture a = t.directive.archs.empty()
+                ? Emux::Architecture::X86_64
+                : t.directive.archs.front();
+            if (a == Emux::Architecture::X86_64)
+            {
+                needsX64Runtime = true;
+                break;
+            }
+        }
+    }
+    if (needsX64Runtime)
+    {
+        std::error_code ec;
+        const fs::path runtimeDir = fs::path("tests/out") / ".runtime";
+        fs::create_directories(runtimeDir, ec);
+        fs::path rtObj;
+        PrepareNumericRuntime(runtimeDir, rtObj, runtimeDir / "runtime.log");
+    }
 
     unsigned jobs = m_Options.jobs > 0 ? m_Options.jobs : std::thread::hardware_concurrency();
     if (jobs == 0) jobs = 4;

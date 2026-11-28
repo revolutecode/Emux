@@ -1119,7 +1119,9 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
 
     if (numericRuntime)
     {
-        const fs::path runtimeDir = cacheRoot / "runtime";
+        const fs::path runtimeDir = m_Options.runtimeCacheDir.empty()
+            ? (cacheRoot / "runtime")
+            : m_Options.runtimeCacheDir;
         const fs::path runtimeLogPath = linkDir / "runtime.log";
         fs::path runtimeObject;
 

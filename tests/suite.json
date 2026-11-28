@@ -6,43 +6,39 @@
       "exit": 147
     },
     {
-      "name": "exec_buffer_O2",
+      "name": "exec_buffer",
       "path": "cases/exec_buffer_o2.ex",
       "exit": 36,
-      "opt": 2
+      "opt": [
+        2
+      ]
     },
     {
       "name": "exec_block",
       "path": "cases/exec_block.ex",
-      "exit": 31
-    },
-    {
-      "name": "exec_block_O2",
-      "path": "cases/exec_block.ex",
       "exit": 31,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_struct_core",
       "path": "cases/exec_struct_core.ex",
-      "exit": 18
-    },
-    {
-      "name": "exec_struct_core_O2",
-      "path": "cases/exec_struct_core.ex",
       "exit": 18,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_struct_interop",
       "path": "cases/exec_struct_interop.ex",
-      "exit": 137
-    },
-    {
-      "name": "exec_struct_interop_O2",
-      "path": "cases/exec_struct_interop.ex",
       "exit": 137,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_enum",
@@ -62,13 +58,11 @@
     {
       "name": "exec_local",
       "path": "cases/exec_local.ex",
-      "exit": 15
-    },
-    {
-      "name": "exec_local_O2",
-      "path": "cases/exec_local.ex",
       "exit": 15,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_float",
@@ -76,10 +70,12 @@
       "exit": 183
     },
     {
-      "name": "exec_float_O2",
+      "name": "exec_float",
       "path": "cases/exec_float_o2.ex",
       "exit": 42,
-      "opt": 2
+      "opt": [
+        2
+      ]
     },
     {
       "name": "exec_fixed",
@@ -89,13 +85,11 @@
     {
       "name": "exec_decimal",
       "path": "cases/exec_decimal.ex",
-      "exit": 78
-    },
-    {
-      "name": "exec_decimal_O2",
-      "path": "cases/exec_decimal.ex",
       "exit": 78,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_bigint",
@@ -105,85 +99,66 @@
     {
       "name": "exec_pointer",
       "path": "cases/exec_pointer.ex",
-      "exit": 200
-    },
-    {
-      "name": "exec_pointer_O2",
-      "path": "cases/exec_pointer.ex",
       "exit": 200,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_mod",
       "path": "cases/exec_mod.ex",
-      "exit": 224
-    },
-    {
-      "name": "exec_mod_O2",
-      "path": "cases/exec_mod.ex",
       "exit": 224,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_logical",
       "path": "cases/exec_logical.ex",
-      "exit": 212
-    },
-    {
-      "name": "exec_logical_O2",
-      "path": "cases/exec_logical.ex",
       "exit": 212,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_control_loops",
       "path": "cases/exec_control_loops.ex",
-      "exit": 213
-    },
-    {
-      "name": "exec_control_loops_O1",
-      "path": "cases/exec_control_loops.ex",
       "exit": 213,
-      "opt": 1
-    },
-    {
-      "name": "exec_control_loops_O2",
-      "path": "cases/exec_control_loops.ex",
-      "exit": 213,
-      "opt": 2
+      "opt": [
+        0,
+        1,
+        2
+      ]
     },
     {
       "name": "exec_control_branch",
       "path": "cases/exec_control_branch.ex",
-      "exit": 192
-    },
-    {
-      "name": "exec_control_branch_O2",
-      "path": "cases/exec_control_branch.ex",
       "exit": 192,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_expr_ops",
       "path": "cases/exec_expr_ops.ex",
-      "exit": 150
-    },
-    {
-      "name": "exec_expr_ops_O2",
-      "path": "cases/exec_expr_ops.ex",
       "exit": 150,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_expr_data",
       "path": "cases/exec_expr_data.ex",
-      "exit": 198
-    },
-    {
-      "name": "exec_expr_data_O2",
-      "path": "cases/exec_expr_data.ex",
       "exit": 198,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_func",
@@ -198,24 +173,20 @@
     {
       "name": "exec_section",
       "path": "cases/exec_section.ex",
-      "exit": 188
-    },
-    {
-      "name": "exec_section_O2",
-      "path": "cases/exec_section.ex",
       "exit": 188,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_std",
       "path": "cases/exec_std.ex",
-      "exit": 63
-    },
-    {
-      "name": "exec_std_O2",
-      "path": "cases/exec_std.ex",
       "exit": 63,
-      "opt": 2
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "exec_macro",
@@ -225,13 +196,81 @@
     {
       "name": "exec_opt",
       "path": "cases/exec_opt.ex",
-      "exit": 163
+      "exit": 163,
+      "opt": [
+        0,
+        2
+      ]
     },
     {
-      "name": "exec_opt_O2",
-      "path": "cases/exec_opt.ex",
-      "exit": 163,
-      "opt": 2
+      "name": "test_visibility_syntax",
+      "path": "cases/test_visibility_syntax.ex",
+      "exit": 16
+    },
+    {
+      "name": "fold",
+      "path": "cases/fold.ex",
+      "exit": 0
+    },
+    {
+      "name": "project_functions",
+      "path": "multifile/functions/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_vars",
+      "path": "multifile/vars/project.json",
+      "exit": 5
+    },
+    {
+      "name": "project_stl",
+      "path": "multifile/stl/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_stl_io",
+      "path": "multifile/stl_io/project.json",
+      "exit": 69
+    },
+    {
+      "name": "project_usings",
+      "path": "multifile/usings/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_strings",
+      "path": "multifile/strings/project.json",
+      "exit": 65
+    },
+    {
+      "name": "project_consts",
+      "path": "multifile/consts/project.json",
+      "exit": 65
+    },
+    {
+      "name": "project_local_isolation",
+      "path": "multifile/local_isolation/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_struct_visibility",
+      "path": "multifile/struct_visibility/project.json",
+      "exit": 35
+    },
+    {
+      "name": "project_struct_byval",
+      "path": "multifile/struct_byval/project.json",
+      "exit": 37
+    },
+    {
+      "name": "project_struct_restrict",
+      "path": "multifile/struct_restrict/project.json",
+      "exit": 37
+    },
+    {
+      "name": "project_app_with_dep",
+      "path": "projects/app_with_dep/project.json",
+      "exit": 49
     },
     {
       "name": "err_lexer",
@@ -398,16 +437,6 @@
       ]
     },
     {
-      "name": "test_visibility_syntax",
-      "path": "cases/test_visibility_syntax.ex",
-      "exit": 16
-    },
-    {
-      "name": "fold",
-      "path": "cases/fold.ex",
-      "exit": 0
-    },
-    {
       "name": "div_zero_runtime_trap_ud2",
       "path": "cases/div_zero_runtime.ex",
       "trap": "ud2"
@@ -426,66 +455,6 @@
       "name": "fixed_divzero_trap_ud2",
       "path": "cases/fixed_divzero.ex",
       "trap": "ud2"
-    },
-    {
-      "name": "project_functions",
-      "path": "multifile/functions/project.json",
-      "exit": 42
-    },
-    {
-      "name": "project_vars",
-      "path": "multifile/vars/project.json",
-      "exit": 5
-    },
-    {
-      "name": "project_stl",
-      "path": "multifile/stl/project.json",
-      "exit": 42
-    },
-    {
-      "name": "project_stl_io",
-      "path": "multifile/stl_io/project.json",
-      "exit": 69
-    },
-    {
-      "name": "project_usings",
-      "path": "multifile/usings/project.json",
-      "exit": 42
-    },
-    {
-      "name": "project_strings",
-      "path": "multifile/strings/project.json",
-      "exit": 65
-    },
-    {
-      "name": "project_consts",
-      "path": "multifile/consts/project.json",
-      "exit": 65
-    },
-    {
-      "name": "project_local_isolation",
-      "path": "multifile/local_isolation/project.json",
-      "exit": 42
-    },
-    {
-      "name": "project_struct_visibility",
-      "path": "multifile/struct_visibility/project.json",
-      "exit": 35
-    },
-    {
-      "name": "project_struct_byval",
-      "path": "multifile/struct_byval/project.json",
-      "exit": 37
-    },
-    {
-      "name": "project_struct_restrict",
-      "path": "multifile/struct_restrict/project.json",
-      "exit": 37
-    },
-    {
-      "name": "project_app_with_dep",
-      "path": "projects/app_with_dep/project.json",
-      "exit": 49
     }
   ]
 }

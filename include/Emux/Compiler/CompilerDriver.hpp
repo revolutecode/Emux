@@ -22,6 +22,7 @@ struct CompilerDriverOptions
     std::filesystem::path output;
     std::vector<std::filesystem::path> includes;
     std::filesystem::path executablePath; // argv[0] to locate std/ and tools
+    std::filesystem::path runtimeCacheDir; // opcional: partilha cache do runtime entre builds
     unsigned jobs = 0;
     bool forceRebuild = false;
     bool quiet = false;
