@@ -347,6 +347,16 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                             dir.expectedExit = item.value("exit", 0);
                         }
 
+                        if (item.contains("messages") && item.at("messages").is_array())
+                        {
+                            for (const auto& msgItem : item.at("messages"))
+                                dir.expectedMessages.push_back(msgItem.get<std::string>());
+                        }
+                        else if (item.contains("message") && item.at("message").is_string())
+                        {
+                            dir.expectedMessages.push_back(item.at("message").get<std::string>());
+                        }
+
                         if (item.contains("arch"))
                         {
                             dir.archs.clear();
@@ -502,6 +512,39 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
                                  "], got: [" + actualCodes + "]";
             }
         }
+        if (passed && !item.directive.expectedMessages.empty())
+        {
+            std::vector<std::string> missingMessages;
+            for (const auto& expected : item.directive.expectedMessages)
+            {
+                bool found = false;
+                for (const auto& diag : context.Diagnostics.All())
+                {
+                    if (diag.message.find(expected) != std::string::npos)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    missingMessages.push_back(expected);
+            }
+
+            if (!missingMessages.empty())
+            {
+                passed = false;
+                result.message = "Missing expected diagnostic message(s):";
+                for (const auto& missing : missingMessages)
+                    result.message += "\n    - " + missing;
+                result.message += "\n  actual diagnostics:";
+                for (const auto& diag : context.Diagnostics.All())
+                {
+                    if (diag.level == DiagnosticLevel::Error || diag.level == DiagnosticLevel::Fatal)
+                        result.message += "\n    - " + diag.message;
+                }
+            }
+        }
+
         result.passed = passed;
     }
     catch (const std::exception& ex)

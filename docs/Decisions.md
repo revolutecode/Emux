@@ -659,8 +659,8 @@ lowerings que existiam no builder textual. Os sintomas eram uma pilha de saltos 
    - Decisao: depois de emitir o terminator, o insert point passa para um bloco novo
      ("dead"). O backend emite sempre `Instructions` antes do `Terminator`, por isso
      qualquer statement atras de um salt incondicional seria reordenado para ANTES do salt.
-     Teste de regressao: `tests/cases/break_dead_code.ex` (codigo morto atras de
-     `continue`/`break` tem de nao correr).
+     Teste de regressao: `tests/cases/exec_control_loops.ex` (caso `break_dead_code`:
+     codigo morto atras de `continue`/`break` tem de nao correr).
 
 2. Atribuicao composta (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `++`, `--`).
    - O parser preenche `AssignmentNode::CompoundOp` e o comentario do node diz que "o valor
@@ -784,7 +784,7 @@ a escala fracionaria, e a parte inteira e calculada como (total - scale).
     Exemplo: Q32.16 = 32 bytes totais, 16 bytes fracionarios, 16 bytes inteiros (32 bytes no total, metade de cada lado).
     Exemplo: Q4.2   = 4 bytes totais, 2 bytes fracionarios, 2 bytes inteiros (equivalente a q32.16).
 
-Implementado e validado em TypeParser.cpp e com caso de teste tests/cases/fixed_uppercase.ex.
+Implementado e validado em TypeParser.cpp e com caso de teste tests/cases/exec_fixed.ex (caso `fixed_uppercase`).
 
 === 2026-11-15: correcao dos bugs 1-4 da analise da 0.7.2 (decisoes) ===
 
@@ -915,7 +915,7 @@ Decisao (melhor decisao, smoke verde primeiro): em vez de um retrofit arriscado 
 - NasmPeephole (include/Emux/Generator/NasmPeephole.hpp, src/Generator/NasmPeephole.cpp): passe arch-agnostico sobre o assembly emitido. Mantem temporarios de vida curta em registos via forwarding store->load (quando um slot da frame e escrito e logo relido, o valor ainda esta no registo: o reload e substituido por mov reg,reg ou eliminado se o registo ja e o destino), elimina mov reg,reg redundantes e deduplica lea repetidos do mesmo slot.
 - Conservador e seguro: so encaminha quando o registo ainda espelha o slot (validade regToSlot) e as larguras coincidem (qword/dword); reset total em labels, call, ret, ud2, saltos e instrucoes desconhecidas; invalida o registo em qualquer escrita; so rastreia slots da frame [rbp/ebp]. mul/div/idiv invalidam A+D; cqo/cdq invalidam D.
 - Plumbing: IGenerator::SetOptLevel (virtual, default no-op), NasmGeneratorBase guarda m_OptLevel e aplica NasmPeephole::Optimize em GenerateModule quando m_OptLevel >= 2; Application chama generator->SetOptLevel(project.opt) antes de GenerateModule. -O0/-O1 mantem o texto byte a byte (a suite existente nao muda).
-- Medicao: tests/cases/opt_regalloc.ex (cadeia aritmetica a=3,b=5,c=a+b,d=c*2,e=d-a,f=e+b,g=f+c, return g -> exit 26). run_opt_measure no smoke compila -O0 e -O2 (--force), confirma exit identico (26) e conta linhas de instrucao no .asm: -O0=736, -O2=729, ganho=7 instrucoes, com O2 < O0 exigido. O total e dominado pelos helpers de runtime; o ganho esta no corpo da funcao do utilizador.
+- Medicao: tests/cases/exec_opt.ex (caso `opt_regalloc`, cadeia aritmetica a=3,b=5,c=a+b,d=c*2,e=d-a,f=e+b,g=f+c, return g -> exit 26). run_opt_measure no smoke compila -O0 e -O2 (--force), confirma exit identico (26) e conta linhas de instrucao no .asm: -O0=736, -O2=729, ganho=7 instrucoes, com O2 < O0 exigido. O total e dominado pelos helpers de runtime; o ganho esta no corpo da funcao do utilizador.
 
 Testes: smoke completo verde — 346 verificacoes ok, 0 falhas, exit 0 (incl. ~36 casos -O2 e a nova medicao opt_regalloc_measure). O forwarding foi verificado por diff do .asm (mov reg,reg corretos e reloads redundantes eliminados) e preservacao dos exit codes em toda a suite.
 
@@ -1629,3 +1629,38 @@ Validacao:
 - `build/release/emux.exe --test tests -j 4`: 356 passed, 0 failed of 356 tests,
   incluindo struct_replacement_basic/assign/func/ptr, os casos _O2 e os
   compile_error_*.
+
+=== 2026-11-28: consolidacao da suite de testes por familia (decisoes) ===
+
+Pedido: reduzir o numero de ficheiros .ex mantendo a cobertura. A suite integrada
+passou de 356 entradas em 289 ficheiros de caso para 69 entradas em 45 ficheiros.
+
+Decisao: consolidar por familia e por stage, com um unico entry point por ficheiro.
+- Execucao: 27 ficheiros exec_*.ex (25 familias + exec_buffer_o2 e exec_float_o2)
+  agregam os 200 casos. Cada caso mantem a sua funcao/seccao original renomeada
+  para [Case_<stem>], e o [Main] consolidado chama Case_<stem>::Start() e acumula
+  acc = (acc * 131 + (static_cast<i32>(Case_<stem>::Start()) & 255)) % 251. O
+  checksum reproduz os exit codes originais (todos <= 255); as variantes O1/O2
+  continuam entradas separadas no suite.json, sobre o mesmo ficheiro.
+- Diagnostico: 8 ficheiros err_*.ex agrupam os 89 casos por stage (lexer,
+  preprocessor, parser, entry, buffer, struct, enum e misc). O stage e o limite:
+  um erro de lexer impede os stages seguintes, por isso nao se misturam.
+- Macros, enums e tipos com o mesmo nome entre casos sao prefixados com o stem
+  durante a geracao, para nao colidirem dentro do mesmo ficheiro; simbolos que o
+  caso testa (colisoes, builtins) ficam intactos.
+- O runner aceita "messages": [substrings] no suite.json, porque a maioria dos
+  diagnosticos semanticos usa o codigo generico E0000. Assim cada caso
+  consolidado continua a exigir a sua mensagem especifica, nao apenas "houve erro".
+- fold.ex, test_visibility_syntax.ex, os quatro traps e os test_*.ex do runner
+  ficam em ficheiros proprios (smoke de release, self-tests e traps de hardware).
+- Os .ex antigos foram apagados; o historico fica no Git.
+
+Contrato e versionamento: sem mudanca de linguagem, ABI, Exir ou layout do .emo;
+object_format mantem-se 18 e o compiler 0.7.3.
+
+Validacao:
+- `cmake --preset release` e `cmake --build --preset fast` (jobs=4) concluidos.
+- `build/release/emux.exe --test tests -j 4`: 69 passed, 0 failed of 69 tests.
+- `bash tests/smoke.sh build/release/emux.exe`: verde, incluindo o filtro
+  --test-filter test_visibility_syntax.
+

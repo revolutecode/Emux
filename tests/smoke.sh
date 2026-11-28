@@ -105,7 +105,7 @@ fi
 
 # 1.5 Assercao de filtro (--test-filter)
 filter_log="$out/runner_filter.log"
-if "$emux" --test "$root/tests/suite.json" --test-filter "elif_chain" > "$filter_log" 2>&1; then
+if "$emux" --test "$root/tests/suite.json" --test-filter "test_visibility_syntax" > "$filter_log" 2>&1; then
     if grep -q "Discovered 1 test(s)" "$filter_log"; then
         echo "ok   runner: filtro por padrao (--test-filter)"
     else
