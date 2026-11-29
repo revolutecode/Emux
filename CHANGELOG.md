@@ -7,6 +7,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ---
 
+## [Por publicar]
+
+### Alterado
+- **Etapa de link isolada (`ILinker`)**: o `CompilerDriver` deixa de chamar `NasmToolchain::Link` diretamente. O link passa por um `LinkRequest` (objetos, saída, log, arch, subsystem, entrada e bibliotecas) e por `ILinker`, com `GccLinker` como implementação atual; `NasmToolchain` fica só com a montagem. Sem mudança de comportamento nem de `object_format` (19). Prepara o linker TinyCC da ideia 9.
+
+---
+
 ## [0.8.0] - 2026-11-29
 
 ### Alterado (quebra de compatibilidade)

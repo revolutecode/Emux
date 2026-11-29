@@ -74,10 +74,36 @@ limites em execução.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
+9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF
+   - Separar o pipeline: o Generator produz apenas objeto relocável (.obj COFF
+     ou .o ELF); uma etapa Linker liga os objetos + runtime e escreve o
+     executável. O NASM continua a coexistir como backend alternativo (CLI e
+     config), sem ser removido agora.
+   - Generator novo baseado em AsmJit (x86/x86_64), sem texto NASM: funções,
+     labels, secções .text/.rdata/.data/.bss e relocações para globais/imports.
+   - Linker baseado em libtcc para o alvo nativo: compila o runtime C em
+     memória e liga os objetos, substituindo gcc/ld em todos os generators. As
+     bibliotecas de runtime/import do GCC (código aberto) são copiadas para
+     libs/<target>/ ao lado do executável, como a std.
+   - LIEF para manipulação de binários: ler/validar COFF/ELF, resolver
+     imports/exports e construir/patchar a imagem PE final.
+   - Restrições conhecidas: o LIEF 2.0 lê COFF mas não escreve objetos COFF, e
+     o Builder ELF não cria objetos relocáveis de raiz; logo, o Generator
+     AsmJit precisa de um escritor COFF/ELF mínimo próprio. O libtcc é
+     single-target por build (PE no Windows, ELF no Linux); cross-compile real
+     (PE e ELF no mesmo emux) usa o linker próprio e, a prazo, o runtime
+     integrado sem TCC, segundo o Zero Runtime Bloat.
+   - Alvos iniciais: PE x86_64 e ELF x86_64; x86 e outros alvos depois.
+     A chave de cache e o object_format passam a incluir backend e target.
+   - Fases: (0) etapa Linker com interface própria e gcc por trás; (1) libtcc
+     no link PE x64 com runtime; (2) escritor COFF + Generator AsmJit x64;
+     (3) paridade com o NASM na suite; (4) ELF/x86 e cross-compile; (5)
+     runtime integrado sem TCC.
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-8 (ELF), 5 (diagnósticos configuráveis).
+8 (ELF), 5 (diagnósticos configuráveis), 9 (generator integrado + linker).
 As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4), as
 propriedades/atributos uniformes (antiga ideia 1) e o replacement de structs (antiga ideia 2)
 já estão implementadas e documentadas em docs/.

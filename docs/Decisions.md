@@ -1728,3 +1728,32 @@ Validacao:
 - `build/release/emux.exe --test tests -j 4`: 71 passed, 0 failed (inclui
   exec_exir_opt em O0/O2 e as variantes de otimizacao declaradas no suite).
 - `bash tests/smoke.sh build/release/emux.exe`: verde.
+
+=== 2026-11-29: etapa de link isolada (decisao) ===
+
+Pedido: iniciar o generator cross-compile integrado da ideia 9, com AsmJit,
+uma etapa Linker baseada em TinyCC e LIEF para manipulacao de binarios.
+
+Antes de implementar, foram confirmadas duas restricoes:
+- LIEF 2.0 le COFF (Parser/Binary/Disassembler) mas nao tem escritor de objetos
+  COFF; o Builder ELF escreve imagens a partir de um binario parseado, nao
+  objetos relocaveis de raiz. O generator AsmJit tera de trazer um escritor
+  COFF/ELF minimo proprio; o LIEF fica para leitura/validacao e imagem final.
+- libtcc e single-target por build (PE no Windows, ELF no Linux), pelo que o
+  cross-compile real (PE e ELF no mesmo emux) tera de usar o linker proprio e,
+  a prazo, o runtime integrado sem TCC.
+
+Passo 0 implementado: a etapa de link deixou de ser uma chamada direta a
+NasmToolchain::Link. O CompilerDriver constroi um LinkRequest (objetos, saida,
+log, arch, subsystem, simbolo de entrada e bibliotecas) e entrega-o a um
+ILinker; GccLinker mantem exatamente o comando gcc atual. NasmToolchain fica
+apenas com Assemble e WriteEntryStub (montagem). Sem mudanca de comportamento,
+de linguagem, de ABI ou de object_format (19).
+
+A ideia 9 foi registada em Ideias.txt com as fases: (0) interface de link,
+(1) libtcc no link PE x64 com runtime, (2) escritor COFF + generator AsmJit,
+(3) paridade na suite, (4) ELF/x86 e cross-compile, (5) runtime integrado.
+
+Validacao:
+- `cmake --build --preset fast` concluido.
+- `bash tests/smoke.sh build/release/emux.exe`: verde, 71/71 na suite.

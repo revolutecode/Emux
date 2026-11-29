@@ -18,6 +18,7 @@
 #include "Emux/Generator/NumericRuntime.hpp"
 #include "Emux/Generator/X64Generator.hpp"
 #include "Emux/Generator/X86Generator.hpp"
+#include "Emux/Linker/Linker.hpp"
 #include "Emux/Utilities/Hash.hpp"
 
 #include <Emux/CLI/FileReader.hpp>
@@ -767,7 +768,17 @@ bool CompilerDriver::RunLink(
     fs::remove(stampPath, ec);
 
     const fs::path linkLog = layout.LinkDir / "link.log";
-    const int linkResult = NasmToolchain::Link(objects, layout.ExePath, project.arch, project.subsystem, libraries, linkLog);
+    LinkRequest request;
+    request.Objects = objects;
+    request.Output = layout.ExePath;
+    request.LogPath = linkLog;
+    request.Arch = project.arch;
+    request.Subsystem = project.subsystem;
+    request.Entry = (project.arch == Architecture::X86) ? "_emux_entry" : "emux_entry";
+    request.Libraries = libraries;
+
+    GccLinker linker;
+    const int linkResult = linker.Link(request);
     if (linkResult != 0)
     {
         diagnostics.Add(DiagnosticCode::E0405_LinkFailed, DiagnosticLevel::Fatal, SourceLocation{},

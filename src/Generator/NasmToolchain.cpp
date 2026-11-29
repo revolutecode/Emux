@@ -26,59 +26,6 @@ int NasmToolchain::Assemble(
     return std::system(command.c_str());
 }
 
-int NasmToolchain::Link(
-    const std::vector<std::filesystem::path>& objects,
-    const std::filesystem::path& output,
-    Architecture arch,
-    Subsystem subsystem,
-    const std::vector<std::string>& libraries,
-    const std::filesystem::path& logPath
-)
-{
-    std::string command = "gcc ";
-    if (arch == Architecture::X86)
-    {
-        command += "-m32 ";
-    }
-
-    for (const std::filesystem::path& object : objects)
-    {
-        command += "\"" + object.string() + "\" ";
-    }
-
-    const std::string entry = (arch == Architecture::X86) ? "_emux_entry" : "emux_entry";
-
-    command +=
-        "-o \"" + output.string() + "\" " +
-        "-nostdlib -e " + entry + " -Wl,--entry=" + entry +
-        " -Wl,--subsystem," + SubsystemName(subsystem) +
-        " -lkernel32";
-
-    std::unordered_set<std::string> linked = { "kernel32" };
-    for (const std::string& library : libraries)
-    {
-        std::string name = library;
-        for (std::string_view suffix : { ".dll", ".lib", ".a" })
-        {
-            if (name.size() > suffix.size() && name.ends_with(suffix))
-            {
-                name.resize(name.size() - suffix.size());
-            }
-        }
-
-        if (name.empty() || !linked.insert(name).second)
-        {
-            continue;
-        }
-
-        command += " -l" + name;
-    }
-
-    command += " > \"" + logPath.string() + "\" 2>&1";
-
-    return std::system(command.c_str());
-}
-
 bool NasmToolchain::WriteEntryStub(
     const std::filesystem::path& asmPath,
     Architecture arch,
