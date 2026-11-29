@@ -15,6 +15,7 @@
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
+#include <Emux/Compiler/BuildModule.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Type/Type.hpp>
@@ -24,6 +25,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace Emux
 {
@@ -65,6 +67,15 @@ public:
 
     // Segunda fase: analisa corpos e chamadas usando as tabelas globais.
     void AnalyzeBodies();
+
+    // Analisa toda a colecao de modulos em conjunto (tipos, simbolos exportados
+    // e corpos), preenchendo projectInterface sem recriar analisadores por fase.
+    static bool Analyze(
+        std::vector<BuildModule>& modules,
+        SemanticContext& projectInterface,
+        Diagnostics& diagnostics,
+        std::uint32_t pointerBits = 64
+    );
 
 private:
     // Analisa uma declaracao. StorageClass decide se a variavel vive numa
@@ -192,16 +203,6 @@ private:
     void AnalyzeStatements(std::vector<NodePtr>& statements);
     void AnalyzeCondition(Node* condition, const SourceLocation& location);
 
-    // Factos do corpo em analise (pode ser nulo fora de AnalyzeFunctionBody).
-    void RecordRead(const std::string& name);
-    void RecordWrite(const std::string& name);
-    // Verdadeiro quando o alvo de atribuicao cai integralmente na memoria
-    // local (variavel/struct/buffer do proprio corpo), sem ponteiro pelo meio.
-    bool IsLocalMemoryPath(const Node& node) const;
-    // Fecha pureza e recursividade depois de todos os corpos terem sido
-    // analisados; o AstOptimizer consome estes valores.
-    void FinalizeFunctionFacts();
-
     // Resolve um tipo escrito na fonte, incluindo usings e ponteiros.
     std::optional<Type> ResolveType(
         std::string_view text,
@@ -240,13 +241,6 @@ private:
     // Nomes escopados dos 'local' declarados no corpo em analise; saem do
     // ambito quando AnalyzeFunctionBody termina, como os parametros.
     std::vector<std::string> m_BodyLocals;
-
-    // Locais + parametros do corpo em analise (chaves canonicas). Serve para
-    // distinguir escritas na frame de escritas a globais/memoria alcancada.
-    std::unordered_set<std::string> m_BodyVariables;
-
-    // Factos da funcao em analise; nulo fora de AnalyzeFunctionBody.
-    FunctionFacts* m_CurrentFacts = nullptr;
 
     // Soma dos bytes dos 'local' declarados no corpo em analise; comparada com
     // kMaxFrameBytes para diagnosticar frames grandes demais em comptime.

@@ -206,6 +206,8 @@ struct LocalSlot
     std::string Name;             // Nome original no codigo Emux para depuracao
     Type Ty;
     std::size_t Alignment = 0;
+    bool IsFramePinned = false;   // [[frame]]: slot fixo na stack, nunca eliminado/coalescido
+    bool IsVolatile = false;      // [[volatile]]: leituras/escritas nao podem ser elididas
 };
 
 struct Parameter
@@ -220,6 +222,9 @@ struct Function
     Type ReturnType;
     Abi Convention = Abi::Cdecl;
     bool IsExported = true;
+    bool NoInline = false;        // [[noinline]]
+    bool AlwaysInline = false;    // [[always_inline]]
+    bool IsNoFrame = false;       // [[noframe]]
 
     std::vector<Parameter> Parameters;
     std::vector<LocalSlot> Locals;

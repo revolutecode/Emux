@@ -17,6 +17,8 @@ struct Arguments
 
     unsigned jobs = 0;
     bool force = false;
+    bool dumpAst = false;
+    bool dumpExir = false;
     bool help = false;
     bool version = false;
 

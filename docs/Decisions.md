@@ -1664,3 +1664,67 @@ Validacao:
 - `bash tests/smoke.sh build/release/emux.exe`: verde, incluindo o filtro
   --test-filter test_visibility_syntax.
 
+
+=== 2026-11-29: otimizador Exir, pipeline modular e corte da 0.8.0 (decisoes) ===
+
+Pedido: fechar a 0.8.0 com o marco das structs cumprido, deixando as restantes
+ideias de Ideias.txt para versoes seguintes.
+
+1. Otimizacao depois do Lowering (ExirOptimizer):
+   - O AstOptimizer e os factos semanticos (FunctionFactsMap/FunctionNodes)
+     foram removidos. A otimizacao passa a correr sobre a IR tipada, em memoria,
+     depois do Lowering e antes do Generator (CompilerDriver::RunExirOptimization).
+     Vantagem: nao ha uma segunda travessia da AST nem factos paralelos a manter;
+     o otimizador ve exatamente o que o backend vai consumir.
+   - Passes em ponto fixo (ate 4 iteracoes) por funcao: folding e propagacao de
+     constantes, forwarding de slots locais (quando o endereco nao escapa),
+     simplificacao de ramos/CFG e DCE de instrucoes e de locais nao referenciados.
+     Depois, inlining em duas rondas: candidato se nao for recursivo, nao tiver
+     [[noinline]], nao usar [[frame]]/[[volatile]], nao tiver asm/trap/callptr e
+     couber em 16 instrucoes (128 com [[always_inline]]). Fecha com a poda de
+     funcoes privadas inalcancaveis (raizes: exportadas, entrada e aliases de
+     export) e de imports/extern nao chamados.
+   - -O0 nao altera a IR; -O1 e -O2 correm os mesmos passes de Exir; -O2 mantem o
+     NasmPeephole no assembly. O .exir e o .emo guardam a IR ja otimizada.
+   - Atributos: [[noinline]] e [[always_inline]] entram em AttrSet e chegam a
+     Exir::Function (NoInline/AlwaysInline); [[frame]]/[[volatile]] passam para
+     Exir::LocalSlot (IsFramePinned/IsVolatile) para o otimizador os respeitar.
+   - object_format sobe para 19: a IR emitida em -O1+ muda face ao AstOptimizer,
+     e VERSIONING.md lista mudancas no otimizador como gatilho de bump. A
+     gramatica da Exir, o layout do .emo e a ABI nao mudam.
+
+2. Pipeline modular (BuildModule + fases):
+   - BuildModule (include/Emux/Compiler/BuildModule.hpp) agrega contexto,
+     semantica, hashes, Exir::Module, IR, objeto, caminhos e FromCache.
+   - CompilerDriver expoe PrepareProject, SetupModules, RunFrontend, RunSemantic,
+     PrepareBuildLayout, RunLowering, RunExirOptimization, RunCodegen e RunLink;
+     CompileProject compoe-as e CompileFile e o atalho de um ficheiro. Frontend,
+     lowering e codegen paralelizam por modulo.
+   - SemanticAnalyzer::Analyze analisa a colecao inteira (aliases, enums, structs,
+     escopos/tipos, declaracoes, exports, corpos e chamadas) e devolve o
+     SemanticContext do projeto, substituindo a sequencia manual do Application.
+   - IRBuilder/IBuilder dao lugar a Lowering (LowerModule/Lower/LowerToText); o
+     codegen consome Exir::Module e nao depende da AST.
+   - CompilerDriverOptions.arch/optLevel passam a optional: nullopt mantem o
+     projeto; so sobrepoem quando definidos (antes, -O0/arch x64 nao conseguiam
+     sobrepor um projeto com optimize/arch diferente num chamador in-process).
+
+3. Codegen:
+   - CollectReferencedLocalIds so reserva slots para parametros, locais [[frame]]
+     e locais realmente usados na Exir; x64 pre-aloca os temporarios de todos os
+     blocos antes de emitir, porque o inlining insere blocos em qualquer ordem.
+   - CLI ganha --dump-ast (<output>.ast) e --dump-exir (<output>.pre.exir e
+     <output>.exir).
+
+4. Corte da 0.8.0:
+   - O marco 0.8.0 fecha com as structs (nucleo, replacement, agregados,
+     visibilidade, por valor e [[restrict]]) e as ideias associadas (struct para
+     buffer, propriedades de seccao). As restantes ideias de Ideias.txt transitam
+     para versoes seguintes; a decisao de 2026-11-15 (0.8.0 reservado para todas
+     as ideias) fica substituida em VERSIONING.md.
+
+Validacao:
+- `cmake --preset release` e `cmake --build --preset fast` (jobs=4).
+- `build/release/emux.exe --test tests -j 4`: 71 passed, 0 failed (inclui
+  exec_exir_opt em O0/O2 e as variantes de otimizacao declaradas no suite).
+- `bash tests/smoke.sh build/release/emux.exe`: verde.

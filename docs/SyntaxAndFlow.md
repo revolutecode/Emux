@@ -234,6 +234,9 @@ Os atributos personalizam comportamentos do compilador e geração de código:
 - `[[cdecl]]`, `[[stdcall]]`, `[[fastcall]]`: Especifica a convenção de chamada nativa.
 - `[[frame]]`: Garante slot de moldura estável para variável local de pilha.
 - `[[noframe]]`: Garante que a função não cria frame de pilha (funções folhas puras).
+- `[[noinline]]`: Impede o inlining da função pelo otimizador de Exir (`-O1+`).
+- `[[always_inline]]`: Autoriza o inlining mesmo acima do limite normal de
+  instruções (até 128; continua a exigir que o corpo seja inline-able).
 
 Os atributos aplicam-se a variáveis, funções e enums. Uma seção também aceita
 atributos no cabeçalho (`[[const] Main]`, `[[const],[volatile] Main]`), que se

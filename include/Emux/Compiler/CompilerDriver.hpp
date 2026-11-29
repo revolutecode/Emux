@@ -1,22 +1,39 @@
 #pragma once
 
+#include <Emux/Core/Abi.hpp>
 #include <Emux/Core/Arch.hpp>
 #include <Emux/Core/Config.hpp>
 #include <Emux/Core/Subsystem.hpp>
+#include <Emux/Compiler/BuildModule.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
+#include <Emux/Compiler/Semantic/SemanticContext.hpp>
 
 #include <filesystem>
+#include <optional>
 #include <string>
-#include <vector>
 #include <unordered_set>
+#include <vector>
 
 namespace Emux
 {
 
+struct BuildLayout
+{
+    std::filesystem::path Base;
+    std::filesystem::path ExePath;
+    std::filesystem::path CacheRoot;
+    std::filesystem::path ObjDir;
+    std::filesystem::path AsmDir;
+    std::filesystem::path LinkDir;
+    std::string ArchName;
+    std::string CompilerKey;
+    std::string InterfaceHash;
+};
+
 struct CompilerDriverOptions
 {
-    Architecture arch = Architecture::X86_64;
-    unsigned optLevel = 0;
+    std::optional<Architecture> arch;    // nullopt: manter a arquitetura do projeto
+    std::optional<unsigned> optLevel;    // nullopt: manter a otimizacao do projeto
     Subsystem subsystem = Subsystem::Console;
     SemicolonMode semicolons = SemicolonMode::Optional;
     std::filesystem::path output;
@@ -26,6 +43,8 @@ struct CompilerDriverOptions
     unsigned jobs = 0;
     bool forceRebuild = false;
     bool quiet = false;
+    bool dumpAst = false;
+    bool dumpExir = false;
 };
 
 class CompilerDriver
@@ -33,15 +52,25 @@ class CompilerDriver
 public:
     explicit CompilerDriver(CompilerDriverOptions options = {});
 
-    // Executa o pipeline de compilação completo de um projeto
     bool CompileProject(Config::Project& project, Diagnostics& diagnostics);
 
-    // Atalho para compilar um ficheiro fonte direto para executável
     bool CompileFile(
         const std::filesystem::path& sourceFile,
         const std::filesystem::path& outputFile,
         Diagnostics& diagnostics
     );
+
+    // Fases modulares sobre a colecao de modulos:
+    bool PrepareProject(Config::Project& project, Diagnostics& diagnostics);
+    bool SetupModules(const Config::Project& project, std::vector<BuildModule>& modules, Diagnostics& diagnostics);
+    bool RunFrontend(std::vector<BuildModule>& modules, unsigned jobs, Diagnostics& diagnostics);
+    bool RunSemantic(std::vector<BuildModule>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
+    bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<BuildModule>& modules, BuildLayout& layout, Diagnostics& diagnostics);
+    bool RunLowering(std::vector<BuildModule>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
+    // Etapa dedicada de otimizacao sobre Exir::Module (pos-Lowering, pre-Generator).
+    bool RunExirOptimization(std::vector<BuildModule>& modules, unsigned optLevel);
+    bool RunCodegen(std::vector<BuildModule>& modules, const Config::Project& project, const BuildLayout& layout, unsigned jobs, Diagnostics& diagnostics, std::size_t& compiledCount);
+    bool RunLink(std::vector<BuildModule>& modules, const Config::Project& project, const SemanticContext& projectInterface, const BuildLayout& layout, std::size_t compiledCount, Diagnostics& diagnostics);
 
     const CompilerDriverOptions& GetOptions() const { return m_Options; }
     void SetOptions(const CompilerDriverOptions& options) { m_Options = options; }
@@ -58,8 +87,7 @@ public:
     );
 
 private:
-    // Aplica os overrides do driver ao projeto e valida fontes/saida.
-    bool PrepareProject(Config::Project& project, Diagnostics& diagnostics);
+    unsigned ResolveJobCount(const Config::Project& project) const;
 
     CompilerDriverOptions m_Options;
 };

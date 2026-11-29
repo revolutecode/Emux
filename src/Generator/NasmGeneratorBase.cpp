@@ -286,4 +286,40 @@ int NasmGeneratorBase::Generate(std::string_view, const std::filesystem::path&)
     return 1; // Deprecado: compilador agora usa GenerateModule diretamente
 }
 
+std::unordered_set<std::uint32_t> CollectReferencedLocalIds(const Exir::Function& function)
+{
+    std::unordered_set<std::uint32_t> referenced;
+    for (std::size_t i = 0; i < function.Parameters.size() && i < function.Locals.size(); ++i)
+    {
+        referenced.insert(function.Locals[i].Id);
+    }
+    for (const Exir::LocalSlot& slot : function.Locals)
+    {
+        if (slot.IsFramePinned) referenced.insert(slot.Id);
+    }
+
+    auto scanInst = [&](const Exir::Instruction& inst)
+    {
+        for (const Exir::Value& op : inst.Operands)
+        {
+            if (op.Kind == Exir::ValueKind::LocalSlot) referenced.insert(op.Id);
+        }
+        if (inst.Extra)
+        {
+            for (const Exir::Value& arg : inst.Extra->Arguments)
+            {
+                if (arg.Kind == Exir::ValueKind::LocalSlot) referenced.insert(arg.Id);
+            }
+        }
+    };
+
+    for (const auto& block : function.Blocks)
+    {
+        if (!block) continue;
+        for (const Exir::Instruction& inst : block->Instructions) scanInst(inst);
+        scanInst(block->Terminator);
+    }
+    return referenced;
+}
+
 } // namespace Emux

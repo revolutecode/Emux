@@ -33,6 +33,9 @@ enum class AttrId : uint8_t {
     Packed,
     // Alinhamento explicito da struct ou campo: [[align(N)]]
     Align,
+    // Controlo de inlining na ExirOptimizer: [[noinline]] e [[always_inline]].
+    NoInline,
+    AlwaysInline,
     Count
 };
 
@@ -76,6 +79,8 @@ static const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"noframe", AttrId::NoFrame},
     {"packed", AttrId::Packed},
     {"align", AttrId::Align},
+    {"noinline", AttrId::NoInline},
+    {"always_inline", AttrId::AlwaysInline},
 };
 
 }

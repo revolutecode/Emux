@@ -20,8 +20,6 @@
 namespace Emux
 {
 
-class FunctionNode;
-
 // using Nome = Tipo, tal como escrito na fonte. A resolucao e adiada para
 // permitir referencias entre modulos/ordens diferentes.
 struct TypeAliasDefinition
@@ -49,44 +47,6 @@ struct EnumElementInfo
 // que faca a soma passar disto e rejeitado em comptime.
 inline constexpr std::uint32_t kMaxFrameBytes = 256 * 1024;
 
-// Factos recolhidos pela analise semantica enquanto percorre o corpo de uma
-// funcao. Sao o resultado da mesma travessia que valida a funcao, pelo que o
-// AstOptimizer nao precisa de voltar a procurar chamadas, efeitos ou usos de
-// variaveis que a semantica ja viu.
-struct FunctionFacts
-{
-    // Chamadas diretas no corpo (nomes canonicos, tal como escritos).
-    std::unordered_set<std::string> Callees;
-    // Subconjunto de Callees que sao [[import]] nativos.
-    std::unordered_set<std::string> ImportCalls;
-    // Variaveis lidas e escritas (locais, parametros e globais).
-    std::unordered_set<std::string> Reads;
-    std::unordered_set<std::string> Writes;
-    // Locais/parametros cujo endereco e tomado: o valor pode escapar e o
-    // otimizador nao pode descartar stores para eles.
-    std::unordered_set<std::string> AddressTaken;
-
-    // Escritas a globais ou a memoria alcancada por ponteiro/indice/deref.
-    bool WritesGlobal = false;
-    bool WritesMemory = false;
-    // O corpo contem IR inline ou um no que a semantica nao interpreta.
-    bool HasIr = false;
-    // A funcao tem parametro ou retorno struct (replacement incluido): nao e
-    // candidata a inlining porque a ABI passa o carrier inteiro.
-    bool HasStructSignature = false;
-    // Calculados no fim da analise de corpos.
-    bool IsPure = false;
-    bool IsRecursive = false;
-
-    // Tamanho do corpo, para heuristicas de inlining.
-    std::size_t Statements = 0;
-    std::size_t Expressions = 0;
-
-    // Locais explicitos do corpo e bytes que ocupam na frame.
-    bool HasLocals = false;
-    std::uint32_t FrameBytes = 0;
-};
-
 // Tabelas compartilhadas por todos os módulos. É o resultado da análise
 // semântica do programa inteiro, não de um arquivo isolado.
 struct SemanticContext
@@ -103,12 +63,6 @@ struct SemanticContext
     std::unordered_map<std::string, FunctionSignature> Functions;
     std::unordered_map<std::string, std::vector<FunctionCallSignature>> FunctionCalls;
     std::unordered_map<std::string, ImportInfo> Imports;
-    // Factos por funcao com corpo neste modulo, recolhidos pela analise dos
-    // corpos (chave canonica, a mesma de Functions).
-    std::unordered_map<std::string, FunctionFacts> FunctionFactsMap;
-    // Nos de funcao por chave canonica ('main::foo'), para acesso direto O(1)
-    // pelo otimizador de AST sem varrer m_Program.Children.
-    std::unordered_map<std::string, FunctionNode*> FunctionNodes;
     // Símbolo exportado -> descrição do dono, para detetar colisões.
     std::unordered_map<std::string, std::string> ExportedSymbols;
     // using declarados (chave canonica em minusculas) e tipos ja resolvidos.

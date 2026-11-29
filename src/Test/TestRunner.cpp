@@ -505,7 +505,12 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
             : item.directive.archs.front();
         const unsigned ptrBits = PointerBits(arch);
 
-        CompilerContext context;
+        std::vector<BuildModule> modules(1);
+        BuildModule& mod = modules[0];
+        mod.Path = item.path;
+        mod.Key = item.path.string();
+        mod.Name = item.path.stem().string();
+        CompilerContext& context = mod.Context;
         context.Project.arch = arch;
         context.Project.include = CompilerDriver::DefaultIncludeDirectories(
             item.path.parent_path(),
@@ -532,20 +537,8 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
 
         if (!context.Diagnostics.HasErrors() && context.AST)
         {
-            SemanticContext semantic;
-            RegisterBuiltinTypes(semantic, ptrBits);
-            for (const auto& [name, scope] : context.Scopes)
-            {
-                semantic.Scopes.emplace(name, scope);
-            }
-            SemanticAnalyzer analyzer(*context.AST, semantic, context.Diagnostics, ptrBits);
-            analyzer.RegisterTypeAliases();
-            analyzer.RegisterEnums();
-            analyzer.RegisterStructs();
-            analyzer.RegisterDeclarations();
-            analyzer.AnalyzeBodies();
-            ValidateModuleCalls(semantic, context.Diagnostics);
-            ValidateProjectSemantic(semantic, context.Diagnostics);
+            SemanticContext projectInterface;
+            SemanticAnalyzer::Analyze(modules, projectInterface, context.Diagnostics, ptrBits);
         }
 
         bool passed = false;

@@ -1,8 +1,9 @@
 #pragma once
 
-#include "Emux/Builder/IBuilder.hpp"
 #include "Emux/Builder/IRContext.hpp"
 #include "Emux/Compiler/AST/NodePtr.hpp"
+#include "Emux/Compiler/BuildModule.hpp"
+#include "Emux/Compiler/Diagnostics.hpp"
 #include "Emux/Compiler/Semantic/FunctionSignature.hpp"
 #include "Emux/Compiler/Semantic/ImportInfo.hpp"
 #include "Emux/Exir/Exir.hpp"
@@ -32,16 +33,16 @@ class WhileNode;
 class ForNode;
 struct Type;
 
-class IRBuilder : public IBuilder
+// Converte a AST tipada e o contexto semantico de um modulo na representacao
+// Exir pronta para otimizacao e geracao de codigo.
+class Lowering
 {
 public:
-    IRBuilder();
-    virtual ~IRBuilder();
+    Lowering();
+    ~Lowering();
 
-    virtual std::string Build(const Program& program) override;
-
-    // Retorna o Modulo Exir nativo construido em memoria
-    std::unique_ptr<Exir::Module> BuildModule(
+    // Retorna o Modulo Exir nativo construido em memoria.
+    std::unique_ptr<Exir::Module> LowerModule(
         const Program& program,
         const std::unordered_map<std::string, Type>* globalVariables,
         const std::unordered_map<std::string, ImportInfo>* imports = nullptr,
@@ -49,8 +50,16 @@ public:
         std::uint32_t pointerBits = 64
     );
 
-    // Compatibilidade: exporta o modulo como texto .exir para debug
-    std::string Build(
+    // Converte em paralelo todos os modulos nao reutilizados da cache.
+    static bool Lower(
+        std::vector<BuildModule>& modules,
+        std::uint32_t pointerBits,
+        unsigned jobs,
+        Diagnostics& diagnostics
+    );
+
+    // Compatibilidade: exporta o modulo como texto .exir para debug.
+    std::string LowerToText(
         const Program& program,
         const std::unordered_map<std::string, Type>* globalVariables,
         const std::unordered_map<std::string, ImportInfo>* imports = nullptr,

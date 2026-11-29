@@ -23,10 +23,12 @@ Arguments ParseArguments(
         ("a,arch", "Target architecture: x86 or x86_64", cxxopts::value<std::string>())
         ("s,subsystem", "PE subsystem: console or windows", cxxopts::value<std::string>())
         ("semicolons", "Semicolon requirement: optional or required", cxxopts::value<std::string>())
-        ("O,opt", "Optimization level: 0 (none), 1 (dead code), 2 (peephole)", cxxopts::value<std::string>())
+        ("O,opt", "Optimization level: 0 (none), 1 (Exir passes), 2 (Exir passes + register peephole)", cxxopts::value<std::string>())
         ("o,output", "Output file", cxxopts::value<std::string>())
         ("j,jobs", "Parallel jobs (default: hardware threads)", cxxopts::value<unsigned>())
         ("force", "Rebuild all modules, ignoring the cache")
+        ("dump-ast", "Dump AST to <output>.ast")
+        ("dump-exir", "Dump Exir before and after optimization (<output>.pre.exir and <output>.exir)")
         ("c,config", "Config file", cxxopts::value<std::string>()->default_value("./emux.json"))
         ("test", "Run integrated test runner on specified directory, file, or suite", cxxopts::value<std::string>()->implicit_value(""))
         ("test-filter", "Filter test names by substring pattern", cxxopts::value<std::string>())
@@ -97,6 +99,8 @@ Arguments ParseArguments(
     {
         args.config = result["config"].as<std::string>();
     }
+    args.dumpAst = result.count("dump-ast") > 0;
+    args.dumpExir = result.count("dump-exir") > 0;
 
     if (result.count("output"))
     {

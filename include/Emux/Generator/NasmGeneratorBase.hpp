@@ -89,6 +89,10 @@ struct StackSlots
     }
 };
 
+// Coleta os IDs de LocalSlot que realmente precisam de armazenamento na stack
+// (parametros de entrada, [[frame]] e slots referenciados na Exir restante).
+std::unordered_set<std::uint32_t> CollectReferencedLocalIds(const Exir::Function& function);
+
 class NasmGeneratorBase : public IGenerator
 {
 public:

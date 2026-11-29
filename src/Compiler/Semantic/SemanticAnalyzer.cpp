@@ -317,7 +317,7 @@ bool IsWideInteger(const Type& type)
 }
 
 // Orcamento de frame por funcao, em bytes: kMaxFrameBytes, definido em
-// SemanticContext.hpp para o AstOptimizer poder validar o custo do inlining.
+// SemanticContext.hpp para diagnosticar em comptime frames demasiado grandes.
 
 // Float e ponto fixo so tem codegen em x86_64; em x86 qualquer uso em runtime
 // recebe um diagnostico explicito em vez de cair num caminho errado.
@@ -1418,8 +1418,7 @@ bool SemanticAnalyzer::AnalyzeAggregate(
             if (element.GetType() == NodeType::VariableCall)
             {
                 auto& var = static_cast<VariableCallNode&>(element);
-                RecordRead(var.Name.Text);
-                const auto found = m_Semantic.Variables.find(var.Name.Text);
+                        const auto found = m_Semantic.Variables.find(var.Name.Text);
 
                 if (found != m_Semantic.Variables.end() && IsStructType(found->second))
                 {
@@ -1878,11 +1877,8 @@ void SemanticAnalyzer::AnalyzeBodies()
     {
         if (!child || child->GetType() != NodeType::Function) continue;
         auto* fn = static_cast<FunctionNode*>(child.get());
-        m_Semantic.FunctionNodes[fn->Name.Text] = fn;
         AnalyzeFunctionBody(*fn);
     }
-
-    FinalizeFunctionFacts();
 }
 
 void SemanticAnalyzer::AnalyzeDeclaration(
@@ -1919,7 +1915,6 @@ void SemanticAnalyzer::AnalyzeDeclaration(
         if (isLocal)
         {
             m_BodyLocals.push_back(name);
-            if (m_CurrentFacts) m_BodyVariables.insert(name);
         }
 
         return;
@@ -1931,7 +1926,6 @@ void SemanticAnalyzer::AnalyzeDeclaration(
     if (isLocal)
     {
         m_BodyLocals.push_back(name);
-        if (m_CurrentFacts) m_BodyVariables.insert(name);
     }
     else
     {
@@ -2130,7 +2124,6 @@ void SemanticAnalyzer::ValidateInitializer(
         if (init->GetType() == NodeType::VariableCall)
         {
             auto& source = static_cast<VariableCallNode&>(*init);
-            RecordRead(source.Name.Text);
             const auto found = m_Semantic.Variables.find(source.Name.Text);
 
             if (found != m_Semantic.Variables.end() && IsStructType(found->second))
@@ -2272,7 +2265,6 @@ void SemanticAnalyzer::ValidateInitializer(
             if (init->GetType() == NodeType::VariableCall)
             {
                 auto& source = static_cast<VariableCallNode&>(*init);
-                RecordRead(source.Name.Text);
                 const auto found = m_Semantic.Variables.find(source.Name.Text);
 
                 if (found != m_Semantic.Variables.end() && found->second.IsBuffer())
@@ -2563,7 +2555,6 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
 
     if (it != m_Semantic.Variables.end())
     {
-        RecordRead(name);
     }
 
     // O tipo do buffer mantem-se na expressao: o decaimento para T* acontece
@@ -2577,7 +2568,6 @@ void SemanticAnalyzer::DeclareFunction(
 )
 {
     std::string name = function.Name.Text;
-    m_Semantic.FunctionNodes[name] = &function;
     if(m_Semantic.Functions.contains(name))
     {
         m_Diagnostics.Add(
@@ -2906,25 +2896,6 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         return;
     }
 
-    // Factos recolhidos nesta mesma travessia: chamadas, leituras/escritas,
-    // enderecos tomados, tamanho e frame. O AstOptimizer consome-os em vez de
-    // analisar a AST outra vez.
-    FunctionFacts& facts = m_Semantic.FunctionFactsMap[name];
-    facts = FunctionFacts{};
-    m_CurrentFacts = &facts;
-    m_BodyVariables.clear();
-
-    const FunctionSignature& signature = m_Semantic.Functions.at(name);
-    facts.HasStructSignature = IsStructType(signature.ReturnType);
-    for (const Type& parameter : signature.ParameterTypes)
-    {
-        if (IsStructType(parameter))
-        {
-            facts.HasStructSignature = true;
-            break;
-        }
-    }
-
     m_CurrentReturnType = m_Semantic.Functions.at(name).ReturnType;
     m_CurrentFunctionName = name;
     auto scopeEnd = name.rfind("::");
@@ -2968,7 +2939,6 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         }
 
         std::string key = scopePrefix + "::" + pname;
-        m_BodyVariables.insert(key);
         auto existing = m_Semantic.Variables.find(key);
         parameterVariables.emplace_back(
             key,
@@ -2978,8 +2948,6 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         );
         m_Semantic.Variables.insert_or_assign(key, param.EvaluatedType);
     }
-
-    facts.Statements = function.Children.size();
 
     for (auto& child : function.Children)
     {
@@ -2994,13 +2962,6 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         m_Semantic.ConstVariables.erase(local);
         m_Semantic.RestrictedBuffers.erase(local);
     }
-
-    facts.Statements = function.Children.size();
-    facts.HasLocals = !m_BodyLocals.empty();
-    facts.FrameBytes = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(m_CurrentFrameBytes, UINT32_MAX));
-    m_CurrentFacts = nullptr;
-    m_BodyVariables.clear();
 
     m_BodyLocals.clear();
     m_CurrentFunctionNoFrame = false;
@@ -3051,15 +3012,6 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
 )
 {
     std::string name = function.Name.Text;
-
-    if (m_CurrentFacts)
-    {
-        m_CurrentFacts->Callees.insert(name);
-        if (m_Semantic.Imports.contains(name))
-        {
-            m_CurrentFacts->ImportCalls.insert(name);
-        }
-    }
 
     FunctionCallSignature signature;
     signature.Location = function.GetLocation();
@@ -3322,12 +3274,6 @@ void SemanticAnalyzer::AnalyzeAssignment(
         else
         {
             targetType = it->second;
-            RecordWrite(name);
-            if (node.CompoundOp.has_value())
-            {
-                RecordRead(name);
-            }
-
             if (m_Semantic.ConstVariables.contains(name))
             {
                 m_Diagnostics.Add(
@@ -3355,12 +3301,6 @@ void SemanticAnalyzer::AnalyzeAssignment(
 
         targetType = AnalyzeExpression(*node.Target);
 
-        if (m_CurrentFacts && !IsLocalMemoryPath(*node.Target))
-        {
-            // Escrita que pode cair fora da frame (ponteiro, indice de
-            // ponteiro, deref ou global): a funcao deixa de ser pura.
-            m_CurrentFacts->WritesMemory = true;
-        }
     }
 
     if (node.Children.empty() || !node.Children[0])
@@ -3793,15 +3733,6 @@ Type SemanticAnalyzer::AnalyzeUnary(
 
             node.EvaluatedType = Type::MakePointer(operandType, m_PointerBits);
 
-            if (m_CurrentFacts)
-            {
-                const auto& variable = static_cast<const VariableCallNode&>(operand);
-                if (m_BodyVariables.contains(variable.Name.Text))
-                {
-                    m_CurrentFacts->AddressTaken.insert(variable.Name.Text);
-                }
-            }
-
             // O endereco de um bloco b e o endereco do primeiro byte, como
             // um u8*. O bloco em si NAO decai aqui: apenas `&` produz o
             // ponteiro. Os limites passam a viver so na view (`b + n`), nao
@@ -4032,123 +3963,6 @@ void SemanticAnalyzer::AnalyzeStatements(std::vector<NodePtr>& statements)
         if (child)
         {
             AnalyzeExpression(*child);
-        }
-    }
-}
-
-void SemanticAnalyzer::RecordRead(const std::string& name)
-{
-    if (m_CurrentFacts)
-    {
-        m_CurrentFacts->Reads.insert(name);
-    }
-}
-
-void SemanticAnalyzer::RecordWrite(const std::string& name)
-{
-    if (m_CurrentFacts)
-    {
-        m_CurrentFacts->Writes.insert(name);
-        if (!m_BodyVariables.contains(name))
-        {
-            m_CurrentFacts->WritesGlobal = true;
-        }
-    }
-}
-
-bool SemanticAnalyzer::IsLocalMemoryPath(const Node& node) const
-{
-    switch (node.GetType())
-    {
-        case NodeType::VariableCall:
-        {
-            const auto& var = static_cast<const VariableCallNode&>(node);
-            return m_BodyVariables.contains(var.Name.Text);
-        }
-        case NodeType::MemberAccess:
-        {
-            if (node.Children.empty() || !node.Children[0]) return false;
-            if (node.Children[0]->EvaluatedType.IsPointer()) return false;
-            return IsLocalMemoryPath(*node.Children[0]);
-        }
-        case NodeType::Index:
-        {
-            if (node.Children.empty() || !node.Children[0]) return false;
-            if (!node.Children[0]->EvaluatedType.IsBuffer()) return false;
-            return IsLocalMemoryPath(*node.Children[0]);
-        }
-        default:
-            return false;
-    }
-}
-
-void SemanticAnalyzer::FinalizeFunctionFacts()
-{
-    // 1. Detectar recursao (direta ou indireta) atraves do grafo de chamadas
-    for (auto& [name, facts] : m_Semantic.FunctionFactsMap)
-    {
-        std::unordered_set<std::string> visited;
-        std::vector<std::string> stack;
-        for (const std::string& callee : facts.Callees)
-        {
-            stack.push_back(callee);
-        }
-
-        while (!stack.empty())
-        {
-            std::string current = std::move(stack.back());
-            stack.pop_back();
-
-            if (current == name)
-            {
-                facts.IsRecursive = true;
-                break;
-            }
-
-            if (!visited.insert(current).second)
-            {
-                continue;
-            }
-
-            auto it = m_Semantic.FunctionFactsMap.find(current);
-            if (it != m_Semantic.FunctionFactsMap.end())
-            {
-                for (const std::string& nextCallee : it->second.Callees)
-                {
-                    stack.push_back(nextCallee);
-                }
-            }
-        }
-    }
-
-    // 2. Pureza inicial
-    for (auto& [name, facts] : m_Semantic.FunctionFactsMap)
-    {
-        facts.IsPure = !facts.WritesGlobal &&
-                       !facts.WritesMemory &&
-                       facts.ImportCalls.empty() &&
-                       !facts.HasIr;
-    }
-
-    // 3. Propagacao de pureza (ponto fixo)
-    bool changed = true;
-    while (changed)
-    {
-        changed = false;
-        for (auto& [name, facts] : m_Semantic.FunctionFactsMap)
-        {
-            if (!facts.IsPure) continue;
-
-            for (const std::string& callee : facts.Callees)
-            {
-                auto it = m_Semantic.FunctionFactsMap.find(callee);
-                if (it == m_Semantic.FunctionFactsMap.end() || !it->second.IsPure)
-                {
-                    facts.IsPure = false;
-                    changed = true;
-                    break;
-                }
-            }
         }
     }
 }
@@ -5145,6 +4959,176 @@ void ValidateSemantic(
 {
     ValidateModuleCalls(semantic, diagnostics);
     ValidateProjectSemantic(semantic, diagnostics);
+}
+
+namespace
+{
+
+void InitModuleSemantics(std::vector<BuildModule>& modules, std::uint32_t ptrBits)
+{
+    for (BuildModule& module : modules)
+    {
+        RegisterBuiltinTypes(module.Semantic, ptrBits);
+        for (const auto& [name, scope] : module.Context.Scopes)
+        {
+            module.Semantic.Scopes.emplace(name, scope);
+        }
+    }
+}
+
+void CollectTypesAndScopes(
+    const std::vector<BuildModule>& modules,
+    SemanticContext& projectInterface,
+    Diagnostics& diagnostics
+)
+{
+    for (const BuildModule& module : modules)
+    {
+        for (const auto& [name, alias] : module.Semantic.TypeAliases)
+        {
+            auto [it, inserted] = projectInterface.TypeAliases.emplace(name, alias);
+            if (!inserted && (it->second.Target != alias.Target || it->second.Unrestricted != alias.Unrestricted))
+            {
+                diagnostics.Add(DiagnosticLevel::Error, alias.Location,
+                    "Definicao conflitante para o alias de tipo '" + name + "'.");
+            }
+        }
+        for (const auto& [name, elem] : module.Semantic.EnumElements)
+            projectInterface.EnumElements.emplace(name, elem);
+        for (const auto& [name, resolved] : module.Semantic.ResolvedTypes)
+        {
+            const auto sit = module.Semantic.Structs.find(name);
+            if (sit != module.Semantic.Structs.end() && !sit->second.IsExported) continue;
+            projectInterface.ResolvedTypes.emplace(name, resolved);
+        }
+        for (const auto& [name, info] : module.Semantic.Structs)
+            if (info.IsExported) projectInterface.Structs.emplace(name, info);
+        for (const auto& [name, scope] : module.Semantic.Scopes)
+            projectInterface.Scopes.emplace(name, scope);
+    }
+}
+
+void DistributeTypesAndScopes(std::vector<BuildModule>& modules, const SemanticContext& projectInterface)
+{
+    for (BuildModule& module : modules)
+    {
+        for (const auto& [name, alias] : projectInterface.TypeAliases)
+            module.Semantic.TypeAliases.emplace(name, alias);
+        for (const auto& [name, elem] : projectInterface.EnumElements)
+            module.Semantic.EnumElements.emplace(name, elem);
+        for (const auto& [name, resolved] : projectInterface.ResolvedTypes)
+            module.Semantic.ResolvedTypes.emplace(name, resolved);
+        for (const auto& [name, info] : projectInterface.Structs)
+            module.Semantic.Structs.emplace(name, info);
+        for (const auto& [name, scope] : projectInterface.Scopes)
+            module.Semantic.Scopes.emplace(name, scope);
+    }
+}
+
+void CollectModuleExports(
+    const BuildModule& module,
+    SemanticContext& projectInterface,
+    std::unordered_map<std::string, std::string>& symbolOwner,
+    Diagnostics& diagnostics
+)
+{
+    for (const auto& [name, sig] : module.Semantic.Functions)
+    {
+        if (!sig.IsExported) continue;
+        if (!projectInterface.Functions.emplace(name, sig).second)
+        {
+            diagnostics.Add(DiagnosticCode::E0202_RedeclaredSymbol, DiagnosticLevel::Error, sig.Location,
+                "Funcao '" + name + "' ja definida/exportada pelo modulo '" + symbolOwner[name] + "'.");
+        }
+        else symbolOwner[name] = module.Name;
+    }
+
+    for (const auto& name : module.Semantic.ExportedVariables)
+    {
+        auto varIt = module.Semantic.Variables.find(name);
+        if (varIt == module.Semantic.Variables.end()) continue;
+        if (!projectInterface.Variables.emplace(name, varIt->second).second)
+        {
+            diagnostics.Add(DiagnosticCode::E0202_RedeclaredSymbol, DiagnosticLevel::Error, {},
+                "Variavel '" + name + "' ja definida/exportada pelo modulo '" + symbolOwner[name] + "'.");
+        }
+        else
+        {
+            symbolOwner[name] = module.Name;
+            if (module.Semantic.ConstVariables.contains(name)) projectInterface.ConstVariables.insert(name);
+            if (module.Semantic.RestrictedBuffers.contains(name)) projectInterface.RestrictedBuffers.insert(name);
+        }
+    }
+
+    for (const auto& [name, info] : module.Semantic.Imports)
+    {
+        auto [it, inserted] = projectInterface.Imports.emplace(name, info);
+        if (!inserted && it->second.Symbol != info.Symbol)
+        {
+            diagnostics.Add(DiagnosticCode::E0202_RedeclaredSymbol, DiagnosticLevel::Error, {},
+                "Import '" + name + "' com simbolo nativo diferente ja definido pelo modulo '" + symbolOwner[name] + "'.");
+        }
+        else if (inserted) symbolOwner[name] = module.Name;
+    }
+}
+
+void DistributeExportsToModules(std::vector<BuildModule>& modules, const SemanticContext& projectInterface)
+{
+    for (BuildModule& module : modules)
+    {
+        for (const auto& [name, sig] : projectInterface.Functions)
+            module.Semantic.Functions.emplace(name, sig);
+        for (const auto& [name, type] : projectInterface.Variables)
+        {
+            if (module.Semantic.Variables.emplace(name, type).second)
+            {
+                if (projectInterface.ConstVariables.contains(name)) module.Semantic.ConstVariables.insert(name);
+                if (projectInterface.RestrictedBuffers.contains(name)) module.Semantic.RestrictedBuffers.insert(name);
+            }
+        }
+        for (const auto& [name, info] : projectInterface.Imports)
+            module.Semantic.Imports.emplace(name, info);
+    }
+}
+
+} // namespace
+
+bool SemanticAnalyzer::Analyze(
+    std::vector<BuildModule>& modules,
+    SemanticContext& projectInterface,
+    Diagnostics& diagnostics,
+    std::uint32_t pointerBits
+)
+{
+    InitModuleSemantics(modules, pointerBits);
+
+    std::vector<std::unique_ptr<SemanticAnalyzer>> analyzers;
+    analyzers.reserve(modules.size());
+    for (BuildModule& module : modules)
+    {
+        if (module.Context.AST)
+            analyzers.push_back(std::make_unique<SemanticAnalyzer>(*module.Context.AST, module.Semantic, diagnostics, pointerBits));
+    }
+
+    for (auto& a : analyzers) a->RegisterTypeAliases();
+    for (auto& a : analyzers) a->RegisterEnums();
+    for (auto& a : analyzers) a->RegisterStructs();
+
+    CollectTypesAndScopes(modules, projectInterface, diagnostics);
+    DistributeTypesAndScopes(modules, projectInterface);
+
+    for (auto& a : analyzers) a->RegisterDeclarations();
+
+    std::unordered_map<std::string, std::string> symbolOwner;
+    for (const BuildModule& module : modules)
+        CollectModuleExports(module, projectInterface, symbolOwner, diagnostics);
+    DistributeExportsToModules(modules, projectInterface);
+
+    for (auto& a : analyzers) a->AnalyzeBodies();
+    for (const BuildModule& module : modules) ValidateModuleCalls(module.Semantic, diagnostics);
+    ValidateProjectSemantic(projectInterface, diagnostics);
+
+    return !diagnostics.HasErrors();
 }
 
 }

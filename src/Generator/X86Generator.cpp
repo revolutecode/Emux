@@ -1935,11 +1935,13 @@ void X86Generator::EmitTerminator(std::ostringstream& out, const Exir::Instructi
 
 void X86Generator::ReserveSlots(const Exir::Function& function, StackSlots& slots)
 {
+    const auto liveLocals = CollectReferencedLocalIds(function);
     for (const Exir::LocalSlot& local : function.Locals)
     {
-        // Um bloco precisa da capacidade toda no slot; os restantes valores
-        // cabem nos 8 bytes minimos de um par edx:eax.
-        slots.AllocateLocal(local.Id, BytesOf(local.Ty));
+        if (liveLocals.contains(local.Id))
+        {
+            slots.AllocateLocal(local.Id, BytesOf(local.Ty));
+        }
     }
 
     // Todos os temporarios antes de emitir: um offset devolvido como 0 seria

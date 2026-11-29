@@ -477,6 +477,40 @@ void X64Generator::EmitOperandAddress(
 }
 
 // ---------------------------------------------------------------------------
+// Pre-alocacao de temporarios
+// ---------------------------------------------------------------------------
+
+static bool IsResultProducer(Exir::OpCode op)
+{
+    return op != Exir::OpCode::Store
+        && op != Exir::OpCode::Memcpy
+        && op != Exir::OpCode::Memset;
+}
+
+static bool IsTerminator(Exir::OpCode op)
+{
+    return op == Exir::OpCode::Br
+        || op == Exir::OpCode::CBr
+        || op == Exir::OpCode::Ret;
+}
+
+static void PreAllocateTemps(StackSlots& slots, const Exir::Function& function)
+{
+    for (const std::unique_ptr<Exir::BasicBlock>& block : function.Blocks)
+    {
+        if (!block) continue;
+        for (const Exir::Instruction& inst : block->Instructions)
+        {
+            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid()
+                && IsResultProducer(inst.Op) && !IsTerminator(inst.Op))
+            {
+                slots.AllocateTemp(inst.DstId, static_cast<int>(SlotBytes(inst.ResultTy)));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Funcao
 // ---------------------------------------------------------------------------
 
@@ -486,15 +520,24 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     m_LabelCounter = 0;
 
     StackSlots slots;
+    const auto liveLocals = CollectReferencedLocalIds(function);
     for (const Exir::LocalSlot& local : function.Locals)
     {
-        slots.AllocateLocal(local.Id, static_cast<int>(SlotBytes(local.Ty)));
+        if (liveLocals.contains(local.Id))
+        {
+            slots.AllocateLocal(local.Id, static_cast<int>(SlotBytes(local.Ty)));
+        }
     }
 
     for (std::size_t i = 0; i < kScratchCount; ++i)
     {
         ScratchMemory(slots, i);
     }
+
+    // Pre-alocar todos os temporarios de todos os blocos para garantir que
+    // blocos inseridos por inlining (que podem aparecer em qualquer ordem)
+    // tenham os seus slots disponiveis antes da emissao.
+    PreAllocateTemps(slots, function);
 
     std::ostringstream body;
     for (const std::unique_ptr<Exir::BasicBlock>& block : function.Blocks)

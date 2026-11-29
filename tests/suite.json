@@ -203,6 +203,15 @@
       ]
     },
     {
+      "name": "exec_exir_opt",
+      "path": "cases/exec_exir_opt.ex",
+      "exit": 34,
+      "opt": [
+        0,
+        2
+      ]
+    },
+    {
       "name": "test_visibility_syntax",
       "path": "cases/test_visibility_syntax.ex",
       "exit": 16

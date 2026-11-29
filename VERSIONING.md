@@ -86,7 +86,7 @@ O texto exato de um diagnóstico não é API estável; pode mudar num `patch`.
 - ABI gerada: convenções de chamada, decoração de símbolos, layout de frames
   assumido pelos objetos em cache;
 - composição da chave de cache (o que entra nela);
-- mudança no passe de otimização (AstOptimizer) que altere a IR emitida.
+- mudança no passe de otimização (`ExirOptimizer`) que altere a IR emitida.
 
 Regras:
 
@@ -122,6 +122,7 @@ Histórico:
 | 16 | Structs por valor em parametros/retornos: carrier inteiro na ABI gerada, em vez de ponteiro (2026-11-16) |
 | 17 | Instrucao `gep`, diretiva `extern` e globais `@external_N` na gramatica e texto da Exir (2026-11-21) |
 | 18 | Mudanca no otimizador: `AstOptimizer` substitui o `IROptimizer` e altera a IR emitida em `-O1+` (2026-11-22) |
+| 19 | Mudanca no otimizador: `ExirOptimizer` substitui o `AstOptimizer` e altera a IR emitida em `-O1+` (2026-11-29) |
 
 O bump de `1` para `2` foi feito precisamente porque a Exir v2 mudou a
 gramática e a semântica da IR guardada nos `.emo`; sem o bump, a cache poderia
@@ -221,15 +222,16 @@ Não há cadência fixa: uma release é cortada quando existe um conjunto coeren
 de mudanças e a CI está verde. Mudanças apenas de documentação, CI ou
 formatação não justificam uma release.
 
-**Marco `0.8.0` (decisão de 2026-11-15):** o bump do `compiler` para `0.8.0`
-está reservado para quando **todas as ideias pendentes** de `Ideias.txt`
-estiverem implementadas. Ao contrário de ciclos anteriores — em que pequenas
-alterações às vezes já justificavam um `minor` — até lá não se corta `minor`
-por mudanças pequenas; o trabalho acumula-se neste marco. O `0.8.0` é tratado
-como um marco especial, próximo de `0.10.0` ou mesmo de `1.0.0` (a primeira
-versão estável). Este gate é apenas sobre o `compiler`: o `object_format`
-continua a subir `+1` no PR que altera o contrato Exir/`.emo`/ABI,
-independentemente do corte de release.
+**Marco `0.8.0` (decisão de 2026-11-29):** o `0.8.0` fecha o marco das structs
+(ideia 3, incluindo replacement, literais agregados, visibilidade, passagem por
+valor e `[[restrict]]`) e as ideias que lhe estavam associadas (conversão
+struct→buffer, propriedades de secção). As restantes ideias de `Ideias.txt`
+(diagnósticos configuráveis/`[[control]]`, indexação por bit, lacunas de
+linguagem e backend ELF) transitam para versões seguintes em vez de bloquear o
+`0.8.0`; a decisão anterior (2026-11-15), que reservava o `0.8.0` para todas as
+ideias pendentes, fica substituída. Este gate é apenas sobre o `compiler`: o
+`object_format` continua a subir `+1` no PR que altera o contrato
+Exir/`.emo`/ABI, independentemente do corte de release.
 
 ### 5.4 Artefactos de release
 

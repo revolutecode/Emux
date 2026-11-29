@@ -1,5 +1,6 @@
-#include "Emux/Builder/IRBuilder.hpp"
+#include "Emux/Builder/Lowering.hpp"
 #include "Emux/Builder/IRExpressionBuilder.hpp"
+#include "Emux/Core/Parallel.hpp"
 #include "Emux/Compiler/AST/AssignmentNode.hpp"
 #include "Emux/Compiler/AST/ControlFlowNodes.hpp"
 #include "Emux/Compiler/AST/DeclarationNode.hpp"
@@ -248,14 +249,14 @@ bool NeedsValueConversion(const Type& from, const Type& to)
 
 } // namespace
 
-IRBuilder::IRBuilder()
+Lowering::Lowering()
     : m_Context(std::make_unique<IRContext>())
 {
 }
 
-IRBuilder::~IRBuilder() = default;
+Lowering::~Lowering() = default;
 
-std::unique_ptr<Exir::Module> IRBuilder::BuildModule(
+std::unique_ptr<Exir::Module> Lowering::LowerModule(
     const Program& program,
     const std::unordered_map<std::string, Type>* globalVariables,
     const std::unordered_map<std::string, ImportInfo>* imports,
@@ -284,7 +285,7 @@ std::unique_ptr<Exir::Module> IRBuilder::BuildModule(
         }
     }
 
-    // Registra os imports que restaram depois da poda feita pelo AstOptimizer.
+    // Registra os imports que restaram depois da poda feita pelo ExirOptimizer.
     // A chamada resolve-se para o simbolo nativo, por isso o mapeamento cobre
     // o nome IR, o nome escrito e o proprio simbolo.
     if (imports)
@@ -361,23 +362,63 @@ std::unique_ptr<Exir::Module> IRBuilder::BuildModule(
     return std::move(m_Context->CurrentModule);
 }
 
-std::string IRBuilder::Build(
+std::string Lowering::LowerToText(
     const Program& program,
     const std::unordered_map<std::string, Type>* globalVariables,
     const std::unordered_map<std::string, ImportInfo>* imports,
     const std::unordered_map<std::string, FunctionSignature>* functions,
     std::uint32_t pointerBits)
 {
-    auto mod = BuildModule(program, globalVariables, imports, functions, pointerBits);
+    auto mod = LowerModule(program, globalVariables, imports, functions, pointerBits);
     return Exir::Printer::ToString(*mod);
 }
 
-std::string IRBuilder::Build(const Program& program)
+static std::string LowerSingleModule(BuildModule& module, std::uint32_t pointerBits)
 {
-    return Build(program, nullptr, nullptr, nullptr, 64);
+    if (module.FromCache) return {};
+    if (!module.Context.AST) return "Module '" + module.Name + "' has no AST.";
+
+    try
+    {
+        Lowering lowering;
+        module.ExirModule = lowering.LowerModule(
+            *module.Context.AST,
+            &module.Semantic.Variables,
+            &module.Semantic.Imports,
+            &module.Semantic.Functions,
+            pointerBits
+        );
+        module.Ir = Exir::Printer::ToString(*module.ExirModule);
+        return {};
+    }
+    catch (const std::exception& e)
+    {
+        return "Module '" + module.Name + "': " + e.what();
+    }
 }
 
-void IRBuilder::BuildDeclaration(const DeclarationNode& node)
+bool Lowering::Lower(
+    std::vector<BuildModule>& modules,
+    std::uint32_t pointerBits,
+    unsigned jobs,
+    Diagnostics& diagnostics
+)
+{
+    std::vector<std::string> failures(modules.size());
+    Parallel::For(modules.size(), jobs, [&](std::size_t i)
+    {
+        failures[i] = LowerSingleModule(modules[i], pointerBits);
+    });
+
+    for (const std::string& failure : failures)
+    {
+        if (!failure.empty())
+            diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{}, failure);
+    }
+    return !diagnostics.HasErrors();
+}
+
+void Lowering::BuildDeclaration(const DeclarationNode& node)
 {
     if (node.Storage == StorageClass::Local)
     {
@@ -390,6 +431,8 @@ void IRBuilder::BuildDeclaration(const DeclarationNode& node)
         slot.Id = slotId;
         slot.Name = name;
         slot.Ty = node.EvaluatedType;
+        slot.IsFramePinned = node.Attrs.Has(AttrId::Frame);
+        slot.IsVolatile = node.Attrs.Has(AttrId::Volatile);
         m_Context->CurrentFunction->Locals.push_back(std::move(slot));
 
         Node* init = node.Children.empty() || !node.Children[0]
@@ -491,7 +534,7 @@ void IRBuilder::BuildDeclaration(const DeclarationNode& node)
     m_Context->CurrentModule->Globals.push_back(std::move(g));
 }
 
-void IRBuilder::BuildEnum(const EnumNode& node)
+void Lowering::BuildEnum(const EnumNode& node)
 {
     // Elementos escalares dobram para a tabela de constantes e nao ocupam
     // memoria; os blocos b precisam de uma regiao, logo viram globais const.
@@ -531,7 +574,7 @@ void IRBuilder::BuildEnum(const EnumNode& node)
     }
 }
 
-void IRBuilder::BuildFunction(const FunctionNode& node)
+void Lowering::BuildFunction(const FunctionNode& node)
 {
     // Se a função for importada, ela não tem corpo — é um símbolo nativo externo
     if (node.Attrs.Has(AttrId::Import))
@@ -553,6 +596,9 @@ void IRBuilder::BuildFunction(const FunctionNode& node)
         ? IRExpressionBuilder::StructCarrier(m_Context->pointerBits)
         : node.EvaluatedType;
     func->IsExported = node.IsExported;
+    func->NoInline = node.Attrs.Has(AttrId::NoInline);
+    func->AlwaysInline = node.Attrs.Has(AttrId::AlwaysInline);
+    func->IsNoFrame = node.Attrs.Has(AttrId::NoFrame);
 
     // A convencao decide, so em win32, quem limpa a pilha e como o simbolo se
     // decora. O conflito entre atributos ja foi validado na analise semantica.
@@ -639,7 +685,7 @@ void IRBuilder::BuildFunction(const FunctionNode& node)
     m_Context->CurrentModule->Functions.push_back(std::move(func));
 }
 
-void IRBuilder::BuildStatements(const std::vector<NodePtr>& statements)
+void Lowering::BuildStatements(const std::vector<NodePtr>& statements)
 {
     for (const auto& stmt : statements)
     {
@@ -724,7 +770,7 @@ IRExpressionBuilder::ExprResult ApplyCompound(
 
 } // namespace
 
-void IRBuilder::BuildAssignment(const AssignmentNode& node)
+void Lowering::BuildAssignment(const AssignmentNode& node)
 {
     if (node.Children.empty() || !node.Children[0]) return;
 
@@ -924,7 +970,7 @@ void IRBuilder::BuildAssignment(const AssignmentNode& node)
     m_Context->Emit(std::move(storeInst));
 }
 
-void IRBuilder::BuildReturn(const ReturnNode& node)
+void Lowering::BuildReturn(const ReturnNode& node)
 {
     Exir::Instruction retInst;
     retInst.Op = Exir::OpCode::Ret;
@@ -948,7 +994,7 @@ void IRBuilder::BuildReturn(const ReturnNode& node)
     m_Context->Emit(std::move(retInst));
 }
 
-void IRBuilder::BuildIf(const IfNode& node)
+void Lowering::BuildIf(const IfNode& node)
 {
     auto cond = IRExpressionBuilder::GetValue(*node.Condition, *m_Context);
 
@@ -998,7 +1044,7 @@ void IRBuilder::BuildIf(const IfNode& node)
     m_Context->SetInsertPoint(mergeBb);
 }
 
-void IRBuilder::BuildWhile(const WhileNode& node)
+void Lowering::BuildWhile(const WhileNode& node)
 {
     Exir::BasicBlock* condBb = m_Context->CreateBlock("while.cond");
     Exir::BasicBlock* bodyBb = m_Context->CreateBlock("while.body");
@@ -1039,7 +1085,7 @@ void IRBuilder::BuildWhile(const WhileNode& node)
     m_Context->SetInsertPoint(exitBb);
 }
 
-void IRBuilder::BuildFor(const ForNode& node)
+void Lowering::BuildFor(const ForNode& node)
 {
     if (node.Init)
     {
@@ -1112,7 +1158,7 @@ void IRBuilder::BuildFor(const ForNode& node)
     m_Context->SetInsertPoint(exitBb);
 }
 
-void IRBuilder::BuildBreakContinue(const Node& node)
+void Lowering::BuildBreakContinue(const Node& node)
 {
     // O alvo nao vive no no, vive na pilha de loops do builder: 'break' salta
     // para a saida do loop mais interno, 'continue' para o passo (for) ou para
@@ -1140,7 +1186,7 @@ void IRBuilder::BuildBreakContinue(const Node& node)
     m_Context->SetInsertPoint(m_Context->CreateBlock("dead"));
 }
 
-void IRBuilder::BuildExpression(Node& node)
+void Lowering::BuildExpression(Node& node)
 {
     IRExpressionBuilder::GetValue(node, *m_Context);
 }
