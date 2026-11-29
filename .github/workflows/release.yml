@@ -69,7 +69,7 @@ jobs:
           "$pkg/emux.exe" --version
           "$pkg/emux.exe" tests/cases/fold.ex -o "dist/pkg-test.exe"
           "dist/pkg-test.exe"
-          printf '@include "windows.ex"\n\n[Main]\n\nglobal Start() i32 {\n    windows::Sleep(0)\n    return 0\n}\n' > "dist/pkg-std.ex"
+          printf '#include "windows.ex"\n\n[Main]\n\nglobal Start() i32 {\n    windows::Sleep(0)\n    return 0\n}\n' > "dist/pkg-std.ex"
           "$pkg/emux.exe" "dist/pkg-std.ex" -o "dist/pkg-std.exe"
           "dist/pkg-std.exe"
 
