@@ -1757,3 +1757,36 @@ A ideia 9 foi registada em Ideias.txt com as fases: (0) interface de link,
 Validacao:
 - `cmake --build --preset fast` concluido.
 - `bash tests/smoke.sh build/release/emux.exe`: verde, 71/71 na suite.
+=== 2026-11-30: linker TinyCC integrado (fase 1) ===
+
+Implementada a fase 1 da ideia 9: o libtcc passa a ser o linker integrado,
+ainda ao lado do gcc e sem mudar o default.
+
+- TinyCC 0.9.28rc vendorizado em third_party/tinycc (upstream 79ba990), sem
+  .git, tests ou examples. O CMake compila libtcc.c como biblioteca estatica
+  (ONE_SOURCE, TCC_TARGET_X86_64 e, no Windows, TCC_TARGET_PE) e gera o
+  config.h. O codigo do TinyCC e compilado com -w para nao colidir com o
+  -Werror do projeto.
+- Os assets do TinyCC (headers, import libs .def e lib/alloca.S) sao copiados
+  para <dir do emux.exe>/libs/tcc, o mesmo modelo da std/. O TccLinker aponta
+  o libtcc para esse diretorio e compila o runtime numerico em memoria.
+- TccLinker (include/Emux/Linker/Linker.hpp) implementa ILinker com libtcc:
+  -nostdlib, entrada e subsystem via -Wl,-entry=/-Wl,-subsystem=, objetos,
+  alloca.S, kernel32 e as bibliotecas do projeto, e tcc_output_file para PE.
+- Restricao descoberta e resolvida: o libtcc le objetos ELF relocaveis, mesmo
+  quando o alvo e PE; nao le COFF. Por isso o NASM passa a emitir elf64 quando
+  o linker e tcc (NasmToolchain::Assemble ganhou ObjectFormat). A chave de
+  cache dos modulos inclui o linker, pelo que trocar de linker reconstroi os
+  objetos. O object_format continua 19: o contentor .emo nao mudou.
+- O runtime trocou __builtin_trap por RT_TRAP(): __builtin_trap no gcc/clang e
+  a instrucao UD2 no TinyCC.
+- CLI: --linker gcc|tcc. Config: build.linker. O default continua gcc, e o
+  TccLinker so cobre PE x86_64 nesta fase.
+- Release: o pacote passa a incluir libs/ e o smoke do pacote compila e corre
+  um caso com --linker tcc.
+
+Validacao:
+- `cmake --preset release` e `cmake --build --preset fast`.
+- `build/release/emux.exe --test tests -j 4`: 71/71 (gcc).
+- `build/release/emux.exe --linker tcc --test tests -j 4`: 71/71 (libtcc).
+- `bash tests/smoke.sh build/release/emux.exe`: verde.

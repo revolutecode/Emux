@@ -62,6 +62,14 @@ __asm__(
 #define RT_WEAK
 #endif
 
+/* O gcc e o clang tem __builtin_trap; o TinyCC nao, mas aceita a instrucao
+ * UD2 diretamente. */
+#if defined(__GNUC__) && !defined(__TINYC__)
+#define RT_TRAP() __builtin_trap()
+#else
+#define RT_TRAP() __asm__ __volatile__("ud2")
+#endif
+
 RT_WEAK void* memcpy(void* dst, const void* src, size_t count)
 {
     unsigned char* d = (unsigned char*)dst;
@@ -1250,7 +1258,7 @@ void __emux_q_div(void* dst_ptr, const void* a_ptr, const void* b_ptr, uint64_t 
     {
         /* Divisao por zero e UB tambem em ponto fixo: trap explicito (ideia 9),
          * em vez de devolver zero silenciosamente. */
-        __builtin_trap();
+        RT_TRAP();
     }
 
     const int sign_a = rt_is_negative(a, bytes);

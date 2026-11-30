@@ -1,0 +1,8 @@
+/* Gerado pelo CMake para o TinyCC vendorizado em third_party/tinycc. */
+#ifndef TINYCC_EMUX_CONFIG_H
+#define TINYCC_EMUX_CONFIG_H
+
+#define TCC_VERSION "@TINYCC_VERSION@"
+#define TCC_GITHASH "emux-vendored"
+
+#endif

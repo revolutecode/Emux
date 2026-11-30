@@ -24,6 +24,16 @@ int RunTests(const Arguments& args, const char* executablePath)
     testOptions.filter = args.testFilter;
     testOptions.emuxPath = executablePath;
     testOptions.jobs = args.jobs;
+    if (!args.linker.empty())
+    {
+        const auto parsed = LinkerKindFromString(args.linker);
+        if (!parsed)
+        {
+            Logger::Fatal("Unknown linker '" + args.linker + "' (use gcc or tcc).");
+            return EXIT_FAILURE;
+        }
+        testOptions.linker = *parsed;
+    }
     Test::TestRunner runner(testOptions);
     return runner.Run();
 }
@@ -132,6 +142,17 @@ bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
         }
         project.opt = *parsed;
     }
+
+    if (!args.linker.empty())
+    {
+        const auto parsed = LinkerKindFromString(args.linker);
+        if (!parsed)
+        {
+            Logger::Fatal("Unknown linker '" + args.linker + "' (use gcc or tcc).");
+            return false;
+        }
+        project.linker = *parsed;
+    }
     return true;
 }
 
@@ -143,6 +164,7 @@ int RunBuild(const Arguments& args, const fs::path& executablePath)
 
     Logger::Info(std::string("Subsystem: ") + SubsystemName(project.subsystem) + ".");
     Logger::Info(std::string("Semicolons: ") + SemicolonModeName(project.semicolons) + ".");
+    Logger::Info(std::string("Linker: ") + LinkerKindName(project.linker) + ".");
     Logger::Info("Optimization: -O" + std::to_string(project.opt) + ".");
     Logger::Info("Project loaded successfully.");
 

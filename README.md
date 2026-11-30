@@ -51,7 +51,14 @@ e `sanitize` (ASan/UBSan, Linux). Os build presets fixam `jobs: 4`.
 
 # Exigir ';' no fim de cada instrução (padrão: opcional)
 ./emux arquivo.ex -o output --semicolons required
+
+# Usar o linker TinyCC integrado (objetos ELF; padrão: gcc com objetos COFF)
+./emux arquivo.ex -o output --linker tcc
 ```
+
+O linker TinyCC lê os seus headers, import libs e `alloca.S` de `libs/tcc`,
+copiado para junto do `emux.exe` no build e no pacote de release. Nesta fase
+cobre PE x86_64; o default continua `gcc`.
 
 ### Projetos Multi-Arquivo (`project.json` / `emux.json`)
 

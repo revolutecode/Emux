@@ -14,6 +14,7 @@ struct Arguments
     std::string subsystem;
     std::string semicolons;
     std::string opt;
+    std::string linker;
 
     unsigned jobs = 0;
     bool force = false;

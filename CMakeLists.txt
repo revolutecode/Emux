@@ -4,7 +4,7 @@ include(cmake/Version.cmake)
 
 project(Emux
     VERSION ${EMUX_COMPILER_VERSION_NUMERIC}
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -85,10 +85,37 @@ add_custom_target(emux-std ALL
 )
 add_dependencies(emux-std emux)
 
+# O linker TinyCC procura os headers, import libs (.def) e o stub alloca.S em
+# <dir do emux.exe>/libs/tcc, o mesmo modelo de distribuicao da std/.
+if(WIN32)
+    add_custom_target(emux-tcc ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:emux>/libs/tcc/include"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:emux>/libs/tcc/lib"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${TINYCC_SOURCE_DIR}/include"
+            "$<TARGET_FILE_DIR:emux>/libs/tcc/include"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${TINYCC_SOURCE_DIR}/win32/include"
+            "$<TARGET_FILE_DIR:emux>/libs/tcc/include"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${TINYCC_SOURCE_DIR}/win32/lib"
+            "$<TARGET_FILE_DIR:emux>/libs/tcc/lib"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${TINYCC_SOURCE_DIR}/lib/alloca.S"
+            "$<TARGET_FILE_DIR:emux>/libs/tcc/lib/alloca.S"
+        COMMENT "Copying TinyCC runtime next to emux.exe"
+        VERBATIM
+    )
+    add_dependencies(emux-tcc emux)
+endif()
+
 target_include_directories(
     emux
     PRIVATE
     "${EMUX_GENERATED_INCLUDE_DIR}"
+    "${TINYCC_GENERATED_DIR}"
     include
 )
 
@@ -99,3 +126,7 @@ target_link_libraries(
     emux::nlohmann
     Threads::Threads
 )
+
+if(WIN32)
+    target_link_libraries(emux PRIVATE emux::tinycc)
+endif()

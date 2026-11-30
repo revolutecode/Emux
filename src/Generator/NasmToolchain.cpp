@@ -12,10 +12,19 @@ int NasmToolchain::Assemble(
     const std::filesystem::path& asmPath,
     const std::filesystem::path& objPath,
     Architecture arch,
+    ObjectFormat objectFormat,
     const std::filesystem::path& logPath
 )
 {
-    const std::string format = (arch == Architecture::X86) ? "win32" : "win64";
+    std::string format;
+    if (arch == Architecture::X86)
+    {
+        format = "win32";
+    }
+    else
+    {
+        format = objectFormat == ObjectFormat::Elf ? "elf64" : "win64";
+    }
 
     std::string command =
         "nasm -f " + format +

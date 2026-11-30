@@ -9,8 +9,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Por publicar]
 
+### Adicionado
+- **Linker TinyCC integrado (fase 1 da ideia 9)**: TinyCC 0.9.28rc vendorizado em `third_party/tinycc` e `libtcc` ligado ao `emux`. O novo `TccLinker` compila o runtime numérico em memória, adiciona os objetos, `alloca.S`, `kernel32` e as bibliotecas do projeto, e escreve o PE. Selecionável com `--linker tcc` ou `build.linker` no config; o default continua `gcc`. Os assets do TinyCC (headers, `.def` de import e `alloca.S`) são distribuídos em `libs/tcc` ao lado do executável, e o pacote de release passa a incluí-los.
+- **Formato de objeto do NASM por linker**: como o `libtcc` só lê objetos ELF relocáveis (mesmo com alvo PE), o NASM emite `elf64` quando o linker é `tcc` e mantém `win64` no caminho `gcc`. A chave de cache dos módulos inclui o linker, pelo que trocar de linker reconstrói os objetos.
+
 ### Alterado
 - **Etapa de link isolada (`ILinker`)**: o `CompilerDriver` deixa de chamar `NasmToolchain::Link` diretamente. O link passa por um `LinkRequest` (objetos, saída, log, arch, subsystem, entrada e bibliotecas) e por `ILinker`, com `GccLinker` como implementação atual; `NasmToolchain` fica só com a montagem. Sem mudança de comportamento nem de `object_format` (19). Prepara o linker TinyCC da ideia 9.
+- **Runtime numérico sem `__builtin_trap`**: o trap de divisão por zero usa `RT_TRAP()`, que é `__builtin_trap` no gcc/clang e a instrução `UD2` no TinyCC. O `object_format` continua 19.
 
 ---
 

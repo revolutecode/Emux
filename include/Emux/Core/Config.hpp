@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <Emux/Core/Arch.hpp>
+#include <Emux/Core/LinkerKind.hpp>
 #include <Emux/Core/Semicolon.hpp>
 #include <Emux/Core/Subsystem.hpp>
 
@@ -24,6 +25,7 @@ namespace Emux::Config
         Architecture arch = Architecture::X86_64;
         Subsystem subsystem = Subsystem::Console;
         SemicolonMode semicolons = SemicolonMode::Optional;
+        LinkerKind linker = LinkerKind::Gcc;
         unsigned opt = 0;
         unsigned jobs = 0;
         std::filesystem::path output;

@@ -6,6 +6,7 @@
 #include <optional>
 
 #include <Emux/Core/Arch.hpp>
+#include <Emux/Core/LinkerKind.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 
 namespace Emux::Test
@@ -60,6 +61,7 @@ public:
         std::string filter;               // filtro de nome
         std::filesystem::path emuxPath;   // caminho para o emux.exe
         unsigned jobs = 0;                // 0 = auto (threads de hardware)
+        LinkerKind linker = LinkerKind::Gcc;
     };
 
     explicit TestRunner(Options options);

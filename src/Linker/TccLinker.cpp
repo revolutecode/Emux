@@ -1,0 +1,169 @@
+#include "Emux/Linker/Linker.hpp"
+
+#include "Emux/Generator/RuntimeSource.hpp"
+
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+
+#ifdef _WIN32
+#include "libtcc.h"
+#endif
+
+namespace Emux
+{
+
+namespace
+{
+
+#ifdef _WIN32
+
+void CollectError(void* opaque, const char* message)
+{
+    auto* log = static_cast<std::string*>(opaque);
+    *log += message;
+    if (log->empty() || log->back() != '\n')
+    {
+        *log += '\n';
+    }
+}
+
+std::string StripLibraryExtension(std::string name)
+{
+    for (std::string_view suffix : { ".dll", ".lib", ".a" })
+    {
+        if (name.size() > suffix.size() && name.ends_with(suffix))
+        {
+            name.resize(name.size() - suffix.size());
+        }
+    }
+    return name;
+}
+
+#endif
+
+void WriteLog(const std::filesystem::path& path, const std::string& text)
+{
+    std::ofstream log(path, std::ios::trunc | std::ios::binary);
+    if (!log)
+    {
+        return;
+    }
+
+    log.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+} // namespace
+
+int TccLinker::Link(const LinkRequest& request)
+{
+#ifndef _WIN32
+    WriteLog(request.LogPath, "tcc linker is only available on Windows in this phase.\n");
+    return 1;
+#else
+    std::string log;
+
+    if (request.Arch != Architecture::X86_64)
+    {
+        log = "tcc linker currently supports x86_64 only.\n";
+        WriteLog(request.LogPath, log);
+        return 1;
+    }
+
+    TCCState* state = tcc_new();
+    if (!state)
+    {
+        WriteLog(request.LogPath, "could not create a TinyCC state.\n");
+        return 1;
+    }
+
+    tcc_set_error_func(state, &log, CollectError);
+
+    // {B} tem de estar definido antes de tcc_set_output_type resolver os
+    // caminhos de include e de bibliotecas.
+    tcc_set_lib_path(state, request.TccRuntimeDir.string().c_str());
+
+    std::string options = "-nostdlib";
+    options += " -Wl,-entry=" + request.Entry;
+    options += std::string(" -Wl,-subsystem=") + SubsystemName(request.Subsystem);
+    if (tcc_set_options(state, options.c_str()) != 0)
+    {
+        tcc_delete(state);
+        WriteLog(request.LogPath, log.empty() ? "could not configure the tcc linker.\n" : log);
+        return 1;
+    }
+
+    if (tcc_set_output_type(state, TCC_OUTPUT_EXE) != 0)
+    {
+        tcc_delete(state);
+        WriteLog(request.LogPath, log.empty() ? "could not set the tcc output type.\n" : log);
+        return 1;
+    }
+
+    if (request.IncludeNumericRuntime)
+    {
+        if (tcc_compile_string(state, NumericRuntimeSourceText) != 0)
+        {
+            tcc_delete(state);
+            WriteLog(request.LogPath, log.empty() ? "could not compile the numeric runtime.\n" : log);
+            return 1;
+        }
+    }
+
+    // O runtime usa VLA; o TinyCC baixa-as para chamadas a alloca, que vive em
+    // lib/alloca.S. O ficheiro e compilado como parte do link.
+    const std::filesystem::path allocaSource = request.TccRuntimeDir / "lib" / "alloca.S";
+    if (std::filesystem::exists(allocaSource))
+    {
+        if (tcc_add_file(state, allocaSource.string().c_str()) != 0)
+        {
+            tcc_delete(state);
+            WriteLog(request.LogPath, log.empty() ? "could not add the tcc alloca stub.\n" : log);
+            return 1;
+        }
+    }
+
+    for (const std::filesystem::path& object : request.Objects)
+    {
+        if (tcc_add_file(state, object.string().c_str()) != 0)
+        {
+            tcc_delete(state);
+            WriteLog(request.LogPath, log.empty() ? "could not read an object file.\n" : log);
+            return 1;
+        }
+    }
+
+    std::unordered_set<std::string> linked = { "kernel32" };
+    if (tcc_add_library(state, "kernel32") != 0)
+    {
+        tcc_delete(state);
+        WriteLog(request.LogPath, log.empty() ? "could not load kernel32.\n" : log);
+        return 1;
+    }
+
+    for (const std::string& library : request.Libraries)
+    {
+        const std::string name = StripLibraryExtension(library);
+        if (name.empty() || !linked.insert(name).second)
+        {
+            continue;
+        }
+
+        if (tcc_add_library(state, name.c_str()) != 0)
+        {
+            tcc_delete(state);
+            WriteLog(request.LogPath, log.empty() ? "could not load library '" + name + "'.\n" : log);
+            return 1;
+        }
+    }
+
+    const int result = tcc_output_file(state, request.Output.string().c_str());
+    tcc_delete(state);
+
+    WriteLog(request.LogPath, log);
+    return result == 0 ? 0 : 1;
+#endif
+}
+
+} // namespace Emux

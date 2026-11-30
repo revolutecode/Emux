@@ -136,6 +136,14 @@ namespace Emux::Config
                     project.semicolons = *semicolons;
                 }
 
+                auto linker = LinkerKindFromString(
+                    build.value("linker", std::string("gcc"))
+                );
+                if (linker)
+                {
+                    project.linker = *linker;
+                }
+
                 // build.optimize aceita numero (0/1/2) ou string ("O2").
                 if (build.contains("optimize"))
                 {

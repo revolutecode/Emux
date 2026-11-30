@@ -94,16 +94,24 @@ limites em execução.
      (PE e ELF no mesmo emux) usa o linker próprio e, a prazo, o runtime
      integrado sem TCC, segundo o Zero Runtime Bloat.
    - Alvos iniciais: PE x86_64 e ELF x86_64; x86 e outros alvos depois.
-     A chave de cache e o object_format passam a incluir backend e target.
+     A chave de cache passa a incluir o linker/formato dos objetos.
    - Fases: (0) etapa Linker com interface própria e gcc por trás; (1) libtcc
      no link PE x64 com runtime; (2) escritor COFF + Generator AsmJit x64;
      (3) paridade com o NASM na suite; (4) ELF/x86 e cross-compile; (5)
      runtime integrado sem TCC.
+   - Progresso: fases 0 e 1 concluídas. O libtcc foi vendorizado em
+     third_party/tinycc, o libtcc e ligado ao emux e os assets (headers,
+     import libs .def, alloca.S) vivem em libs/tcc junto ao executável. O
+     libtcc só lê objetos ELF relocáveis, mesmo com alvo PE; por isso o NASM
+     passa a emitir elf64 quando o linker é tcc. O runtime é compilado em
+     memória pelo libtcc e o caminho `--linker tcc` passa a suite completa.
+     Falta o generator AsmJit (fase 2) e o resto.
 
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-8 (ELF), 5 (diagnósticos configuráveis), 9 (generator integrado + linker).
+8 (ELF), 5 (diagnósticos configuráveis), 9 (generator integrado + linker,
+com as fases 0 e 1 já concluídas).
 As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4), as
 propriedades/atributos uniformes (antiga ideia 1) e o replacement de structs (antiga ideia 2)
 já estão implementadas e documentadas em docs/.

@@ -3,6 +3,7 @@
 #include <Emux/Core/Abi.hpp>
 #include <Emux/Core/Arch.hpp>
 #include <Emux/Core/Config.hpp>
+#include <Emux/Core/LinkerKind.hpp>
 #include <Emux/Core/Subsystem.hpp>
 #include <Emux/Compiler/BuildModule.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
@@ -34,6 +35,7 @@ struct CompilerDriverOptions
 {
     std::optional<Architecture> arch;    // nullopt: manter a arquitetura do projeto
     std::optional<unsigned> optLevel;    // nullopt: manter a otimizacao do projeto
+    LinkerKind linker = LinkerKind::Gcc; // etapa de link (e formato dos objetos)
     Subsystem subsystem = Subsystem::Console;
     SemicolonMode semicolons = SemicolonMode::Optional;
     std::filesystem::path output;

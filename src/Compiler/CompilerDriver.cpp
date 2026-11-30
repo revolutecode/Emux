@@ -241,6 +241,7 @@ std::string ComputeCompilerKey(const Config::Project& project, const fs::path& e
     hasher.AddDelimited(kEmuxVersion);
     hasher.AddDelimited(std::to_string(kObjectFormatVersion));
     hasher.AddDelimited(ArchName(project.arch));
+    hasher.AddDelimited(std::string("linker:") + LinkerKindName(project.linker));
     hasher.AddDelimited("opt:" + std::to_string(project.opt));
     for (const fs::path& include : project.include)
     {
@@ -328,8 +329,18 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
     if (generator->GenerateModule(*module.ExirModule, module.AsmPath) != 0)
         return "Could not generate assembly for module '" + module.Name + "'.";
 
-    if (NasmToolchain::Assemble(module.AsmPath, module.ObjPath, project.arch, module.LogPath) != 0)
+    const ObjectFormat objectFormat =
+        project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
+
+    if (NasmToolchain::Assemble(
+            module.AsmPath,
+            module.ObjPath,
+            project.arch,
+            objectFormat,
+            module.LogPath) != 0)
+    {
         return "NASM failed for module '" + module.Name + "' (see " + module.LogPath.string() + ").";
+    }
 
     if (!ReadBinaryFile(module.ObjPath, module.Object))
         return "Could not read object produced for module '" + module.Name + "'.";
@@ -464,9 +475,11 @@ bool CollectLinkObjects(
     const fs::path entryAsm = layout.LinkDir / "emux_entry.asm";
     const fs::path entryObj = layout.LinkDir / "emux_entry.obj";
     const fs::path linkLog = layout.LinkDir / "link.log";
+    const ObjectFormat objectFormat =
+        project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
 
     if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
-        NasmToolchain::Assemble(entryAsm, entryObj, project.arch, linkLog) != 0)
+        NasmToolchain::Assemble(entryAsm, entryObj, project.arch, objectFormat, linkLog) != 0)
     {
         diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "NASM failed for the entry stub.");
         PrintToolLog(linkLog);
@@ -474,7 +487,9 @@ bool CollectLinkObjects(
     }
     objects.push_back(entryObj);
 
-    if (project.arch == Architecture::X86_64)
+    // O linker TinyCC compila o runtime em memoria; so o gcc precisa do
+    // objeto COFF preparado aqui.
+    if (project.arch == Architecture::X86_64 && project.linker == LinkerKind::Gcc)
     {
         const fs::path rtDir = runtimeCacheDir.empty() ? (layout.CacheRoot / "runtime") : runtimeCacheDir;
         const fs::path rtLog = layout.LinkDir / "runtime.log";
@@ -776,13 +791,28 @@ bool CompilerDriver::RunLink(
     request.Subsystem = project.subsystem;
     request.Entry = (project.arch == Architecture::X86) ? "_emux_entry" : "emux_entry";
     request.Libraries = libraries;
+    request.Kind = project.linker;
+    request.IncludeNumericRuntime =
+        project.linker == LinkerKind::Tcc && project.arch == Architecture::X86_64;
+    request.TccRuntimeDir =
+        ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
 
-    GccLinker linker;
-    const int linkResult = linker.Link(request);
+    std::unique_ptr<ILinker> linker;
+    if (project.linker == LinkerKind::Tcc)
+    {
+        linker = std::make_unique<TccLinker>();
+    }
+    else
+    {
+        linker = std::make_unique<GccLinker>();
+    }
+
+    const int linkResult = linker->Link(request);
     if (linkResult != 0)
     {
         diagnostics.Add(DiagnosticCode::E0405_LinkFailed, DiagnosticLevel::Fatal, SourceLocation{},
-            "Linker (gcc) failed with exit code " + std::to_string(linkResult) + ".");
+            std::string("Linker (") + LinkerKindName(project.linker) +
+            ") failed with exit code " + std::to_string(linkResult) + ".");
         PrintToolLog(linkLog);
         return false;
     }
@@ -831,6 +861,7 @@ bool CompilerDriver::CompileFile(
     project.name = absSource.filename().string();
     project.type = "executable";
     project.arch = m_Options.arch.value_or(Architecture::X86_64);
+    project.linker = m_Options.linker;
     project.subsystem = m_Options.subsystem;
     project.semicolons = m_Options.semicolons;
     project.opt = m_Options.optLevel.value_or(0);

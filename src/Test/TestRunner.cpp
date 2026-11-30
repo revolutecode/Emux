@@ -660,6 +660,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     CompilerDriverOptions driverOpts;
     driverOpts.arch = arch;
     driverOpts.optLevel = opt;
+    driverOpts.linker = m_Options.linker;
     driverOpts.output = exePath;
     driverOpts.executablePath = m_Options.emuxPath;
     driverOpts.runtimeCacheDir = outDir / ".runtime";
@@ -684,6 +685,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
         Config::Project project = *loaded;
         project.arch = arch;
         project.opt = opt;
+        project.linker = m_Options.linker;
         project.output = exePath;
 
         std::unordered_set<std::string> visited;
@@ -851,7 +853,9 @@ int TestRunner::Run()
             }
         }
     }
-    if (needsX64Runtime)
+    // O linker TinyCC compila o runtime em memoria; so o caminho gcc precisa
+    // do objeto COFF pre-compilado.
+    if (needsX64Runtime && m_Options.linker == LinkerKind::Gcc)
     {
         std::error_code ec;
         const fs::path runtimeDir = fs::path("tests/out") / ".runtime";
