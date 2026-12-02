@@ -116,11 +116,65 @@ limites em execução.
      Falta ELF/x86 e cross-compile (fase 4) e o runtime integrado sem TCC
      (fase 5).
 
+10. Módulos reais a partir das secções [Nome]
+   - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração
+     sintática. Reabrir [Nome] em vários ficheiros acumula declarações no mesmo
+     módulo; um ficheiro pode continuar a ter várias secções. [Main] continua o
+     módulo de entrada e [nome] mantém a sintaxe atual.
+   - global é a API pública do módulo; local é privado ao módulo (ou variável
+     local dentro de uma função). O acesso entre módulos usa nomes qualificados
+     Nome::simbolo. Usar um local de outro módulo produz erro explícito de
+     visibilidade, não "símbolo desconhecido".
+   - import explícito, distinto de #include (que continua textual e não
+     substitui imports). Sem wildcard import nesta primeira versão e sem
+     imports relativos inferidos pelo nome do ficheiro. Importar o mesmo módulo
+     duas vezes é válido (sem duplicação nem erro inconsistente); dependências
+     circulares são rejeitadas com o ciclo no diagnóstico; imports inexistentes
+     e públicos duplicados produzem diagnóstico.
+   - Resolução independente da ordem de sources e da ordem das declarações.
+     Cobre funções, globais, structs, enums, usings e tipos; a privacidade de
+     tipos acompanha global/local; mantém compatibilidade nominal/estrutural e
+     os atributos [[restrict]]/[[unrestrict]].
+   - Pipeline por fases: (1) descoberta (pré-processar todos os fontes,
+     identificar módulos e secções, recolher imports, construir o grafo);
+     (2) registo de interfaces (só API pública: nomes, assinaturas, tipos,
+     convenções de chamada e atributos de ABI; sem corpos); (3) validação
+     (imports, tipos públicos, duplicados, visibilidade, ciclos e
+     dependências/projetos inexistentes); (4) análise semântica dos corpos e
+     resolução de nomes qualificados; (5) lowering/codegen por módulo, com os
+     símbolos externos derivados do grafo (não de backends), nomes finais
+     determinísticos e sem colisões entre módulos; (6) link resolve externos,
+     deteta públicos em falta e produz executável ou biblioteca conforme
+     project.json.
+   - Representação explícita de módulo no pipeline (nome, ficheiros, imports,
+     símbolos/tipos públicos e privados, externos necessários, dependências e
+     interface hash), com IDs/tipos estruturados em vez de strings soltas,
+     mantendo CompilerContext, SemanticContext, Lowering, Exir, cache e
+     geradores coerentes.
+   - Cache incremental: interface pública separada do corpo privado. Mudar só o
+     corpo não invalida consumidores; mudar a interface invalida os módulos
+     dependentes. Expor API segura para invalidar por interface e reaproveitar
+     objetos .emo já existentes quando for seguro.
+   - Compatibilidade: a fase inicial aceita código atual sem import explícito.
+     Evitar mudar ABI, object_format, layout Exir ou sintaxe de tipos; quebras
+     necessárias vão em commit isolado com atualização de version.json e
+     VERSIONING.md.
+   - Testes: módulo num ficheiro; módulo dividido por vários ficheiros; chamada
+     antes da declaração; chamada e tipo entre módulos; local externo; import
+     inexistente; público duplicado; dependência circular; sources invertidas;
+     dependência de interface; cache após mudança privada e após mudança
+     pública; módulo com structs/enums/usings; ABI x86/x64; projeto executable
+     e static-library.
+   - Documentação: README, docs/SyntaxAndFlow.md, docs/TypesAndMemory.md (se os
+     tipos forem afetados), docs/Decisions.md e novo docs/Modules.md, com
+     exemplos de programa multi-ficheiro com módulos.
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-8 (ELF), 5 (diagnósticos configuráveis), 9 (generator integrado + linker,
-com as fases 0 a 3 já concluídas).
+8 (ELF), 5 (diagnósticos configuráveis), 10 (módulos reais, independente do
+backend, pode avançar em paralelo às fases 4 e 5 da 9), 9 (generator integrado
++ linker, com as fases 0 a 3 já concluídas).
 As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4), as
 propriedades/atributos uniformes (antiga ideia 1) e o replacement de structs (antiga ideia 2)
 já estão implementadas e documentadas em docs/.
