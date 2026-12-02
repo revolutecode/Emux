@@ -1777,7 +1777,9 @@ ainda ao lado do gcc e sem mudar o default.
   quando o alvo e PE; nao le COFF. Por isso o NASM passa a emitir elf64 quando
   o linker e tcc (NasmToolchain::Assemble ganhou ObjectFormat). A chave de
   cache dos modulos inclui o linker, pelo que trocar de linker reconstroi os
-  objetos. O object_format continua 19: o contentor .emo nao mudou.
+  objetos. A composicao da chave de cache muda, o que exige bump de
+  object_format pela VERSIONING 4; o bump ficou em falta neste commit e foi
+  corrigido depois (ver entrada de 2026-12-02).
 - O runtime trocou __builtin_trap por RT_TRAP(): __builtin_trap no gcc/clang e
   a instrucao UD2 no TinyCC.
 - CLI: --linker gcc|tcc. Config: build.linker. O default continua gcc, e o
@@ -1815,8 +1817,9 @@ Validacao:
 - Selecao por CLI --generator nasm|asmjit e config build.generator. O default
   continua nasm. A chave de cache inclui o generator.
 - O AsmJit emite COFF x64; a combinacao com --linker tcc e rejeitada ate a
-  fase 4 acrescentar ELF. O object_format continua 19 (o contentor .emo nao
-  mudou).
+  fase 4 acrescentar ELF. A chave de cache passa a incluir o generator; o bump
+  de object_format ficou em falta neste commit e foi corrigido depois (ver
+  entrada de 2026-12-02).
 
 Validacao:
 - `cmake --preset release` e `cmake --build --preset fast`.
@@ -1825,3 +1828,24 @@ Validacao:
   11 falhas sao exatamente wide (>64 bits), float, fixed, decimal e bigint.
 - Objetos AsmJit sao deterministicos entre builds e o `objdump` confirma
   secoes, simbolos e relocacoes REL32.
+
+=== 2026-12-02: object_format 20 (chave de cache com linker e generator) ===
+
+- A VERSIONING 4 lista a composicao da chave de cache como gatilho de bump.
+  As fases 1 e 2 acrescentaram `linker:` e `generator:` a
+  ComputeCompilerKey sem subir o contador, pelo que o object_format 19 podia
+  identificar objetos montados para outro linker ou gerados por outro backend
+  (o NASM emite elf64 no caminho tcc e win64 no caminho gcc).
+- Correcao: object_format 19 -> 20, num commit posterior porque o main ja
+  estava publicado e a VERSIONING 6 proibe push --force no main. O contador e
+  um invariante de contrato; o bump invalida de forma conservadora todas as
+  caches do formato 19.
+- Nao ha mudanca de gramatica Exir, layout do .emo nem ABI gerada; o compiler
+  continua 0.8.0 e o corte para 0.9.0 fica para depois da fase 5, como pedido.
+
+Validacao:
+- `python tools/version.py bump object` (19 -> 20) e `python tools/version.py check`.
+- `cmake --preset release` e `cmake --build --preset fast`.
+- `build/release/emux.exe --test tests -j 4`: 71/71 (NASM).
+- `build/release/emux.exe --generator asmjit --test tests -j 4`: 60/71 (as 11
+  falhas continuam a ser wide, float, fixed, decimal e bigint).

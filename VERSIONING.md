@@ -123,6 +123,7 @@ Histórico:
 | 17 | Instrucao `gep`, diretiva `extern` e globais `@external_N` na gramatica e texto da Exir (2026-11-21) |
 | 18 | Mudanca no otimizador: `AstOptimizer` substitui o `IROptimizer` e altera a IR emitida em `-O1+` (2026-11-22) |
 | 19 | Mudanca no otimizador: `ExirOptimizer` substitui o `AstOptimizer` e altera a IR emitida em `-O1+` (2026-11-29) |
+| 20 | Composicao da chave de cache: `linker:` e `generator:` passam a entrar na chave (2026-12-02) |
 
 O bump de `1` para `2` foi feito precisamente porque a Exir v2 mudou a
 gramática e a semântica da IR guardada nos `.emo`; sem o bump, a cache poderia
@@ -177,6 +178,14 @@ pelo builder a partir de `[[stdcall]]`/`[[fastcall]]`, pelo que o gerador emite
 `ret N` e decora os símbolos (`@nome@N`) em conformidade. Um `.emo` gravado
 pelo formato 14 contém IR que o backend de hoje interpreta com os valores
 errados, por isso a cache tem de ser invalidada.
+
+O bump de `19` para `20` não altera a gramática da Exir, o layout do `.emo`
+nem a ABI gerada: acompanha a composição da chave de cache, que passou a
+incluir o linker (fase 1 da ideia 9) e o generator (fase 2). Como o NASM emite
+`elf64` no caminho `tcc` e `win64` no caminho `gcc`, e o AsmJit emite COFF
+próprio, um objeto do formato 19 não pode ser reaproveitado entre
+configurações. O bump devia ter entrado nos commits das fases; foi corrigido
+num commit posterior.
 
 ## 5. Tags e releases
 
@@ -296,16 +305,17 @@ e publica os binários da tag.
 
 ## 8. Estado atual
 
-- Compilador: `0.7.x`.
-- Formato de objeto: `15` (Exir v3 em memória, constantes float/fixed
-  codificadas no builder, instrução `conv` e convenção de chamada propagada).
-- Tags publicadas: `v0.2.0` até `v0.7.1`. A `v0.2.1` não tem release: o job de
+- Compilador: `0.8.0`. A `0.9.0` será cortada depois da fase 5 da ideia 9
+  (linker TinyCC e generator AsmJit), sem bump intermédio.
+- Formato de objeto: `20` (composição da chave de cache com `linker:` e
+  `generator:`; fases 1 e 2 da ideia 9). A gramática da Exir, o layout do
+  `.emo` e a ABI gerada não mudaram.
+- Tags publicadas: `v0.2.0` até `v0.8.0`. A `v0.2.1` não tem release: o job de
   CI ficou preso no configure e não publicou artefactos. A `v0.2.2` contém o
   mesmo código e é a primeira release com binários pré-compilados, conforme a
   regra de release falhada em 5.4.
 - A migração para a Exir v3 em memória entrou no `object_format` `14`; a
   correção de tipos numéricos no builder e a propagação da convenção de
-  chamada entram no `object_format` `15`.
-- Marco `0.8.0`: o bump do `compiler` para `0.8.0` está gated até todas as
-  ideias pendentes de `Ideias.txt` estarem implementadas (decisão de
-  2026-11-15, ver 5.3). Até lá o `compiler` mantém-se em `0.7.x`.
+  chamada entraram no `object_format` `15`.
+- Marco `0.8.0`: concluído (structs). As fases 1 e 2 da ideia 9 estão em
+  `[Por publicar]`; as fases 3–5 seguem para a `0.9.0`.
