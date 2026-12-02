@@ -128,7 +128,10 @@ limites em execução.
    - O AttrSet evolui para uma classe maior (novo nome a definir, por exemplo
      AttrList/AttributeSet) com mais funcionalidades: validação por alvo
      (função, variável, tipo, campo, parâmetro, secção/módulo), valores
-     tipados, normalização e merge determinístico. Pequena quebra de
+     tipados, normalização e merge determinístico. O AttrList é imutável após a
+     construção: só o parser de atributos pode alterá-lo, e todas as restantes
+     fases recebem-no como const. O parser de atributos é um componente
+     separado do parser comum, embora trabalhem em conjunto. Pequena quebra de
      compatibilidade: o atributo [[import(...)]] (import de símbolo/DLL) colide
      com a keyword import, pelo que é renomeado (por exemplo
      [[dllimport(...)]] ou [[extern(...)]]), com diagnóstico para o nome antigo
@@ -137,6 +140,13 @@ limites em execução.
      local dentro de uma função). O acesso entre módulos usa nomes qualificados
      Nome::simbolo. Usar um local de outro módulo produz erro explícito de
      visibilidade, não "símbolo desconhecido".
+   - Amizade entre módulos: um módulo pode declarar explicitamente outros
+     módulos como amigos (forma a definir, por exemplo friend Nome ou
+     [[friend(Nome)]]), concedendo-lhes acesso a símbolos e tipos local do
+     módulo proprietário. A amizade é dirigida (A amigo de B não implica o
+     inverso), faz parte da interface pública para validação e cache, e é
+     verificada na fase de interfaces/visibilidade. Sem declaração de amizade,
+     usar um local de outro módulo continua a ser erro explícito.
    - import explícito, distinto de #include (que continua textual e não
      substitui imports). Sem wildcard import nesta primeira versão e sem
      imports relativos inferidos pelo nome do ficheiro. Importar o mesmo módulo
