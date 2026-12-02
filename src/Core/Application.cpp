@@ -34,6 +34,16 @@ int RunTests(const Arguments& args, const char* executablePath)
         }
         testOptions.linker = *parsed;
     }
+    if (!args.generator.empty())
+    {
+        const auto parsed = GeneratorKindFromString(args.generator);
+        if (!parsed)
+        {
+            Logger::Fatal("Unknown generator '" + args.generator + "' (use nasm or asmjit).");
+            return EXIT_FAILURE;
+        }
+        testOptions.generator = *parsed;
+    }
     Test::TestRunner runner(testOptions);
     return runner.Run();
 }
@@ -153,6 +163,17 @@ bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
         }
         project.linker = *parsed;
     }
+
+    if (!args.generator.empty())
+    {
+        const auto parsed = GeneratorKindFromString(args.generator);
+        if (!parsed)
+        {
+            Logger::Fatal("Unknown generator '" + args.generator + "' (use nasm or asmjit).");
+            return false;
+        }
+        project.generator = *parsed;
+    }
     return true;
 }
 
@@ -165,6 +186,7 @@ int RunBuild(const Arguments& args, const fs::path& executablePath)
     Logger::Info(std::string("Subsystem: ") + SubsystemName(project.subsystem) + ".");
     Logger::Info(std::string("Semicolons: ") + SemicolonModeName(project.semicolons) + ".");
     Logger::Info(std::string("Linker: ") + LinkerKindName(project.linker) + ".");
+    Logger::Info(std::string("Generator: ") + GeneratorKindName(project.generator) + ".");
     Logger::Info("Optimization: -O" + std::to_string(project.opt) + ".");
     Logger::Info("Project loaded successfully.");
 

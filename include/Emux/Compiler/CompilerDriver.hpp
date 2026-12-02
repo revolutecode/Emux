@@ -36,6 +36,7 @@ struct CompilerDriverOptions
     std::optional<Architecture> arch;    // nullopt: manter a arquitetura do projeto
     std::optional<unsigned> optLevel;    // nullopt: manter a otimizacao do projeto
     LinkerKind linker = LinkerKind::Gcc; // etapa de link (e formato dos objetos)
+    std::optional<GeneratorKind> generator; // nullopt: manter o gerador do projeto
     Subsystem subsystem = Subsystem::Console;
     SemicolonMode semicolons = SemicolonMode::Optional;
     std::filesystem::path output;

@@ -661,6 +661,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     driverOpts.arch = arch;
     driverOpts.optLevel = opt;
     driverOpts.linker = m_Options.linker;
+    driverOpts.generator = m_Options.generator;
     driverOpts.output = exePath;
     driverOpts.executablePath = m_Options.emuxPath;
     driverOpts.runtimeCacheDir = outDir / ".runtime";
@@ -686,6 +687,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
         project.arch = arch;
         project.opt = opt;
         project.linker = m_Options.linker;
+        project.generator = m_Options.generator;
         project.output = exePath;
 
         std::unordered_set<std::string> visited;

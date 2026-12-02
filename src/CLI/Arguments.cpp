@@ -24,6 +24,7 @@ Arguments ParseArguments(
         ("s,subsystem", "PE subsystem: console or windows", cxxopts::value<std::string>())
         ("semicolons", "Semicolon requirement: optional or required", cxxopts::value<std::string>())
         ("linker", "Link stage: gcc (COFF objects) or tcc (ELF objects + libtcc)", cxxopts::value<std::string>())
+        ("generator", "Code generator: nasm (default, assembly text) or asmjit (direct COFF x64)", cxxopts::value<std::string>())
         ("O,opt", "Optimization level: 0 (none), 1 (Exir passes), 2 (Exir passes + register peephole)", cxxopts::value<std::string>())
         ("o,output", "Output file", cxxopts::value<std::string>())
         ("j,jobs", "Parallel jobs (default: hardware threads)", cxxopts::value<unsigned>())
@@ -98,6 +99,11 @@ Arguments ParseArguments(
     if (result.count("linker"))
     {
         args.linker = result["linker"].as<std::string>();
+    }
+
+    if (result.count("generator"))
+    {
+        args.generator = result["generator"].as<std::string>();
     }
 
 

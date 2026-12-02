@@ -6,6 +6,7 @@
 #include <optional>
 
 #include <Emux/Core/Arch.hpp>
+#include <Emux/Core/GeneratorKind.hpp>
 #include <Emux/Core/LinkerKind.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 
@@ -62,6 +63,7 @@ public:
         std::filesystem::path emuxPath;   // caminho para o emux.exe
         unsigned jobs = 0;                // 0 = auto (threads de hardware)
         LinkerKind linker = LinkerKind::Gcc;
+        GeneratorKind generator = GeneratorKind::Nasm;
     };
 
     explicit TestRunner(Options options);

@@ -144,6 +144,14 @@ namespace Emux::Config
                     project.linker = *linker;
                 }
 
+                auto generator = GeneratorKindFromString(
+                    build.value("generator", std::string("nasm"))
+                );
+                if (generator)
+                {
+                    project.generator = *generator;
+                }
+
                 // build.optimize aceita numero (0/1/2) ou string ("O2").
                 if (build.contains("optimize"))
                 {

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <Emux/Core/Arch.hpp>
+#include <Emux/Core/GeneratorKind.hpp>
 #include <Emux/Core/LinkerKind.hpp>
 #include <Emux/Core/Semicolon.hpp>
 #include <Emux/Core/Subsystem.hpp>
@@ -26,6 +27,7 @@ namespace Emux::Config
         Subsystem subsystem = Subsystem::Console;
         SemicolonMode semicolons = SemicolonMode::Optional;
         LinkerKind linker = LinkerKind::Gcc;
+        GeneratorKind generator = GeneratorKind::Nasm;
         unsigned opt = 0;
         unsigned jobs = 0;
         std::filesystem::path output;

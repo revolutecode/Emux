@@ -1790,3 +1790,38 @@ Validacao:
 - `build/release/emux.exe --test tests -j 4`: 71/71 (gcc).
 - `build/release/emux.exe --linker tcc --test tests -j 4`: 71/71 (libtcc).
 - `bash tests/smoke.sh build/release/emux.exe`: verde.
+
+=== 2026-11-30: generator AsmJit x64 e escritor COFF (fase 2) ===
+
+- AsmJit vendorizado em third_party/asmjit e integrado via
+  cmake/dependencies/asmjit.cmake. Build estatico e reduzido ao assembler
+  x86/x64: ASMJIT_NO_JIT, ASMJIT_NO_BUILDER, ASMJIT_NO_COMPILER,
+  ASMJIT_NO_UJIT e ASMJIT_NO_AARCH64. Sem runtime escondido: o AsmJit so
+  escreve bytes; o link continua na etapa Linker.
+- CoffWriter (include/Emux/Generator/CoffWriter.hpp) escreve COFF x64
+  minimo: header 0x8664, secoes .text/.data/.rdata/.bss, simbolos com string
+  table e relocacoes de 10 bytes. Referencias RIP-relative e calls usam
+  IMAGE_REL_AMD64_REL32 (0x0004); ADDR64 (0x0001) fica disponivel para
+  referencias absolutas. O campo da relocacao fica a zero, como o linker
+  COFF espera (S + A - P - 4).
+- AsmJitX64Generator usa x86::Assembler, labels internos para blocos,
+  new_external_label para simbolos e os unresolved_fixups como fonte das
+  relocacoes. A ABI e a mesma do backend NASM x64 (Win64: rcx/rdx/r8/r9,
+  shadow space, frame alinhada a 16, slots de 8 bytes por local/temp).
+- Escopo desta fase: inteiros escalares ate 64 bits, ponteiros, branches,
+  chamadas, globais, strings, memcpy/memset/memcmp, select, casts escalares e
+  trap. Float, fixed, decimal, bigint, regioes >64 bits, switch, extract/
+  insert e atomics falham com diagnostico explicito; ficam para a fase 3.
+- Selecao por CLI --generator nasm|asmjit e config build.generator. O default
+  continua nasm. A chave de cache inclui o generator.
+- O AsmJit emite COFF x64; a combinacao com --linker tcc e rejeitada ate a
+  fase 4 acrescentar ELF. O object_format continua 19 (o contentor .emo nao
+  mudou).
+
+Validacao:
+- `cmake --preset release` e `cmake --build --preset fast`.
+- `build/release/emux.exe --test tests -j 4`: 71/71 (NASM, sem regressao).
+- `build/release/emux.exe --generator asmjit --test tests -j 4`: 60/71; as
+  11 falhas sao exatamente wide (>64 bits), float, fixed, decimal e bigint.
+- Objetos AsmJit sao deterministicos entre builds e o `objdump` confirma
+  secoes, simbolos e relocacoes REL32.

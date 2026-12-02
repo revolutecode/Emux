@@ -1,0 +1,1559 @@
+#include "Emux/Generator/AsmJitX64Generator.hpp"
+
+#include "Emux/Generator/CoffWriter.hpp"
+#include "Emux/Generator/NasmGeneratorBase.hpp"
+
+#include <asmjit/x86.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace Emux
+{
+
+namespace
+{
+
+using namespace asmjit;
+
+#define EMUX_ASM(expr)                                                              \
+    do                                                                              \
+    {                                                                               \
+        ::asmjit::Error _emuxErr = (expr);                                          \
+        if (_emuxErr != ::asmjit::Error::kOk)                                       \
+        {                                                                           \
+            throw std::runtime_error(                                               \
+                "asmjit emit failed with error " +                                  \
+                std::to_string(static_cast<int>(_emuxErr)));                        \
+        }                                                                           \
+    } while (0)
+
+bool SignedLike(const Type& type)
+{
+    const Type repr = type.Representation();
+    return repr.IsSigned() || repr.IsFixed();
+}
+
+bool IsRegion(const Type& type)
+{
+    const Type repr = type.Representation();
+    return repr.IsValid() && repr.GetByteSize() > 8;
+}
+
+std::uint32_t StorageBytes(const Type& type)
+{
+    const Type repr = type.Representation();
+    if (!repr.IsValid())
+    {
+        return 8;
+    }
+
+    return std::max<std::uint32_t>(repr.GetByteSize(), 1);
+}
+
+std::uint32_t SlotBytes(const Type& type)
+{
+    const std::uint32_t bytes = StorageBytes(type);
+    return bytes <= 8 ? 8 : ((bytes + 7) & ~7u);
+}
+
+std::uint64_t Canonicalize(std::uint64_t imm, const Type& type)
+{
+    const Type repr = type.Representation();
+    if (!repr.IsValid() || repr.Bits == 0 || repr.Bits >= 64)
+    {
+        return imm;
+    }
+
+    const std::uint64_t mask = (1ull << repr.Bits) - 1;
+    imm &= mask;
+
+    if (repr.IsFloat() || !SignedLike(repr))
+    {
+        return imm;
+    }
+
+    const std::uint64_t signBit = 1ull << (repr.Bits - 1);
+    return (imm ^ signBit) - signBit;
+}
+
+const char* OpName(Exir::OpCode op)
+{
+    switch (op)
+    {
+        case Exir::OpCode::Addr: return "addr";
+        case Exir::OpCode::Load: return "load";
+        case Exir::OpCode::Store: return "store";
+        case Exir::OpCode::Gep: return "gep";
+        case Exir::OpCode::Memcpy: return "memcpy";
+        case Exir::OpCode::Memset: return "memset";
+        case Exir::OpCode::Memcmp: return "memcmp";
+        case Exir::OpCode::Add: return "add";
+        case Exir::OpCode::Sub: return "sub";
+        case Exir::OpCode::Mul: return "mul";
+        case Exir::OpCode::UDiv: return "udiv";
+        case Exir::OpCode::SDiv: return "sdiv";
+        case Exir::OpCode::URem: return "urem";
+        case Exir::OpCode::SRem: return "srem";
+        case Exir::OpCode::And: return "and";
+        case Exir::OpCode::Or: return "or";
+        case Exir::OpCode::Xor: return "xor";
+        case Exir::OpCode::Shl: return "shl";
+        case Exir::OpCode::LShr: return "lshr";
+        case Exir::OpCode::AShr: return "ashr";
+        case Exir::OpCode::Neg: return "neg";
+        case Exir::OpCode::Not: return "not";
+        case Exir::OpCode::CmpEq: return "cmp_eq";
+        case Exir::OpCode::CmpNe: return "cmp_ne";
+        case Exir::OpCode::CmpUlt: return "cmp_ult";
+        case Exir::OpCode::CmpSlt: return "cmp_slt";
+        case Exir::OpCode::CmpUle: return "cmp_ule";
+        case Exir::OpCode::CmpSle: return "cmp_sle";
+        case Exir::OpCode::CmpUgt: return "cmp_ugt";
+        case Exir::OpCode::CmpSgt: return "cmp_sgt";
+        case Exir::OpCode::CmpUge: return "cmp_uge";
+        case Exir::OpCode::CmpSge: return "cmp_sge";
+        case Exir::OpCode::Trunc: return "trunc";
+        case Exir::OpCode::ZExt: return "zext";
+        case Exir::OpCode::SExt: return "sext";
+        case Exir::OpCode::BitCast: return "bitcast";
+        case Exir::OpCode::PtrToInt: return "ptrtoint";
+        case Exir::OpCode::IntToPtr: return "inttoptr";
+        case Exir::OpCode::Conv: return "conv";
+        case Exir::OpCode::Select: return "select";
+        case Exir::OpCode::Call: return "call";
+        case Exir::OpCode::CallPtr: return "callptr";
+        case Exir::OpCode::Trap: return "trap";
+        default: return "unsupported";
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Contexto de emissao
+// ---------------------------------------------------------------------------
+
+struct ModuleNames
+{
+    std::unordered_map<std::uint32_t, std::string> Globals;
+    std::unordered_map<std::uint32_t, std::string> Externals;
+    std::unordered_map<std::string, std::vector<std::string>> Aliases;
+};
+
+struct Emitter
+{
+    CodeHolder* Code = nullptr;
+    x86::Assembler* Asm = nullptr;
+    Section* Text = nullptr;
+    Section* Data = nullptr;
+    Section* RData = nullptr;
+    Section* Bss = nullptr;
+    CoffWriter* Writer = nullptr;
+    const ModuleNames* Names = nullptr;
+    std::unordered_map<std::string, Label> Externals;
+    const std::unordered_map<std::uint32_t, Label>* BlockLabels = nullptr;
+};
+
+Label GetExternal(Emitter& e, const std::string& name)
+{
+    auto it = e.Externals.find(name);
+    if (it != e.Externals.end())
+    {
+        return it->second;
+    }
+
+    const Label label = e.Asm->new_external_label(name.c_str());
+    e.Externals.emplace(name, label);
+    return label;
+}
+
+const std::string& GlobalName(Emitter& e, const Exir::Value& value)
+{
+    const auto& table = value.Kind == Exir::ValueKind::GlobalRef
+        ? e.Names->Globals
+        : e.Names->Externals;
+
+    const auto it = table.find(value.Id);
+    if (it == table.end())
+    {
+        throw std::runtime_error("asmjit x64: unknown global reference");
+    }
+
+    return it->second;
+}
+
+x86::Mem Sized(x86::Mem mem, std::uint32_t size)
+{
+    mem.set_size(size);
+    return mem;
+}
+
+x86::Gp SubReg(const x86::Gp& reg, std::uint32_t bits)
+{
+    if (bits <= 8) return reg.r8();
+    if (bits <= 16) return reg.r16();
+    if (bits <= 32) return reg.r32();
+    return reg.r64();
+}
+
+x86::Mem StackMem(StackSlots& slots, std::uint32_t id, std::uint32_t bytes)
+{
+    return x86::ptr(x86::rbp, slots.AllocateTemp(id, static_cast<int>(bytes)));
+}
+
+x86::Mem ScratchMem(StackSlots& slots, std::size_t index)
+{
+    return x86::ptr(x86::rbp, slots.AllocateTemp(0xF0000000u + static_cast<std::uint32_t>(index), 8));
+}
+
+void EmitImmediate(Emitter& e, std::uint64_t value, const x86::Gp& reg)
+{
+    const std::int64_t signedValue = static_cast<std::int64_t>(value);
+
+    if (signedValue >= std::numeric_limits<std::int32_t>::min() &&
+        signedValue <= std::numeric_limits<std::int32_t>::max())
+    {
+        EMUX_ASM(e.Asm->mov(reg.r64(), imm(signedValue)));
+        return;
+    }
+
+    EMUX_ASM(e.Asm->movabs(reg.r64(), imm(signedValue)));
+}
+
+void LoadExact(Emitter& e, x86::Mem mem, std::uint32_t bytes, const x86::Gp& reg)
+{
+    if (bytes >= 8)
+    {
+        EMUX_ASM(e.Asm->mov(reg.r64(), Sized(mem, 8)));
+        return;
+    }
+
+    if (bytes == 4)
+    {
+        EMUX_ASM(e.Asm->mov(reg.r32(), Sized(mem, 4)));
+        return;
+    }
+
+    if (bytes == 2)
+    {
+        EMUX_ASM(e.Asm->movzx(reg.r32(), Sized(mem, 2)));
+        return;
+    }
+
+    if (bytes == 1)
+    {
+        EMUX_ASM(e.Asm->movzx(reg.r32(), Sized(mem, 1)));
+        return;
+    }
+
+    const x86::Gp scratch = reg.id() == x86::r10.id() ? x86::r11 : x86::r10;
+
+    EMUX_ASM(e.Asm->xor_(reg.r32(), reg.r32()));
+
+    std::uint32_t offset = 0;
+    while (bytes > 0)
+    {
+        const std::uint32_t chunk = bytes >= 4 ? 4 : bytes >= 2 ? 2 : 1;
+        const x86::Mem part = mem.clone_adjusted(offset);
+
+        if (chunk == 4)
+        {
+            EMUX_ASM(e.Asm->mov(scratch.r32(), Sized(part, 4)));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->movzx(scratch.r32(), Sized(part, chunk)));
+        }
+
+        if (offset > 0)
+        {
+            EMUX_ASM(e.Asm->shl(scratch.r64(), imm(offset * 8)));
+        }
+
+        EMUX_ASM(e.Asm->or_(reg.r64(), scratch.r64()));
+
+        offset += chunk;
+        bytes -= chunk;
+    }
+}
+
+void StoreExact(Emitter& e, x86::Mem mem, std::uint32_t bytes, const x86::Gp& reg)
+{
+    if (bytes == 0)
+    {
+        return;
+    }
+
+    if (bytes >= 8)
+    {
+        EMUX_ASM(e.Asm->mov(Sized(mem, 8), reg.r64()));
+        return;
+    }
+
+    if (bytes == 4)
+    {
+        EMUX_ASM(e.Asm->mov(Sized(mem, 4), reg.r32()));
+        return;
+    }
+
+    if (bytes == 2)
+    {
+        EMUX_ASM(e.Asm->mov(Sized(mem, 2), reg.r16()));
+        return;
+    }
+
+    if (bytes == 1)
+    {
+        EMUX_ASM(e.Asm->mov(Sized(mem, 1), reg.r8()));
+        return;
+    }
+
+    const x86::Gp scratch = reg.id() == x86::r10.id() ? x86::r11 : x86::r10;
+    bool shifted = false;
+    std::uint32_t offset = 0;
+
+    while (bytes > 0)
+    {
+        const std::uint32_t chunk = bytes >= 4 ? 4 : bytes >= 2 ? 2 : 1;
+        const x86::Gp source = shifted ? SubReg(scratch, chunk * 8) : SubReg(reg, chunk * 8);
+
+        EMUX_ASM(e.Asm->mov(Sized(mem.clone_adjusted(offset), chunk), source));
+
+        offset += chunk;
+        bytes -= chunk;
+
+        if (bytes > 0)
+        {
+            EMUX_ASM(e.Asm->mov(scratch.r64(), reg.r64()));
+            EMUX_ASM(e.Asm->shr(scratch.r64(), imm(offset * 8)));
+            shifted = true;
+        }
+    }
+}
+
+void Isolate(Emitter& e, const x86::Gp& reg, const Type& type)
+{
+    const Type repr = type.Representation();
+    if (!repr.IsValid() || repr.Bits == 0 || repr.Bits >= 64)
+    {
+        return;
+    }
+
+    const std::uint32_t shift = 64 - repr.Bits;
+    EMUX_ASM(e.Asm->shl(reg.r64(), imm(shift)));
+    EMUX_ASM(SignedLike(repr)
+        ? e.Asm->sar(reg.r64(), imm(shift))
+        : e.Asm->shr(reg.r64(), imm(shift)));
+}
+
+void LoadTyped(Emitter& e, x86::Mem mem, const Type& type, const x86::Gp& reg)
+{
+    LoadExact(e, mem, std::min<std::uint32_t>(StorageBytes(type), 8), reg);
+    Isolate(e, reg, type);
+}
+
+void SlotLoad(Emitter& e, x86::Mem mem, const Type& type, const x86::Gp& reg)
+{
+    EMUX_ASM(e.Asm->mov(reg.r64(), Sized(mem, 8)));
+    Isolate(e, reg, type);
+}
+
+void StoreSlot(Emitter& e, StackSlots& slots, std::uint32_t id, const x86::Gp& reg)
+{
+    EMUX_ASM(e.Asm->mov(Sized(StackMem(slots, id, 8), 8), reg.r64()));
+}
+
+void EmitOperand(
+    Emitter& e,
+    const Exir::Value& value,
+    const Type& type,
+    const x86::Gp& reg,
+    StackSlots& slots
+)
+{
+    switch (value.Kind)
+    {
+        case Exir::ValueKind::Constant:
+            EmitImmediate(e, Canonicalize(value.Imm, type), reg);
+            return;
+
+        case Exir::ValueKind::GlobalRef:
+        case Exir::ValueKind::External:
+            LoadTyped(e, x86::ptr(GetExternal(e, GlobalName(e, value))), type, reg);
+            return;
+
+        case Exir::ValueKind::Temp:
+            SlotLoad(e, x86::ptr(x86::rbp, slots.GetTemp(value.Id)), type, reg);
+            return;
+
+        case Exir::ValueKind::LocalSlot:
+            LoadTyped(e, x86::ptr(x86::rbp, slots.GetLocal(value.Id)), type, reg);
+            return;
+
+        default:
+            throw std::runtime_error(
+                "asmjit x64: operand without scalar storage ('" + type.ToString() + "').");
+    }
+}
+
+void EmitPointer(
+    Emitter& e,
+    const Exir::Value& value,
+    const x86::Gp& reg,
+    StackSlots& slots
+)
+{
+    switch (value.Kind)
+    {
+        case Exir::ValueKind::Constant:
+            EmitImmediate(e, value.Imm, reg);
+            return;
+
+        case Exir::ValueKind::GlobalRef:
+        case Exir::ValueKind::External:
+            EMUX_ASM(e.Asm->lea(reg, x86::ptr(GetExternal(e, GlobalName(e, value)))));
+            return;
+
+        case Exir::ValueKind::Temp:
+            EMUX_ASM(e.Asm->mov(reg.r64(), Sized(x86::ptr(x86::rbp, slots.GetTemp(value.Id)), 8)));
+            return;
+
+        case Exir::ValueKind::LocalSlot:
+            EMUX_ASM(e.Asm->mov(reg.r64(), Sized(x86::ptr(x86::rbp, slots.GetLocal(value.Id)), 8)));
+            return;
+
+        case Exir::ValueKind::BlockRef:
+            if (!e.BlockLabels)
+            {
+                throw std::runtime_error("asmjit x64: block pointer outside a function.");
+            }
+            EMUX_ASM(e.Asm->lea(reg, x86::ptr(e.BlockLabels->at(value.Id))));
+            return;
+
+        default:
+            throw std::runtime_error("asmjit x64: pointer from an empty operand.");
+    }
+}
+
+void EmitSetcc(Emitter& e, Exir::OpCode op, bool isSigned, const x86::Gp& dst)
+{
+    switch (op)
+    {
+        case Exir::OpCode::CmpEq: EMUX_ASM(e.Asm->sete(dst)); return;
+        case Exir::OpCode::CmpNe: EMUX_ASM(e.Asm->setne(dst)); return;
+        case Exir::OpCode::CmpSlt:
+        case Exir::OpCode::CmpUlt:
+            EMUX_ASM(isSigned ? e.Asm->setl(dst) : e.Asm->setb(dst));
+            return;
+        case Exir::OpCode::CmpSgt:
+        case Exir::OpCode::CmpUgt:
+            EMUX_ASM(isSigned ? e.Asm->setg(dst) : e.Asm->seta(dst));
+            return;
+        case Exir::OpCode::CmpSle:
+        case Exir::OpCode::CmpUle:
+            EMUX_ASM(isSigned ? e.Asm->setle(dst) : e.Asm->setbe(dst));
+            return;
+        case Exir::OpCode::CmpSge:
+        case Exir::OpCode::CmpUge:
+            EMUX_ASM(isSigned ? e.Asm->setge(dst) : e.Asm->setae(dst));
+            return;
+        default:
+            EMUX_ASM(e.Asm->sete(dst));
+            return;
+    }
+}
+
+void EmitNormalizeSlot(Emitter& e, StackSlots& slots, std::uint32_t dstId, const Type& type)
+{
+    if (IsRegion(type))
+    {
+        return;
+    }
+
+    const x86::Mem mem = StackMem(slots, dstId, 8);
+    EMUX_ASM(e.Asm->mov(x86::rax, Sized(mem, 8)));
+    Isolate(e, x86::rax, type);
+    EMUX_ASM(e.Asm->mov(Sized(mem, 8), x86::rax));
+}
+
+// ---------------------------------------------------------------------------
+// Instrucoes
+// ---------------------------------------------------------------------------
+
+void EmitArithmetic(
+    Emitter& e,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    const Type& type = inst.ResultTy;
+    const Exir::Value& left = inst.Operands[0];
+    const Exir::Value& right = inst.Operands[1];
+
+    if (type.IsFloat() || type.IsFixed() || IsRegion(type))
+    {
+        throw std::runtime_error(
+            "asmjit x64: arithmetic on '" + type.ToString() + "' is not implemented yet.");
+    }
+
+    const x86::Mem dstMem = StackMem(slots, inst.DstId, 8);
+
+    switch (inst.Op)
+    {
+        case Exir::OpCode::Add:
+        case Exir::OpCode::Sub:
+        case Exir::OpCode::Mul:
+        case Exir::OpCode::And:
+        case Exir::OpCode::Or:
+        case Exir::OpCode::Xor:
+        {
+            EmitOperand(e, left, type, x86::rax, slots);
+            EmitOperand(e, right, type, x86::rcx, slots);
+
+            switch (inst.Op)
+            {
+                case Exir::OpCode::Add: EMUX_ASM(e.Asm->add(x86::rax, x86::rcx)); break;
+                case Exir::OpCode::Sub: EMUX_ASM(e.Asm->sub(x86::rax, x86::rcx)); break;
+                case Exir::OpCode::Mul: EMUX_ASM(e.Asm->imul(x86::rax, x86::rcx)); break;
+                case Exir::OpCode::And: EMUX_ASM(e.Asm->and_(x86::rax, x86::rcx)); break;
+                case Exir::OpCode::Or: EMUX_ASM(e.Asm->or_(x86::rax, x86::rcx)); break;
+                default: EMUX_ASM(e.Asm->xor_(x86::rax, x86::rcx)); break;
+            }
+
+            Isolate(e, x86::rax, type);
+            EMUX_ASM(e.Asm->mov(Sized(dstMem, 8), x86::rax));
+            return;
+        }
+
+        case Exir::OpCode::Shl:
+        case Exir::OpCode::LShr:
+        case Exir::OpCode::AShr:
+        {
+            const bool arithmetic = inst.Op == Exir::OpCode::AShr && SignedLike(type);
+            const std::uint64_t bits = type.Representation().Bits;
+
+            if (right.Kind == Exir::ValueKind::Constant)
+            {
+                const std::uint64_t count = Canonicalize(right.Imm, right.Ty);
+
+                if (count >= bits)
+                {
+                    if (arithmetic)
+                    {
+                        if (left.Kind == Exir::ValueKind::Constant)
+                        {
+                            const std::uint64_t value = Canonicalize(left.Imm, type);
+                            EmitImmediate(e,
+                                (value & (1ull << (bits - 1))) ? ~0ull : 0ull,
+                                x86::rax);
+                        }
+                        else
+                        {
+                            EmitOperand(e, left, type, x86::rax, slots);
+                            EMUX_ASM(e.Asm->sar(x86::rax, imm(63)));
+                        }
+                    }
+                    else
+                    {
+                        EMUX_ASM(e.Asm->xor_(x86::eax, x86::eax));
+                    }
+
+                    EMUX_ASM(e.Asm->mov(Sized(dstMem, 8), x86::rax));
+                    return;
+                }
+
+                EmitOperand(e, left, type, x86::rax, slots);
+
+                if (inst.Op == Exir::OpCode::Shl)
+                {
+                    EMUX_ASM(e.Asm->shl(x86::rax, imm(static_cast<int>(count))));
+                }
+                else if (arithmetic)
+                {
+                    EMUX_ASM(e.Asm->sar(x86::rax, imm(static_cast<int>(count))));
+                }
+                else
+                {
+                    EMUX_ASM(e.Asm->shr(x86::rax, imm(static_cast<int>(count))));
+                }
+
+                Isolate(e, x86::rax, type);
+                EMUX_ASM(e.Asm->mov(Sized(dstMem, 8), x86::rax));
+                return;
+            }
+
+            EmitOperand(e, left, type, x86::rax, slots);
+            EmitOperand(e, right, type, x86::rcx, slots);
+
+            if (inst.Op == Exir::OpCode::Shl)
+            {
+                EMUX_ASM(e.Asm->shl(x86::rax, x86::cl));
+            }
+            else if (arithmetic)
+            {
+                EMUX_ASM(e.Asm->sar(x86::rax, x86::cl));
+            }
+            else
+            {
+                EMUX_ASM(e.Asm->shr(x86::rax, x86::cl));
+            }
+
+            Isolate(e, x86::rax, type);
+            EMUX_ASM(e.Asm->mov(Sized(dstMem, 8), x86::rax));
+            return;
+        }
+
+        case Exir::OpCode::UDiv:
+        case Exir::OpCode::SDiv:
+        case Exir::OpCode::URem:
+        case Exir::OpCode::SRem:
+        {
+            const bool isSigned = inst.Op == Exir::OpCode::SDiv || inst.Op == Exir::OpCode::SRem;
+            const bool wantsRemainder = inst.Op == Exir::OpCode::URem || inst.Op == Exir::OpCode::SRem;
+
+            EmitOperand(e, left, type, x86::rax, slots);
+            EmitOperand(e, right, type, x86::rcx, slots);
+
+            const bool divisorKnown = right.Kind == Exir::ValueKind::Constant;
+            const std::uint64_t divisorImm = Canonicalize(right.Imm, type);
+
+            if (!divisorKnown || divisorImm == 0)
+            {
+                const Label ok = e.Asm->new_label();
+                EMUX_ASM(e.Asm->test(x86::rcx, x86::rcx));
+                EMUX_ASM(e.Asm->jnz(ok));
+                EMUX_ASM(e.Asm->ud2());
+                EMUX_ASM(e.Asm->bind(ok));
+            }
+
+            if (isSigned && (!divisorKnown || divisorImm == ~0ull))
+            {
+                const std::uint32_t bits = type.Representation().Bits;
+                const std::uint64_t minVal = Canonicalize(1ull << (bits - 1), type);
+                const Label ok = e.Asm->new_label();
+                EMUX_ASM(e.Asm->cmp(x86::rcx, imm(-1)));
+                EMUX_ASM(e.Asm->jne(ok));
+                EmitImmediate(e, minVal, x86::r11);
+                EMUX_ASM(e.Asm->cmp(x86::rax, x86::r11));
+                EMUX_ASM(e.Asm->jne(ok));
+                EMUX_ASM(e.Asm->ud2());
+                EMUX_ASM(e.Asm->bind(ok));
+            }
+
+            if (isSigned)
+            {
+                EMUX_ASM(e.Asm->cqo());
+                EMUX_ASM(e.Asm->idiv(x86::rcx));
+            }
+            else
+            {
+                EMUX_ASM(e.Asm->xor_(x86::edx, x86::edx));
+                EMUX_ASM(e.Asm->div(x86::rcx));
+            }
+
+            if (wantsRemainder)
+            {
+                EMUX_ASM(e.Asm->mov(x86::rax, x86::rdx));
+            }
+
+            Isolate(e, x86::rax, type);
+            EMUX_ASM(e.Asm->mov(Sized(dstMem, 8), x86::rax));
+            return;
+        }
+
+        default:
+            throw std::runtime_error(
+                std::string("asmjit x64: unsupported arithmetic (") + OpName(inst.Op) + ").");
+    }
+}
+
+void EmitCompare(
+    Emitter& e,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    Type valueType = inst.Operands[0].Ty;
+    if (!valueType.IsValid() || valueType.IsVoid())
+    {
+        valueType = inst.Operands[1].Ty;
+    }
+    if (!valueType.IsValid() || valueType.IsVoid())
+    {
+        valueType = inst.ResultTy;
+    }
+    if (inst.Operands[1].Ty.IsValid() &&
+        inst.Operands[1].Ty.Representation().GetByteSize() > valueType.Representation().GetByteSize())
+    {
+        valueType = inst.Operands[1].Ty.Representation();
+    }
+
+    if (valueType.IsFloat() || IsRegion(valueType))
+    {
+        throw std::runtime_error(
+            "asmjit x64: comparison on '" + valueType.ToString() + "' is not implemented yet.");
+    }
+
+    EmitOperand(e, inst.Operands[0], valueType, x86::rax, slots);
+    EmitOperand(e, inst.Operands[1], valueType, x86::rcx, slots);
+
+    EMUX_ASM(e.Asm->cmp(x86::rax, x86::rcx));
+    EmitSetcc(e, inst.Op, SignedLike(valueType), x86::al);
+    EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
+void EmitUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Type& type = inst.ResultTy;
+
+    if (type.IsFloat() || type.IsFixed() || IsRegion(type))
+    {
+        throw std::runtime_error(
+            "asmjit x64: unary on '" + type.ToString() + "' is not implemented yet.");
+    }
+
+    EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
+
+    if (inst.Op == Exir::OpCode::Neg)
+    {
+        EMUX_ASM(e.Asm->neg(x86::rax));
+    }
+    else if (inst.Op == Exir::OpCode::Not)
+    {
+        EMUX_ASM(e.Asm->not_(x86::rax));
+    }
+    else
+    {
+        throw std::runtime_error(
+            std::string("asmjit x64: unsupported unary (") + OpName(inst.Op) + ").");
+    }
+
+    Isolate(e, x86::rax, type);
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
+void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Type& dst = inst.ResultTy;
+
+    if (IsRegion(dst))
+    {
+        throw std::runtime_error(
+            "asmjit x64: casts to '" + dst.ToString() + "' are not implemented yet.");
+    }
+
+    EmitOperand(e, inst.Operands[0], dst, x86::rax, slots);
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
+void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    static const x86::Gp argRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+
+    if (!inst.Extra || inst.Extra->Text.empty())
+    {
+        throw std::runtime_error("asmjit x64: call without a target symbol.");
+    }
+
+    const std::vector<Exir::Value>& arguments = inst.Extra->Arguments;
+    const std::size_t count = arguments.size();
+    const std::size_t stackCount = count > 4 ? count - 4 : 0;
+    const std::uint32_t reserved =
+        (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+
+    if (stackCount > 0)
+    {
+        EMUX_ASM(e.Asm->sub(x86::rsp, imm(reserved)));
+    }
+
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const Exir::Value& argument = arguments[i];
+        const Type& type = argument.Ty;
+
+        if (IsRegion(type))
+        {
+            throw std::runtime_error(
+                "asmjit x64: argument wider than 64 bits in a call ('" + type.ToString() + "').");
+        }
+
+        if (i < 4)
+        {
+            EmitOperand(e, argument, type, argRegs[i], slots);
+            continue;
+        }
+
+        EmitOperand(e, argument, type, x86::rax, slots);
+        EMUX_ASM(e.Asm->mov(
+            Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(32 + 8 * (i - 4))), 8),
+            x86::rax));
+    }
+
+    EMUX_ASM(e.Asm->call(GetExternal(e, inst.Extra->Text)));
+
+    if (stackCount > 0)
+    {
+        EMUX_ASM(e.Asm->add(x86::rsp, imm(reserved)));
+    }
+
+    if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
+    {
+        if (IsRegion(inst.ResultTy))
+        {
+            throw std::runtime_error(
+                "asmjit x64: return wider than 64 bits ('" + inst.ResultTy.ToString() + "').");
+        }
+
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        EmitNormalizeSlot(e, slots, inst.DstId, inst.ResultTy);
+    }
+}
+
+void EmitMemcpyOrMemset(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
+    {
+        throw std::runtime_error("asmjit x64: non-literal size in memcpy/memset.");
+    }
+
+    EMUX_ASM(e.Asm->push(x86::rsi));
+    EMUX_ASM(e.Asm->push(x86::rdi));
+    EmitPointer(e, inst.Operands[0], x86::rdi, slots);
+
+    if (inst.Op == Exir::OpCode::Memcpy)
+    {
+        EmitPointer(e, inst.Operands[1], x86::rsi, slots);
+    }
+    else
+    {
+        EMUX_ASM(e.Asm->mov(x86::al, imm(static_cast<int>(inst.Operands[1].Imm & 0xFF))));
+    }
+
+    EmitImmediate(e, inst.Operands[2].Imm, x86::rcx);
+    if (inst.Op == Exir::OpCode::Memcpy)
+    {
+        EMUX_ASM(e.Asm->rep().movsb());
+    }
+    else
+    {
+        EMUX_ASM(e.Asm->rep().stosb());
+    }
+    EMUX_ASM(e.Asm->pop(x86::rdi));
+    EMUX_ASM(e.Asm->pop(x86::rsi));
+}
+
+void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
+    {
+        throw std::runtime_error("asmjit x64: non-literal size in memcmp.");
+    }
+
+    const Label equal = e.Asm->new_label();
+    const Label done = e.Asm->new_label();
+
+    EMUX_ASM(e.Asm->push(x86::rsi));
+    EMUX_ASM(e.Asm->push(x86::rdi));
+    EmitPointer(e, inst.Operands[0], x86::rsi, slots);
+    EmitPointer(e, inst.Operands[1], x86::rdi, slots);
+    EMUX_ASM(e.Asm->mov(x86::ecx, imm(static_cast<int>(inst.Operands[2].Imm))));
+    EMUX_ASM(e.Asm->repe().cmpsb());
+    EMUX_ASM(e.Asm->je(equal));
+    EMUX_ASM(e.Asm->mov(x86::eax, imm(1)));
+    EMUX_ASM(e.Asm->mov(x86::edx, imm(-1)));
+    EMUX_ASM(e.Asm->cmovc(x86::eax, x86::edx));
+    EMUX_ASM(e.Asm->jmp(done));
+    EMUX_ASM(e.Asm->bind(equal));
+    EMUX_ASM(e.Asm->xor_(x86::eax, x86::eax));
+    EMUX_ASM(e.Asm->bind(done));
+    EMUX_ASM(e.Asm->movsxd(x86::rax, x86::eax));
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+    EMUX_ASM(e.Asm->pop(x86::rdi));
+    EMUX_ASM(e.Asm->pop(x86::rsi));
+}
+
+void EmitSelect(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Type& type = inst.ResultTy;
+
+    if (IsRegion(type))
+    {
+        throw std::runtime_error(
+            "asmjit x64: select on '" + type.ToString() + "' is not implemented yet.");
+    }
+
+    const Type condType = inst.Operands[0].Ty.IsValid()
+        ? inst.Operands[0].Ty
+        : Type::MakeUnsigned(8);
+
+    EmitOperand(e, inst.Operands[0], condType, x86::rdx, slots);
+    EmitOperand(e, inst.Operands[1], type, x86::rax, slots);
+    EmitOperand(e, inst.Operands[2], type, x86::rcx, slots);
+
+    EMUX_ASM(e.Asm->test(x86::rdx, x86::rdx));
+    EMUX_ASM(e.Asm->cmovne(x86::rax, x86::rcx));
+    Isolate(e, x86::rax, type);
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
+void EmitInstruction(
+    Emitter& e,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    switch (inst.Op)
+    {
+        case Exir::OpCode::Addr:
+        {
+            const Exir::Value& base = inst.Operands[0];
+
+            if (base.Kind == Exir::ValueKind::GlobalRef ||
+                base.Kind == Exir::ValueKind::External)
+            {
+                EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(GetExternal(e, GlobalName(e, base)))));
+            }
+            else if (base.Kind == Exir::ValueKind::LocalSlot)
+            {
+                EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(x86::rbp, slots.GetLocal(base.Id))));
+            }
+            else if (base.Kind == Exir::ValueKind::Temp)
+            {
+                EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(x86::rbp, slots.GetTemp(base.Id))));
+            }
+            else
+            {
+                throw std::runtime_error("asmjit x64: addr of an operand without storage.");
+            }
+
+            StoreSlot(e, slots, inst.DstId, x86::rax);
+            return;
+        }
+
+        case Exir::OpCode::Gep:
+        {
+            EmitPointer(e, inst.Operands[0], x86::rax, slots);
+            EmitOperand(e, inst.Operands[1], inst.Operands[1].Ty, x86::rcx, slots);
+
+            if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
+            {
+                throw std::runtime_error("asmjit x64: non-literal 'gep' scale.");
+            }
+
+            const std::uint64_t scale = inst.Operands[2].Imm;
+            if (scale != 1)
+            {
+                EMUX_ASM(e.Asm->imul(x86::rcx, x86::rcx, imm(static_cast<std::int64_t>(scale))));
+            }
+
+            EMUX_ASM(e.Asm->add(x86::rax, x86::rcx));
+            StoreSlot(e, slots, inst.DstId, x86::rax);
+            return;
+        }
+
+        case Exir::OpCode::Load:
+        {
+            const Type& type = inst.ResultTy;
+
+            if (IsRegion(type))
+            {
+                throw std::runtime_error(
+                    "asmjit x64: wide load ('" + type.ToString() + "') is not implemented yet.");
+            }
+
+            EmitPointer(e, inst.Operands[0], x86::rsi, slots);
+            LoadTyped(e, x86::ptr(x86::rsi), type, x86::rax);
+            StoreSlot(e, slots, inst.DstId, x86::rax);
+            return;
+        }
+
+        case Exir::OpCode::Store:
+        {
+            const Type& type = inst.ResultTy;
+
+            if (IsRegion(type))
+            {
+                throw std::runtime_error(
+                    "asmjit x64: wide store ('" + type.ToString() + "') is not implemented yet.");
+            }
+
+            EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
+            EmitPointer(e, inst.Operands[1], x86::rdx, slots);
+            StoreExact(e, x86::ptr(x86::rdx), StorageBytes(type), x86::rax);
+            return;
+        }
+
+        case Exir::OpCode::Memcpy:
+        case Exir::OpCode::Memset:
+            EmitMemcpyOrMemset(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Memcmp:
+            EmitMemcmp(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Add:
+        case Exir::OpCode::Sub:
+        case Exir::OpCode::Mul:
+        case Exir::OpCode::UDiv:
+        case Exir::OpCode::SDiv:
+        case Exir::OpCode::URem:
+        case Exir::OpCode::SRem:
+        case Exir::OpCode::And:
+        case Exir::OpCode::Or:
+        case Exir::OpCode::Xor:
+        case Exir::OpCode::Shl:
+        case Exir::OpCode::LShr:
+        case Exir::OpCode::AShr:
+            EmitArithmetic(e, inst, slots);
+            return;
+
+        case Exir::OpCode::CmpEq:
+        case Exir::OpCode::CmpNe:
+        case Exir::OpCode::CmpUlt:
+        case Exir::OpCode::CmpSlt:
+        case Exir::OpCode::CmpUle:
+        case Exir::OpCode::CmpSle:
+        case Exir::OpCode::CmpUgt:
+        case Exir::OpCode::CmpSgt:
+        case Exir::OpCode::CmpUge:
+        case Exir::OpCode::CmpSge:
+            EmitCompare(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Neg:
+        case Exir::OpCode::Not:
+            EmitUnary(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Trunc:
+        case Exir::OpCode::ZExt:
+        case Exir::OpCode::SExt:
+        case Exir::OpCode::BitCast:
+        case Exir::OpCode::PtrToInt:
+        case Exir::OpCode::IntToPtr:
+            EmitCast(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Select:
+            EmitSelect(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Call:
+            EmitCall(e, inst, slots);
+            return;
+
+        case Exir::OpCode::Trap:
+            EMUX_ASM(e.Asm->ud2());
+            return;
+
+        default:
+            throw std::runtime_error(
+                std::string("asmjit x64: opcode without lowering (") + OpName(inst.Op) + ").");
+    }
+}
+
+void EmitTerminator(
+    Emitter& e,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    auto epilogue = [&e]()
+    {
+        EMUX_ASM(e.Asm->mov(x86::rsp, x86::rbp));
+        EMUX_ASM(e.Asm->pop(x86::rbp));
+        EMUX_ASM(e.Asm->ret());
+    };
+
+    auto blockLabel = [&e](std::uint32_t id) -> Label
+    {
+        if (!e.BlockLabels)
+        {
+            throw std::runtime_error("asmjit x64: branch outside a function.");
+        }
+        return e.BlockLabels->at(id);
+    };
+
+    switch (inst.Op)
+    {
+        case Exir::OpCode::Br:
+            EMUX_ASM(e.Asm->jmp(blockLabel(inst.Operands[0].Id)));
+            return;
+
+        case Exir::OpCode::CBr:
+        {
+            const Exir::Value& cond = inst.Operands[0];
+
+            if (cond.Kind == Exir::ValueKind::Constant)
+            {
+                EMUX_ASM(e.Asm->jmp(blockLabel(
+                    cond.Imm != 0 ? inst.Operands[1].Id : inst.Operands[2].Id)));
+                return;
+            }
+
+            EmitOperand(e, cond, cond.Ty.IsValid() ? cond.Ty : Type::MakeUnsigned(8),
+                x86::rax, slots);
+            EMUX_ASM(e.Asm->test(x86::eax, x86::eax));
+            EMUX_ASM(e.Asm->jnz(blockLabel(inst.Operands[1].Id)));
+            EMUX_ASM(e.Asm->jmp(blockLabel(inst.Operands[2].Id)));
+            return;
+        }
+
+        case Exir::OpCode::Ret:
+        {
+            const Exir::Value& value = inst.Operands[0];
+
+            if (value.Kind != Exir::ValueKind::None)
+            {
+                const Type type = value.Ty.IsValid() ? value.Ty : inst.ResultTy;
+
+                if (IsRegion(type))
+                {
+                    throw std::runtime_error(
+                        "asmjit x64: return wider than 64 bits ('" + type.ToString() + "').");
+                }
+
+                EmitOperand(e, value, type, x86::rax, slots);
+            }
+
+            epilogue();
+            return;
+        }
+
+        case Exir::OpCode::Unreachable:
+            EMUX_ASM(e.Asm->int3());
+            return;
+
+        default:
+            throw std::runtime_error("asmjit x64: unsupported terminator.");
+    }
+}
+
+void EmitFunction(
+    Emitter& e,
+    const Exir::Function& function,
+    std::unordered_map<std::string, std::uint32_t>& functionOffsets
+)
+{
+    StackSlots slots;
+    const auto liveLocals = CollectReferencedLocalIds(function);
+    for (const Exir::LocalSlot& local : function.Locals)
+    {
+        if (liveLocals.contains(local.Id))
+        {
+            slots.AllocateLocal(local.Id, static_cast<int>(SlotBytes(local.Ty)));
+        }
+    }
+
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        ScratchMem(slots, i);
+    }
+
+    for (const auto& block : function.Blocks)
+    {
+        if (!block) continue;
+        for (const Exir::Instruction& inst : block->Instructions)
+        {
+            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid() &&
+                inst.Op != Exir::OpCode::Store &&
+                inst.Op != Exir::OpCode::Memcpy &&
+                inst.Op != Exir::OpCode::Memset)
+            {
+                slots.AllocateTemp(inst.DstId, static_cast<int>(SlotBytes(inst.ResultTy)));
+            }
+        }
+    }
+
+    std::unordered_map<std::uint32_t, Label> blockLabels;
+    for (const auto& block : function.Blocks)
+    {
+        if (!block) continue;
+        blockLabels.emplace(block->Id, e.Asm->new_label());
+    }
+
+    e.BlockLabels = &blockLabels;
+
+    const std::uint32_t functionOffset =
+        static_cast<std::uint32_t>(e.Text->buffer_size());
+    functionOffsets.emplace(function.Name, functionOffset);
+
+    const std::uint32_t frameSize =
+        (static_cast<std::uint32_t>(slots.Used) + 32 + 15) & ~15u;
+
+    EMUX_ASM(e.Asm->push(x86::rbp));
+    EMUX_ASM(e.Asm->mov(x86::rbp, x86::rsp));
+    EMUX_ASM(e.Asm->sub(x86::rsp, imm(frameSize)));
+
+    if (function.Parameters.size() > function.Locals.size())
+    {
+        throw std::runtime_error("asmjit x64: parameters without a reserved local slot.");
+    }
+
+    static const x86::Gp paramRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    for (std::size_t i = 0; i < function.Parameters.size(); ++i)
+    {
+        const x86::Mem mem = Sized(
+            x86::ptr(x86::rbp, slots.GetLocal(function.Locals[i].Id)), 8);
+
+        if (i < 4)
+        {
+            EMUX_ASM(e.Asm->mov(mem, paramRegs[i]));
+            continue;
+        }
+
+        EMUX_ASM(e.Asm->mov(x86::rax,
+            Sized(x86::ptr(x86::rbp, static_cast<std::int32_t>(48 + 8 * (i - 4))), 8)));
+        EMUX_ASM(e.Asm->mov(mem, x86::rax));
+    }
+
+    for (const auto& block : function.Blocks)
+    {
+        if (!block) continue;
+
+        EMUX_ASM(e.Asm->bind(blockLabels.at(block->Id)));
+
+        for (const Exir::Instruction& inst : block->Instructions)
+        {
+            EmitInstruction(e, inst, slots);
+        }
+
+        EmitTerminator(e, block->Terminator, slots);
+    }
+
+    e.BlockLabels = nullptr;
+}
+
+bool IsPrivateDataLabel(const std::string& name)
+{
+    return name.rfind("__emux_str", 0) == 0 || name.rfind("__emux_c", 0) == 0;
+}
+
+} // namespace
+
+int AsmJitX64Generator::GenerateModule(
+    const Exir::Module& module,
+    const std::filesystem::path& output
+)
+{
+    try
+    {
+        CodeHolder code;
+        if (code.init(Environment(Arch::kX64)) != Error::kOk)
+        {
+            throw std::runtime_error("could not initialize the AsmJit code holder.");
+        }
+
+        x86::Assembler assembler(&code);
+
+        Section* text = code.text_section();
+        Section* data = nullptr;
+        Section* rdata = nullptr;
+        Section* bss = nullptr;
+
+        if (code.new_section(Out(data), ".data", SIZE_MAX,
+                SectionFlags::kNone, 8) != Error::kOk ||
+            code.new_section(Out(rdata), ".rdata", SIZE_MAX,
+                SectionFlags::kNone, 8) != Error::kOk ||
+            code.new_section(Out(bss), ".bss", SIZE_MAX,
+                SectionFlags::kZeroInitialized, 8) != Error::kOk)
+        {
+            throw std::runtime_error("could not create the AsmJit data sections.");
+        }
+
+        ModuleNames names;
+        for (const Exir::Global& global : module.Globals)
+        {
+            names.Globals.emplace(global.Id, global.Name);
+        }
+        for (const Exir::Global& global : module.ExternalGlobals)
+        {
+            names.Externals.emplace(global.Id, global.Name);
+        }
+        for (const Exir::Export& exported : module.Exports)
+        {
+            names.Aliases[exported.Name].push_back(exported.Alias);
+        }
+
+        CoffWriter writer;
+
+        CoffSection textSection;
+        textSection.Name = ".text";
+        textSection.Characteristics = 0x60500020;
+
+        CoffSection dataSection;
+        dataSection.Name = ".data";
+        dataSection.Characteristics = 0xC0500040;
+
+        CoffSection rdataSection;
+        rdataSection.Name = ".rdata";
+        rdataSection.Characteristics = 0x40500040;
+
+        CoffSection bssSection;
+        bssSection.Name = ".bss";
+        bssSection.Characteristics = 0xC0500080;
+
+        Emitter emitter;
+        emitter.Code = &code;
+        emitter.Asm = &assembler;
+        emitter.Text = text;
+        emitter.Data = data;
+        emitter.RData = rdata;
+        emitter.Bss = bss;
+        emitter.Writer = &writer;
+        emitter.Names = &names;
+
+        std::unordered_map<std::string, std::uint32_t> functionOffsets;
+        std::unordered_map<std::string, std::uint32_t> globalValues;
+        std::unordered_map<std::string, std::int16_t> globalSections;
+
+        for (const auto& function : module.Functions)
+        {
+            if (!function) continue;
+            EmitFunction(emitter, *function, functionOffsets);
+        }
+
+        std::uint32_t bssSize = 0;
+
+        for (const Exir::Global& global : module.Globals)
+        {
+            if (global.IsConst)
+            {
+                EMUX_ASM(assembler.section(rdata));
+                const std::uint32_t offset =
+                    static_cast<std::uint32_t>(rdata->buffer_size());
+                if (!global.InitialData.empty())
+                {
+                    EMUX_ASM(assembler.embed(global.InitialData.data(),
+                        global.InitialData.size()));
+                }
+                else
+                {
+                    // Como no NASM, uma const sem inicializador ocupa um byte.
+                    const std::uint8_t zero = 0;
+                    EMUX_ASM(assembler.embed(&zero, 1));
+                }
+                globalValues.emplace(global.Name, offset);
+                globalSections.emplace(global.Name, 3);
+                continue;
+            }
+
+            if (!global.InitialData.empty())
+            {
+                EMUX_ASM(assembler.section(data));
+                const std::uint32_t offset =
+                    static_cast<std::uint32_t>(data->buffer_size());
+                EMUX_ASM(assembler.embed(global.InitialData.data(),
+                    global.InitialData.size()));
+                globalValues.emplace(global.Name, offset);
+                globalSections.emplace(global.Name, 2);
+                continue;
+            }
+
+            const std::uint32_t bits = global.Ty.IsValid()
+                ? global.Ty.Bits
+                : 32;
+            std::uint32_t bytes = 8;
+            if (global.Ty.IsBuffer() || bits > 64)
+            {
+                bytes = std::max<std::uint32_t>(1, global.Ty.GetByteSize());
+            }
+            else if (bits <= 8)
+            {
+                bytes = 1;
+            }
+            else if (bits <= 16)
+            {
+                bytes = 2;
+            }
+            else if (bits <= 32)
+            {
+                bytes = 4;
+            }
+
+            globalValues.emplace(global.Name, bssSize);
+            globalSections.emplace(global.Name, 4);
+            bssSize += bytes;
+        }
+
+        if (bssSize > 0)
+        {
+            bss->set_virtual_size(bssSize);
+        }
+
+        for (const auto& function : module.Functions)
+        {
+            if (!function) continue;
+
+            const auto offsetIt = functionOffsets.find(function->Name);
+            if (offsetIt == functionOffsets.end())
+            {
+                continue;
+            }
+
+            CoffSymbol symbol;
+            symbol.Name = function->Name;
+            symbol.Section = 1;
+            symbol.Value = offsetIt->second;
+            symbol.Type = 0x20;
+            symbol.StorageClass = function->IsExported ? 2 : 3;
+            writer.AddSymbol(std::move(symbol));
+
+            const auto aliasIt = names.Aliases.find(function->Name);
+            if (aliasIt != names.Aliases.end())
+            {
+                for (const std::string& alias : aliasIt->second)
+                {
+                    if (alias == function->Name)
+                    {
+                        continue;
+                    }
+
+                    CoffSymbol aliasSymbol;
+                    aliasSymbol.Name = alias;
+                    aliasSymbol.Section = 1;
+                    aliasSymbol.Value = offsetIt->second;
+                    aliasSymbol.Type = 0x20;
+                    aliasSymbol.StorageClass = 2;
+                    writer.AddSymbol(std::move(aliasSymbol));
+                }
+            }
+        }
+
+        for (const Exir::Global& global : module.Globals)
+        {
+            const auto valueIt = globalValues.find(global.Name);
+            const auto sectionIt = globalSections.find(global.Name);
+            if (valueIt == globalValues.end() || sectionIt == globalSections.end())
+            {
+                continue;
+            }
+
+            CoffSymbol symbol;
+            symbol.Name = global.Name;
+            symbol.Section = sectionIt->second;
+            symbol.Value = valueIt->second;
+            symbol.Type = 0;
+            symbol.StorageClass =
+                (global.IsExported && !IsPrivateDataLabel(global.Name)) ? 2 : 3;
+            writer.AddSymbol(std::move(symbol));
+
+            const auto aliasIt = names.Aliases.find(global.Name);
+            if (aliasIt != names.Aliases.end())
+            {
+                for (const std::string& alias : aliasIt->second)
+                {
+                    if (alias == global.Name)
+                    {
+                        continue;
+                    }
+
+                    CoffSymbol aliasSymbol;
+                    aliasSymbol.Name = alias;
+                    aliasSymbol.Section = sectionIt->second;
+                    aliasSymbol.Value = valueIt->second;
+                    aliasSymbol.Type = 0;
+                    aliasSymbol.StorageClass = 2;
+                    writer.AddSymbol(std::move(aliasSymbol));
+                }
+            }
+        }
+
+        // Relocacoes das referencias a simbolos externos/definidos.
+        for (const auto& [name, label] : emitter.Externals)
+        {
+            const LabelEntry& entry = code.label_entry_of(label);
+            for (const Fixup* fixup = entry.unresolved_fixups(); fixup != nullptr; fixup = fixup->next)
+            {
+                if (fixup->section_id != text->section_id())
+                {
+                    continue;
+                }
+
+                CoffRelocation relocation;
+                relocation.Offset = static_cast<std::uint32_t>(fixup->offset);
+                relocation.Symbol = name;
+                relocation.Type = fixup->format.value_size() == 8
+                    ? CoffRelocationType::Absolute64
+                    : CoffRelocationType::Relative32;
+                textSection.Relocations.push_back(std::move(relocation));
+            }
+        }
+
+        // A ordem dos fixups segue o mapa de nomes (nao ordenado); o objeto
+        // tem de sair identico entre builds, por isso ordena-se por offset.
+        std::sort(
+            textSection.Relocations.begin(),
+            textSection.Relocations.end(),
+            [](const CoffRelocation& lhs, const CoffRelocation& rhs)
+            {
+                return lhs.Offset < rhs.Offset;
+            });
+
+        for (const auto& [name, label] : emitter.Externals)
+        {
+            (void)label;
+            if (!writer.HasSymbol(name))
+            {
+                writer.AddUndefinedSymbol(name);
+            }
+        }
+
+        if (text->buffer_size() > 0)
+        {
+            textSection.Data.assign(
+                text->buffer().data(),
+                text->buffer().data() + text->buffer_size());
+        }
+        if (data->buffer_size() > 0)
+        {
+            dataSection.Data.assign(
+                data->buffer().data(),
+                data->buffer().data() + data->buffer_size());
+        }
+        if (rdata->buffer_size() > 0)
+        {
+            rdataSection.Data.assign(
+                rdata->buffer().data(),
+                rdata->buffer().data() + rdata->buffer_size());
+        }
+        bssSection.VirtualSize = bssSize;
+
+        writer.AddSection(std::move(textSection));
+        writer.AddSection(std::move(dataSection));
+        writer.AddSection(std::move(rdataSection));
+        writer.AddSection(std::move(bssSection));
+
+        std::string error;
+        if (!writer.Write(output, error))
+        {
+            throw std::runtime_error(error);
+        }
+
+        return 0;
+    }
+    catch (const std::exception& ex)
+    {
+        std::ofstream log(output.string() + ".log", std::ios::trunc);
+        if (log)
+        {
+            log << "asmjit x64 backend: " << ex.what() << "\n";
+        }
+        return 1;
+    }
+}
+
+int AsmJitX64Generator::Generate(std::string_view, const std::filesystem::path&)
+{
+    return 1;
+}
+
+} // namespace Emux

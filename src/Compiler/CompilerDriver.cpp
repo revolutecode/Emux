@@ -12,6 +12,7 @@
 #include "Emux/Core/Version.hpp"
 #include "Emux/Exir/ExirOptimizer.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
+#include "Emux/Generator/AsmJitX64Generator.hpp"
 #include "Emux/Generator/IGenerator.hpp"
 #include "Emux/Generator/NasmToolchain.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
@@ -242,6 +243,7 @@ std::string ComputeCompilerKey(const Config::Project& project, const fs::path& e
     hasher.AddDelimited(std::to_string(kObjectFormatVersion));
     hasher.AddDelimited(ArchName(project.arch));
     hasher.AddDelimited(std::string("linker:") + LinkerKindName(project.linker));
+    hasher.AddDelimited(std::string("generator:") + GeneratorKindName(project.generator));
     hasher.AddDelimited("opt:" + std::to_string(project.opt));
     for (const fs::path& include : project.include)
     {
@@ -321,10 +323,40 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
 {
     if (!module.ExirModule) return "Module '" + module.Name + "' has no Exir module.";
 
-    std::unique_ptr<IGenerator> generator = project.arch == Architecture::X86
-        ? std::unique_ptr<IGenerator>(std::make_unique<X86Generator>())
-        : std::unique_ptr<IGenerator>(std::make_unique<X64Generator>());
+    std::unique_ptr<IGenerator> generator;
+    if (project.generator == GeneratorKind::AsmJit)
+    {
+        if (project.arch != Architecture::X86_64)
+            return "The asmjit generator only supports x86_64 in this phase.";
+        if (project.linker == LinkerKind::Tcc)
+            return "The asmjit generator emits COFF objects; use --linker gcc.";
+
+        generator = std::make_unique<AsmJitX64Generator>();
+    }
+    else
+    {
+        generator = project.arch == Architecture::X86
+            ? std::unique_ptr<IGenerator>(std::make_unique<X86Generator>())
+            : std::unique_ptr<IGenerator>(std::make_unique<X64Generator>());
+    }
     generator->SetOptLevel(project.opt);
+
+    if (project.generator == GeneratorKind::AsmJit)
+    {
+        module.LogPath = module.ObjPath;
+        module.LogPath += ".log";
+
+        if (generator->GenerateModule(*module.ExirModule, module.ObjPath) != 0)
+            return "Could not generate object for module '" + module.Name + "' (see " + module.LogPath.string() + ").";
+
+        if (!ReadBinaryFile(module.ObjPath, module.Object))
+            return "Could not read object produced for module '" + module.Name + "'.";
+
+        ObjectInfo info{ module.Key, archName, module.CacheKey, module.Ir, module.Object };
+        std::string error;
+        if (!WriteObject(module.EmoPath, info, error)) return error;
+        return {};
+    }
 
     if (generator->GenerateModule(*module.ExirModule, module.AsmPath) != 0)
         return "Could not generate assembly for module '" + module.Name + "'.";
@@ -566,6 +598,7 @@ bool CompilerDriver::PrepareProject(Config::Project& project, Diagnostics& diagn
 {
     if (m_Options.arch) project.arch = *m_Options.arch;
     if (m_Options.optLevel) project.opt = *m_Options.optLevel;
+    if (m_Options.generator) project.generator = *m_Options.generator;
     if (!m_Options.output.empty()) project.output = m_Options.output;
 
     const fs::path projectDir = project.sources.empty()
@@ -862,6 +895,7 @@ bool CompilerDriver::CompileFile(
     project.type = "executable";
     project.arch = m_Options.arch.value_or(Architecture::X86_64);
     project.linker = m_Options.linker;
+    project.generator = m_Options.generator.value_or(GeneratorKind::Nasm);
     project.subsystem = m_Options.subsystem;
     project.semicolons = m_Options.semicolons;
     project.opt = m_Options.optLevel.value_or(0);
