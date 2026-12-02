@@ -15,6 +15,7 @@
 #include "Emux/Exir/ExirPrinter.hpp"
 #include "Emux/Generator/AsmJitX64Generator.hpp"
 #include "Emux/Generator/AsmJitX86Generator.hpp"
+#include "Emux/Generator/CoffWriter.hpp"
 #include "Emux/Generator/IGenerator.hpp"
 #include "Emux/Generator/NasmToolchain.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
@@ -513,7 +514,33 @@ bool CollectLinkObjects(
     const ObjectFormat objectFormat =
         project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
 
-    if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
+    if (project.linker == LinkerKind::Builtin && project.arch == Architecture::X86_64)
+    {
+        CoffWriter writer;
+        CoffSection text;
+        text.Name = ".text";
+        text.Characteristics = 0x60500020u;
+        text.Data = {
+            0x48, 0x83, 0xEC, 0x28,             // sub rsp, 40
+            0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+            0x89, 0xC1,                         // mov ecx, eax
+            0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
+        };
+        text.Relocations.push_back(CoffRelocation{ 5, entry, CoffRelocationType::Relative32 });
+        text.Relocations.push_back(CoffRelocation{ 12, "ExitProcess", CoffRelocationType::Relative32 });
+        writer.AddSection(std::move(text));
+        writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
+        writer.AddUndefinedSymbol(entry);
+        writer.AddUndefinedSymbol("ExitProcess");
+
+        std::string err;
+        if (!writer.Write(entryObj, err))
+        {
+            diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
+            return false;
+        }
+    }
+    else if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
         NasmToolchain::Assemble(entryAsm, entryObj, project.arch, objectFormat, linkLog) != 0)
     {
         diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "NASM failed for the entry stub.");
@@ -829,7 +856,7 @@ bool CompilerDriver::RunLink(
     request.Libraries = libraries;
     request.Kind = project.linker;
     request.IncludeNumericRuntime =
-        project.linker == LinkerKind::Tcc && project.arch == Architecture::X86_64;
+        (project.linker == LinkerKind::Tcc || project.linker == LinkerKind::Builtin) && project.arch == Architecture::X86_64;
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
 
@@ -837,6 +864,10 @@ bool CompilerDriver::RunLink(
     if (project.linker == LinkerKind::Tcc)
     {
         linker = std::make_unique<TccLinker>();
+    }
+    else if (project.linker == LinkerKind::Builtin)
+    {
+        linker = std::make_unique<BuiltinLinker>();
     }
     else
     {

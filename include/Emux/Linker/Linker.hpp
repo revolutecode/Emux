@@ -57,4 +57,12 @@ public:
     int Link(const LinkRequest& request) override;
 };
 
+// Linker proprio do Emux (fase 5 da ideia 9): le objetos COFF x86_64 + runtime
+// numerico embutido e escreve o executavel PE32+ diretamente, sem gcc nem libtcc.
+class BuiltinLinker final : public ILinker
+{
+public:
+    int Link(const LinkRequest& request) override;
+};
+
 } // namespace Emux

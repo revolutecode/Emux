@@ -15,7 +15,8 @@ namespace Emux
 enum class LinkerKind
 {
     Gcc,
-    Tcc
+    Tcc,
+    Builtin
 };
 
 inline std::optional<LinkerKind> LinkerKindFromString(std::string_view text)
@@ -32,13 +33,23 @@ inline std::optional<LinkerKind> LinkerKindFromString(std::string_view text)
     {
         return LinkerKind::Tcc;
     }
+    if (lower == "builtin" || lower == "emux" || lower == "native")
+    {
+        return LinkerKind::Builtin;
+    }
 
     return std::nullopt;
 }
 
 inline const char* LinkerKindName(LinkerKind kind)
 {
-    return kind == LinkerKind::Tcc ? "tcc" : "gcc";
+    switch (kind)
+    {
+        case LinkerKind::Tcc: return "tcc";
+        case LinkerKind::Builtin: return "builtin";
+        case LinkerKind::Gcc:
+        default: return "gcc";
+    }
 }
 
 } // namespace Emux

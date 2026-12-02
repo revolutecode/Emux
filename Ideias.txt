@@ -79,7 +79,7 @@ limites em execução.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
-9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF [criada: 2026-11-29 | estado: fase 4 em curso]
+9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF [criada: 2026-11-29 | estado: fase 5 em curso]
    - Separar o pipeline: o Generator produz apenas objeto relocável (.obj COFF
      ou .o ELF); uma etapa Linker liga os objetos + runtime e escreve o
      executável. O NASM continua a coexistir como backend alternativo (CLI e
@@ -126,7 +126,14 @@ limites em execução.
      `DIR32`/`REL32`, `cdecl`/`stdcall`/`fastcall` e helpers `__emux_udiv64`/
      `__emux_idiv64` em código de máquina). Falta apenas o cross-compile real
      para executáveis ELF, que depende do linker/runtime próprios (fase 5);
-     o libtcc continua single-target (PE x64 no Windows).
+     o libtcc continua single-target (PE x64 no Windows). A fase 5 inicia o
+     linker próprio (`BuiltinLinker`, `--linker builtin`) com leitor COFF x64
+     (`CoffReader`), resolução de símbolos/weak/IAT (via `.def`), stub de
+     entrada COFF embutido e runtime numérico `emux_rt.c` pré-compilado no
+     build do compilador (`RuntimeObject.hpp`), passando 71/71 com
+     `--generator asmjit --linker builtin` sem invocar `nasm`, `gcc`, `ld`
+     nem `libtcc` em execução. Falta ainda o linker ELF64 próprio para
+     cross-compile de executáveis ELF.
 
 10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: pendente]
    - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração
@@ -203,11 +210,58 @@ limites em execução.
      tipos forem afetados), docs/Decisions.md e novo docs/Modules.md, com
      exemplos de programa multi-ficheiro com módulos.
 
+11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: aprovada]
+   - Em vez de manter o runtime numérico em C (`runtime/emux_rt.c`) compilado
+     por `gcc`/`libtcc` ou pré-compilado por alvo (ponte atual da fase 5 da
+     ideia 9), o runtime numérico passa a viver em Exir (escrito em `.ex`
+     restrito a `u1..u64`/`i1..u64`, ponteiros e buffers), sendo injetado no
+     módulo antes do `ExirOptimizer`.
+   - Separação nativo vs runtime na Exir: a Exir mantém as operações tipadas
+     (ex.: `Add`, `Mul`, `Conv`); um passo de lowering anterior ao otimizador
+     verifica quais tipos são nativos no alvo (`i1..i64`, `u1..u64` e `f32`/
+     `f64` IEEE-754 em hardware) e reescreve apenas os não-nativos (`f16`/
+     `f80`/`f128`, `qN.S`, `dN`, `bigint`, `>64` bits) para chamadas `__emux_*`,
+     injetando seletivamente só as rotinas alcançáveis.
+   - Otimização única: com o runtime em Exir antes do otimizador comum, uma só
+     passagem realiza DCE (remove rotinas não usadas), propagação de
+     constantes, inlining guiado por contexto semântico (ex.: função usada
+     apenas uma vez ou com argumentos constantes) e dobragem, sem duplicar
+     passes nem depender de LTO externo.
+   - Primitivas integradas no backend: operações fundamentais (`i1..i64`,
+     `u1..u64` e, a avaliar, `f1..f64` ou IEEE `f32`/`f64`) permanecem
+     baixadas diretamente pelos geradores para evitar dependência circular no
+     próprio runtime.
+   - Argumentos a favor:
+     * Elimina completamente a dependência de compilador C (`gcc`/`libtcc`)
+       tanto no build do `emux` como no link/cross-compile (PE x64, PE x86,
+       ELF x64/x86).
+     * Permite otimização interprocedural real entre código do utilizador e
+       rotinas `qN.S`, `dN`, `fN`, `bigint` e `>64` bits.
+     * Desbloqueia automaticamente floats/fixed/inteiros largos em `x86` (32
+       bits) sem precisar de manter outra cópia do runtime.
+   - Contra-propostas e pontos de atenção:
+     * (A) Escrever o runtime em `.ex` (Emux restrito a `u1..u64`/`i1..i64`,
+       ponteiros e buffers) e compilar/embutir a Exir resultante, em vez de
+       construir ~1600 linhas de IR `Exir::Instruction` manualmente em C++.
+     * (B) Manter `f32`/`f64` IEEE-754 em hardware (SSE/x87) nos geradores e
+       deixar em Exir apenas software-math (`f16`/`f80`/`f128`/arbitrários,
+       `qN.S`, `dN`, `bigint` e inteiros `>64` bits), evitando regressão de
+       desempenho em floats nativos.
+     * (C) Injeção seletiva (copiar para o módulo Exir apenas as rotinas
+       realmente alcançáveis a partir das chamadas do módulo) e limite de
+       inlining para rotinas grandes (`__emux_wdiv`, `__emux_f_add`) quando
+       houver múltiplos call sites, evitando explosão de código e lentidão no
+       otimizador.
+     * (D) Separação de plataforma: rotinas de ABI/SO como `___chkstk_ms`
+       (sonda de pilha Win64) não pertencem à Exir e continuam no linker/stub
+       de plataforma.
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-5 (diagnósticos configuráveis), 9 (generator integrado + linker, fases 0 a 3
-concluídas e fase 4 em curso), 8 (ABI SysV, runtime portável e alvo ELF no CLI,
+5 (diagnósticos configuráveis), 9 (generator integrado + linker, fases 0 a 4
+concluídas e fase 5 em curso), 11 (runtime numérico em Exir, evolução da fase 5
+da 9 após validação), 8 (ABI SysV, runtime portável e alvo ELF no CLI,
 após ou em paralelo ao fecho do linker/runtime da 9), 10 (módulos reais,
 independente do backend, pode avançar em paralelo às fases 4 e 5 da 9).
 As ideias 6 e 7 são transversais e avançam à medida que os itens acima entram.
