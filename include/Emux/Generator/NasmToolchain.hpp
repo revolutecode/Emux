@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Emux/Core/Arch.hpp>
+#include <Emux/Core/ObjectFormat.hpp>
 #include <Emux/Core/Subsystem.hpp>
 #include <filesystem>
 #include <string>
@@ -9,14 +10,6 @@
 
 namespace Emux
 {
-
-// Formato do objeto relocavel produzido pelo NASM. O linker gcc consome COFF
-// (win64/win32); o libtcc so le ELF, mesmo quando o alvo final e PE.
-enum class ObjectFormat
-{
-    Coff,
-    Elf
-};
 
 // Invólucro das ferramentas de montagem (nasm) usado pelos backends que
 // emitem assembly. O link vive na etapa Linker.

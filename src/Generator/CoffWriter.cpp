@@ -11,7 +11,6 @@ namespace Emux
 namespace
 {
 
-constexpr std::uint16_t kMachineAmd64 = 0x8664;
 constexpr std::size_t kFileHeaderSize = 20;
 constexpr std::size_t kSectionHeaderSize = 40;
 constexpr std::size_t kSymbolSize = 18;
@@ -225,8 +224,9 @@ bool CoffWriter::Write(const std::filesystem::path& path, std::string& error) co
     // File header.
     Write32(out, 0, 0); // placeholder for pointer, filled below
     const std::size_t headerBase = 0;
-    out[headerBase + 0] = static_cast<std::uint8_t>(kMachineAmd64 & 0xFF);
-    out[headerBase + 1] = static_cast<std::uint8_t>((kMachineAmd64 >> 8) & 0xFF);
+    const std::uint16_t machine = static_cast<std::uint16_t>(m_Machine);
+    out[headerBase + 0] = static_cast<std::uint8_t>(machine & 0xFF);
+    out[headerBase + 1] = static_cast<std::uint8_t>((machine >> 8) & 0xFF);
     out[headerBase + 2] = static_cast<std::uint8_t>(m_Sections.size() & 0xFF);
     out[headerBase + 3] = static_cast<std::uint8_t>((m_Sections.size() >> 8) & 0xFF);
     Write32(out, 4, 0); // TimeDateStamp

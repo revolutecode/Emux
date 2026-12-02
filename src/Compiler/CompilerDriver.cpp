@@ -7,12 +7,14 @@
 #include "Emux/Core/Config.hpp"
 #include "Emux/Core/Logger.hpp"
 #include "Emux/Core/ObjectFile.hpp"
+#include "Emux/Core/ObjectFormat.hpp"
 #include "Emux/Core/Parallel.hpp"
 #include "Emux/Core/Subsystem.hpp"
 #include "Emux/Core/Version.hpp"
 #include "Emux/Exir/ExirOptimizer.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
 #include "Emux/Generator/AsmJitX64Generator.hpp"
+#include "Emux/Generator/AsmJitX86Generator.hpp"
 #include "Emux/Generator/IGenerator.hpp"
 #include "Emux/Generator/NasmToolchain.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
@@ -323,15 +325,18 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
 {
     if (!module.ExirModule) return "Module '" + module.Name + "' has no Exir module.";
 
+    const ObjectFormat objectFormat =
+        project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
+
     std::unique_ptr<IGenerator> generator;
     if (project.generator == GeneratorKind::AsmJit)
     {
-        if (project.arch != Architecture::X86_64)
-            return "The asmjit generator only supports x86_64 in this phase.";
-        if (project.linker == LinkerKind::Tcc)
-            return "The asmjit generator emits COFF objects; use --linker gcc.";
+        if (project.arch == Architecture::X86 && project.linker == LinkerKind::Tcc)
+            return "The asmjit x86 generator emits COFF objects; use --linker gcc.";
 
-        generator = std::make_unique<AsmJitX64Generator>();
+        generator = project.arch == Architecture::X86
+            ? std::unique_ptr<IGenerator>(std::make_unique<AsmJitX86Generator>())
+            : std::unique_ptr<IGenerator>(std::make_unique<AsmJitX64Generator>());
     }
     else
     {
@@ -340,6 +345,7 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
             : std::unique_ptr<IGenerator>(std::make_unique<X64Generator>());
     }
     generator->SetOptLevel(project.opt);
+    generator->SetObjectFormat(objectFormat);
 
     if (project.generator == GeneratorKind::AsmJit)
     {
@@ -360,9 +366,6 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
 
     if (generator->GenerateModule(*module.ExirModule, module.AsmPath) != 0)
         return "Could not generate assembly for module '" + module.Name + "'.";
-
-    const ObjectFormat objectFormat =
-        project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
 
     if (NasmToolchain::Assemble(
             module.AsmPath,

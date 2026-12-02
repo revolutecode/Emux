@@ -196,6 +196,19 @@ else
     fail=1
 fi
 
+# Generator AsmJit: objeto COFF (linker gcc) e objeto ELF (linker tcc).
+for linker in gcc tcc; do
+    asmjit_log="$out/asmjit_$linker.log"
+    if "$emux" --test "$root/tests/suite.json" --test-filter "exec_float" \
+        --generator asmjit --linker "$linker" > "$asmjit_log" 2>&1; then
+        echo "ok   generator asmjit (--linker $linker)"
+    else
+        echo "FAIL generator asmjit (--linker $linker)"
+        cat "$asmjit_log"
+        fail=1
+    fi
+done
+
 echo ""
 if [ "$fail" -eq 0 ]; then
     echo "=========================================================="

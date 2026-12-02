@@ -1,6 +1,7 @@
 #include "Emux/Generator/AsmJitX64Generator.hpp"
 
 #include "Emux/Generator/CoffWriter.hpp"
+#include "Emux/Generator/ElfWriter.hpp"
 #include "Emux/Generator/NasmGeneratorBase.hpp"
 
 #include <asmjit/x86.h>
@@ -162,7 +163,6 @@ struct Emitter
     Section* Data = nullptr;
     Section* RData = nullptr;
     Section* Bss = nullptr;
-    CoffWriter* Writer = nullptr;
     const ModuleNames* Names = nullptr;
     std::unordered_map<std::string, Label> Externals;
     const std::unordered_map<std::uint32_t, Label>* BlockLabels = nullptr;
@@ -2011,6 +2011,138 @@ bool IsPrivateDataLabel(const std::string& name)
     return name.rfind("__emux_str", 0) == 0 || name.rfind("__emux_c", 0) == 0;
 }
 
+// Modelo de objeto independente do formato. O mesmo resultado do lowering e
+// escrito como COFF (gcc) ou ELF (libtcc), sem o backend conhecer o linker.
+struct OutputRelocation
+{
+    std::uint32_t Offset = 0;
+    std::string Symbol;
+    std::uint8_t Width = 4; // 4 = rel32/PC32, 8 = abs64
+};
+
+struct OutputSymbol
+{
+    std::string Name;
+    std::uint32_t Section = 0; // 1..4; 0 = indefinido
+    std::uint32_t Value = 0;
+    bool IsFunction = false;
+    bool IsExported = false;
+};
+
+struct OutputSection
+{
+    std::string Name;
+    std::vector<std::uint8_t> Data;
+    std::uint32_t VirtualSize = 0;
+    std::vector<OutputRelocation> Relocations;
+};
+
+std::uint32_t CoffCharacteristics(const std::string& name)
+{
+    if (name == ".text")
+    {
+        return 0x60500020;
+    }
+    if (name == ".data")
+    {
+        return 0xC0500040;
+    }
+    if (name == ".bss")
+    {
+        return 0xC0500080;
+    }
+    return 0x40500040; // .rdata
+}
+
+bool WriteCoffObject(
+    const std::vector<OutputSection>& sections,
+    const std::vector<OutputSymbol>& symbols,
+    const std::filesystem::path& output,
+    std::string& error
+)
+{
+    CoffWriter writer;
+
+    for (const OutputSection& source : sections)
+    {
+        CoffSection section;
+        section.Name = source.Name;
+        section.Characteristics = CoffCharacteristics(source.Name);
+        section.Data = source.Data;
+        section.VirtualSize = source.VirtualSize;
+
+        for (const OutputRelocation& sourceReloc : source.Relocations)
+        {
+            CoffRelocation relocation;
+            relocation.Offset = sourceReloc.Offset;
+            relocation.Symbol = sourceReloc.Symbol;
+            relocation.Type = sourceReloc.Width == 8
+                ? CoffRelocationType::Absolute64
+                : CoffRelocationType::Relative32;
+            section.Relocations.push_back(std::move(relocation));
+        }
+
+        writer.AddSection(std::move(section));
+    }
+
+    for (const OutputSymbol& source : symbols)
+    {
+        CoffSymbol symbol;
+        symbol.Name = source.Name;
+        symbol.Section = static_cast<std::int16_t>(source.Section);
+        symbol.Value = source.Value;
+        symbol.Type = source.IsFunction ? 0x20 : 0;
+        symbol.StorageClass = source.IsExported ? 2 : 3;
+        writer.AddSymbol(std::move(symbol));
+    }
+
+    return writer.Write(output, error);
+}
+
+bool WriteElfObject(
+    const std::vector<OutputSection>& sections,
+    const std::vector<OutputSymbol>& symbols,
+    const std::filesystem::path& output,
+    std::string& error
+)
+{
+    ElfWriter writer;
+
+    for (const OutputSection& source : sections)
+    {
+        ElfSection section;
+        section.Name = source.Name;
+        section.Data = source.Data;
+        section.VirtualSize = source.VirtualSize;
+
+        for (const OutputRelocation& sourceReloc : source.Relocations)
+        {
+            ElfRelocation relocation;
+            relocation.Offset = sourceReloc.Offset;
+            relocation.Symbol = sourceReloc.Symbol;
+            relocation.Type = sourceReloc.Width == 8
+                ? ElfRelocationType::Absolute64
+                : ElfRelocationType::PcRelative32;
+            section.Relocations.push_back(std::move(relocation));
+        }
+
+        writer.AddSection(std::move(section));
+    }
+
+    for (const OutputSymbol& source : symbols)
+    {
+        ElfSymbol symbol;
+        symbol.Name = source.Name;
+        symbol.Section = source.Section;
+        symbol.Value = source.Value;
+        symbol.IsFunction = source.IsFunction;
+        symbol.IsExported = source.IsExported;
+        writer.AddSymbol(std::move(symbol));
+    }
+
+    return writer.Write(output, error);
+}
+
 } // namespace
 
 int AsmJitX64Generator::GenerateModule(
@@ -2057,24 +2189,6 @@ int AsmJitX64Generator::GenerateModule(
             names.Aliases[exported.Name].push_back(exported.Alias);
         }
 
-        CoffWriter writer;
-
-        CoffSection textSection;
-        textSection.Name = ".text";
-        textSection.Characteristics = 0x60500020;
-
-        CoffSection dataSection;
-        dataSection.Name = ".data";
-        dataSection.Characteristics = 0xC0500040;
-
-        CoffSection rdataSection;
-        rdataSection.Name = ".rdata";
-        rdataSection.Characteristics = 0x40500040;
-
-        CoffSection bssSection;
-        bssSection.Name = ".bss";
-        bssSection.Characteristics = 0xC0500080;
-
         Emitter emitter;
         emitter.Code = &code;
         emitter.Asm = &assembler;
@@ -2082,7 +2196,6 @@ int AsmJitX64Generator::GenerateModule(
         emitter.Data = data;
         emitter.RData = rdata;
         emitter.Bss = bss;
-        emitter.Writer = &writer;
         emitter.Names = &names;
 
         std::unordered_map<std::string, std::uint32_t> functionOffsets;
@@ -2163,6 +2276,17 @@ int AsmJitX64Generator::GenerateModule(
             bss->set_virtual_size(bssSize);
         }
 
+        // Modelo de objeto independente do formato: o mesmo lowering alimenta
+        // o COFF (linker gcc) e o ELF (libtcc).
+        std::vector<OutputSection> sections(4);
+        sections[0].Name = ".text";
+        sections[1].Name = ".data";
+        sections[2].Name = m_ObjectFormat == ObjectFormat::Elf ? ".rodata" : ".rdata";
+        sections[3].Name = ".bss";
+        sections[3].VirtualSize = bssSize;
+
+        std::vector<OutputSymbol> symbols;
+
         for (const auto& function : module.Functions)
         {
             if (!function) continue;
@@ -2173,13 +2297,13 @@ int AsmJitX64Generator::GenerateModule(
                 continue;
             }
 
-            CoffSymbol symbol;
+            OutputSymbol symbol;
             symbol.Name = function->Name;
             symbol.Section = 1;
             symbol.Value = offsetIt->second;
-            symbol.Type = 0x20;
-            symbol.StorageClass = function->IsExported ? 2 : 3;
-            writer.AddSymbol(std::move(symbol));
+            symbol.IsFunction = true;
+            symbol.IsExported = function->IsExported;
+            symbols.push_back(std::move(symbol));
 
             const auto aliasIt = names.Aliases.find(function->Name);
             if (aliasIt != names.Aliases.end())
@@ -2191,13 +2315,13 @@ int AsmJitX64Generator::GenerateModule(
                         continue;
                     }
 
-                    CoffSymbol aliasSymbol;
+                    OutputSymbol aliasSymbol;
                     aliasSymbol.Name = alias;
                     aliasSymbol.Section = 1;
                     aliasSymbol.Value = offsetIt->second;
-                    aliasSymbol.Type = 0x20;
-                    aliasSymbol.StorageClass = 2;
-                    writer.AddSymbol(std::move(aliasSymbol));
+                    aliasSymbol.IsFunction = true;
+                    aliasSymbol.IsExported = true;
+                    symbols.push_back(std::move(aliasSymbol));
                 }
             }
         }
@@ -2211,14 +2335,15 @@ int AsmJitX64Generator::GenerateModule(
                 continue;
             }
 
-            CoffSymbol symbol;
+            const bool exported =
+                global.IsExported && !IsPrivateDataLabel(global.Name);
+
+            OutputSymbol symbol;
             symbol.Name = global.Name;
-            symbol.Section = sectionIt->second;
+            symbol.Section = static_cast<std::uint32_t>(sectionIt->second);
             symbol.Value = valueIt->second;
-            symbol.Type = 0;
-            symbol.StorageClass =
-                (global.IsExported && !IsPrivateDataLabel(global.Name)) ? 2 : 3;
-            writer.AddSymbol(std::move(symbol));
+            symbol.IsExported = exported;
+            symbols.push_back(std::move(symbol));
 
             const auto aliasIt = names.Aliases.find(global.Name);
             if (aliasIt != names.Aliases.end())
@@ -2230,13 +2355,12 @@ int AsmJitX64Generator::GenerateModule(
                         continue;
                     }
 
-                    CoffSymbol aliasSymbol;
+                    OutputSymbol aliasSymbol;
                     aliasSymbol.Name = alias;
-                    aliasSymbol.Section = sectionIt->second;
+                    aliasSymbol.Section = static_cast<std::uint32_t>(sectionIt->second);
                     aliasSymbol.Value = valueIt->second;
-                    aliasSymbol.Type = 0;
-                    aliasSymbol.StorageClass = 2;
-                    writer.AddSymbol(std::move(aliasSymbol));
+                    aliasSymbol.IsExported = true;
+                    symbols.push_back(std::move(aliasSymbol));
                 }
             }
         }
@@ -2252,62 +2376,75 @@ int AsmJitX64Generator::GenerateModule(
                     continue;
                 }
 
-                CoffRelocation relocation;
+                OutputRelocation relocation;
                 relocation.Offset = static_cast<std::uint32_t>(fixup->offset);
                 relocation.Symbol = name;
-                relocation.Type = fixup->format.value_size() == 8
-                    ? CoffRelocationType::Absolute64
-                    : CoffRelocationType::Relative32;
-                textSection.Relocations.push_back(std::move(relocation));
+                relocation.Width = fixup->format.value_size() == 8 ? 8 : 4;
+                sections[0].Relocations.push_back(std::move(relocation));
             }
         }
 
         // A ordem dos fixups segue o mapa de nomes (nao ordenado); o objeto
         // tem de sair identico entre builds, por isso ordena-se por offset.
         std::sort(
-            textSection.Relocations.begin(),
-            textSection.Relocations.end(),
-            [](const CoffRelocation& lhs, const CoffRelocation& rhs)
+            sections[0].Relocations.begin(),
+            sections[0].Relocations.end(),
+            [](const OutputRelocation& lhs, const OutputRelocation& rhs)
             {
                 return lhs.Offset < rhs.Offset;
             });
 
+        // Os externos vivem num unordered_map; ordenar os nomes garante que a
+        // tabela de simbolos sai identica entre builds e implementacoes.
+        std::vector<std::string> undefinedNames;
         for (const auto& [name, label] : emitter.Externals)
         {
             (void)label;
-            if (!writer.HasSymbol(name))
+            const bool defined = std::any_of(
+                symbols.begin(), symbols.end(),
+                [&name](const OutputSymbol& symbol)
+                {
+                    return symbol.Section != 0 && symbol.Name == name;
+                });
+            if (!defined)
             {
-                writer.AddUndefinedSymbol(name);
+                undefinedNames.push_back(name);
             }
+        }
+        std::sort(undefinedNames.begin(), undefinedNames.end());
+
+        for (const std::string& name : undefinedNames)
+        {
+            OutputSymbol symbol;
+            symbol.Name = name;
+            symbol.IsExported = true;
+            symbols.push_back(std::move(symbol));
         }
 
         if (text->buffer_size() > 0)
         {
-            textSection.Data.assign(
+            sections[0].Data.assign(
                 text->buffer().data(),
                 text->buffer().data() + text->buffer_size());
         }
         if (data->buffer_size() > 0)
         {
-            dataSection.Data.assign(
+            sections[1].Data.assign(
                 data->buffer().data(),
                 data->buffer().data() + data->buffer_size());
         }
         if (rdata->buffer_size() > 0)
         {
-            rdataSection.Data.assign(
+            sections[2].Data.assign(
                 rdata->buffer().data(),
                 rdata->buffer().data() + rdata->buffer_size());
         }
-        bssSection.VirtualSize = bssSize;
-
-        writer.AddSection(std::move(textSection));
-        writer.AddSection(std::move(dataSection));
-        writer.AddSection(std::move(rdataSection));
-        writer.AddSection(std::move(bssSection));
 
         std::string error;
-        if (!writer.Write(output, error))
+        const bool written = m_ObjectFormat == ObjectFormat::Elf
+            ? WriteElfObject(sections, symbols, output, error)
+            : WriteCoffObject(sections, symbols, output, error);
+        if (!written)
         {
             throw std::runtime_error(error);
         }

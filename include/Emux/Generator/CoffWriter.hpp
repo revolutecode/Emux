@@ -9,12 +9,21 @@
 namespace Emux
 {
 
-// Tipos de relocacao x86_64 que o backend AsmJit precisa de emitir. O objeto
-// relocavel COFF so transporta a referencia; quem resolve e o linker.
+// Maquinas COFF suportadas pelos backends AsmJit.
+enum class CoffMachine : std::uint16_t
+{
+    I386 = 0x014C,
+    Amd64 = 0x8664
+};
+
+// Tipos de relocacao x86/x86_64 que os backends AsmJit precisam de emitir.
+// O objeto relocavel COFF so transporta a referencia; quem resolve e o linker.
 enum class CoffRelocationType : std::uint16_t
 {
     Absolute64 = 0x0001,
-    Relative32 = 0x0004
+    Relative32 = 0x0004,
+    Direct32 = 0x0006,
+    I386Relative32 = 0x0014
 };
 
 struct CoffRelocation
@@ -45,11 +54,13 @@ struct CoffSection
     std::uint32_t VirtualSize = 0;
 };
 
-// Escritor COFF minimo para o alvo x86_64. Produz objetos relocaveis que o
-// gcc/ld (e o link do Windows) consomem: secoes, simbolos e relocacoes.
+// Escritor COFF minimo para os alvos x86/x86_64. Produz objetos relocaveis
+// que o gcc/ld (e o link do Windows) consomem: secoes, simbolos e relocacoes.
 class CoffWriter
 {
 public:
+    void SetMachine(CoffMachine machine) { m_Machine = machine; }
+
     std::size_t AddSection(CoffSection section);
     void AddSymbol(CoffSymbol symbol);
     void AddUndefinedSymbol(std::string name);
@@ -59,6 +70,7 @@ public:
     bool Write(const std::filesystem::path& path, std::string& error) const;
 
 private:
+    CoffMachine m_Machine = CoffMachine::Amd64;
     std::vector<CoffSection> m_Sections;
     std::vector<CoffSymbol> m_Symbols;
 };

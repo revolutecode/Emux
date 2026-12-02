@@ -24,14 +24,14 @@ Todas as ideias respeitam a política Zero Runtime Bloat do README: verificaçã
 em comptime sempre que possível e nenhum runtime oculto nem verificação de
 limites em execução.
 
-5. Diagnósticos configuráveis e [[control]]
+5. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: pendente]
    - Erros e avisos podem ser ligados/desligados por atributo, por exemplo
      exigir que uma função não declare locais ou que use sempre ';'.
    - [[control]] marca uma função que manipula registadores como variáveis,
      sem passar pela Exir. Exige temporários de utilizador num espaço próprio
      (%uN) e um namespace separado para os slots de parâmetros.
 
-6. Buffers com indexação por bit
+6. Buffers com indexação por bit [criada: 2026-11-15 | estado: pendente]
    A indexação aceita uma largura explícita: b[indice...tipo]. O indice conta
    elementos dessa largura e o tipo define quantos bits são lidos ou escritos.
    - b[0...u8] é o mesmo que b[0]: 8 bits a partir do bit 0.
@@ -57,24 +57,29 @@ limites em execução.
    Consequência: buffers deixam de precisar de tamanho múltiplo de 8, porque o
    acesso deixa de ser só por bytes.
 
-7. Lacunas de linguagem e runtime
-   - Escrita larga através de static_cast<T>(buffer + K) = v.
-   - sizeof.
-   - Comparações mistas inteiro/ponteiro, float/fixed e inteiros > 64 bits.
-   - Locais com âmbito de bloco (hoje o âmbito é a função).
-   - Arrays como tipo de elemento de bloco (hoje bN/BN é memória crua).
-   - Multithreading, mutex e operações atómicas como operações da linguagem.
-   - Metaprogramação genérica ao estilo C++.
-   - Prólogo frameless rsp-relative.
+7. Lacunas de linguagem e runtime [criada: 2026-11-15 | estado: em curso]
+   Pequenas/médias:
+   - [ ] Escrita larga através de static_cast<T>(buffer + K) = v.
+   - [ ] sizeof.
+   - [ ] Comparações mistas inteiro/ponteiro, float/fixed e inteiros > 64 bits.
+   - [ ] Locais com âmbito de bloco (hoje o âmbito é a função).
+   - [ ] Arrays como tipo de elemento de bloco (hoje bN/BN é memória crua).
+   - [ ] Prólogo frameless rsp-relative.
+   Grandes (épicos):
+   - [ ] Multithreading, mutex e operações atómicas como operações da linguagem.
+   - [ ] Metaprogramação genérica ao estilo C++.
 
-8. Backend ELF e portabilidade
-   O backend emite apenas PE, com ABI Win32/MS-x64, e o runtime C assume
-   MS-x64. Um alvo ELF (x86_64 primeiro) exige secções e relocações ELF,
-   convenção SysV, runtime sem pressupostos MS-x64 e seleção de alvo no CLI.
+8. ABI SysV, runtime portável e alvo ELF no CLI [criada: 2026-11-15 | estado: pendente]
+   O backend e o runtime C ainda assumem Win32/MS-x64 e executável PE.
+   Enquanto a emissão de objetos ELF64 relocáveis avança na ideia 9 (ElfWriter),
+   falta aqui a camada de plataforma/ABI para produzir executáveis ELF reais:
+   - Convenção de chamada SysV (x86_64 primeiro).
+   - Runtime C sem pressupostos MS-x64.
+   - Seleção de alvo no CLI.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
-9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF
+9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF [criada: 2026-11-29 | estado: fase 4 em curso]
    - Separar o pipeline: o Generator produz apenas objeto relocável (.obj COFF
      ou .o ELF); uma etapa Linker liga os objetos + runtime e escreve o
      executável. O NASM continua a coexistir como backend alternativo (CLI e
@@ -99,7 +104,7 @@ limites em execução.
      no link PE x64 com runtime; (2) escritor COFF + Generator AsmJit x64;
      (3) paridade com o NASM na suite; (4) ELF/x86 e cross-compile; (5)
      runtime integrado sem TCC.
-   - Progresso: fases 0, 1, 2 e 3 concluídas. O libtcc foi vendorizado em
+   - Progresso: fases 0, 1, 2 e 3 concluídas e fase 4 iniciada. O libtcc foi vendorizado em
      third_party/tinycc, o libtcc e ligado ao emux e os assets (headers,
      import libs .def, alloca.S) vivem em libs/tcc junto ao executável. O
      libtcc só lê objetos ELF relocáveis, mesmo com alvo PE; por isso o NASM
@@ -111,12 +116,19 @@ limites em execução.
      `build.generator`. A fase 3 completa o lowering do AsmJit: floats, ponto
      fixo, decimal, bigint, inteiros largos (>64 bits), casts/conversões e as
      rotinas __emux_w* do runtime, e o caminho `--generator asmjit` passa
-     71/71, igual ao NASM. O NASM continua o default. O AsmJit emite COFF x64;
-     a combinação com `--linker tcc` é rejeitada até existir ELF na fase 4.
-     Falta ELF/x86 e cross-compile (fase 4) e o runtime integrado sem TCC
-     (fase 5).
+     71/71, igual ao NASM. O NASM continua o default. A fase 4 acrescenta o
+     ElfWriter (ELF64 relocável: .text/.data/.rodata/.bss, symtab/strtab e
+     RELA R_X86_64_64/PC32) e o AsmJit passa a escolher o formato do objeto
+     pelo linker: COFF para gcc, ELF para tcc. As quatro combinações
+     generator/linker passam 71/71 (NASM/AsmJit x gcc/tcc), e o formato é
+     plumbing do IGenerator, não descoberto pelo backend. A fase 4 acrescenta
+     também o `AsmJitX86Generator` (32 bits, `CoffWriter` i386 com relocações
+     `DIR32`/`REL32`, `cdecl`/`stdcall`/`fastcall` e helpers `__emux_udiv64`/
+     `__emux_idiv64` em código de máquina). Falta apenas o cross-compile real
+     para executáveis ELF, que depende do linker/runtime próprios (fase 5);
+     o libtcc continua single-target (PE x64 no Windows).
 
-10. Módulos reais a partir das secções [Nome]
+10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: pendente]
    - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração
      sintática. Reabrir [Nome] em vários ficheiros acumula declarações no mesmo
      módulo; um ficheiro pode continuar a ter várias secções. [Main] continua o
@@ -194,12 +206,10 @@ limites em execução.
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-8 (ELF), 5 (diagnósticos configuráveis), 10 (módulos reais, independente do
-backend, pode avançar em paralelo às fases 4 e 5 da 9), 9 (generator integrado
-+ linker, com as fases 0 a 3 já concluídas).
-As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4), as
-propriedades/atributos uniformes (antiga ideia 1) e o replacement de structs (antiga ideia 2)
-já estão implementadas e documentadas em docs/.
+5 (diagnósticos configuráveis), 9 (generator integrado + linker, fases 0 a 3
+concluídas e fase 4 em curso), 8 (ABI SysV, runtime portável e alvo ELF no CLI,
+após ou em paralelo ao fecho do linker/runtime da 9), 10 (módulos reais,
+independente do backend, pode avançar em paralelo às fases 4 e 5 da 9).
 As ideias 6 e 7 são transversais e avançam à medida que os itens acima entram.
 
 === Ideias deprecadas ===
