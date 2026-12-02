@@ -99,7 +99,7 @@ limites em execução.
      no link PE x64 com runtime; (2) escritor COFF + Generator AsmJit x64;
      (3) paridade com o NASM na suite; (4) ELF/x86 e cross-compile; (5)
      runtime integrado sem TCC.
-   - Progresso: fases 0, 1 e 2 concluídas. O libtcc foi vendorizado em
+   - Progresso: fases 0, 1, 2 e 3 concluídas. O libtcc foi vendorizado em
      third_party/tinycc, o libtcc e ligado ao emux e os assets (headers,
      import libs .def, alloca.S) vivem em libs/tcc junto ao executável. O
      libtcc só lê objetos ELF relocáveis, mesmo com alvo PE; por isso o NASM
@@ -108,20 +108,19 @@ limites em execução.
      A fase 2 acrescenta o AsmJit vendorizado em third_party/asmjit (estático,
      sem JIT/builder/compiler/UJIT/AArch64), o CoffWriter x64 e o
      AsmJitX64Generator, selecionáveis com `--generator asmjit` ou
-     `build.generator`. O NASM continua o default e a suite completa continua
-     verde; o caminho AsmJit cobre inteiros escalares até 64 bits, ponteiros,
-     branches, chamadas, globais, strings, memcpy/memset/memcmp e trap, e passa
-     60/71 testes. Float, fixed, decimal, bigint e inteiros largos (>64 bits)
-     continuam só no NASM até à fase 3. O AsmJit emite COFF x64; a combinação
-     com `--linker tcc` é rejeitada até existir ELF na fase 4. Falta a paridade
-     total com o NASM (fase 3), ELF/x86 e cross-compile (fase 4) e o runtime
-     integrado sem TCC (fase 5).
+     `build.generator`. A fase 3 completa o lowering do AsmJit: floats, ponto
+     fixo, decimal, bigint, inteiros largos (>64 bits), casts/conversões e as
+     rotinas __emux_w* do runtime, e o caminho `--generator asmjit` passa
+     71/71, igual ao NASM. O NASM continua o default. O AsmJit emite COFF x64;
+     a combinação com `--linker tcc` é rejeitada até existir ELF na fase 4.
+     Falta ELF/x86 e cross-compile (fase 4) e o runtime integrado sem TCC
+     (fase 5).
 
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
 8 (ELF), 5 (diagnósticos configuráveis), 9 (generator integrado + linker,
-com as fases 0 e 1 já concluídas).
+com as fases 0 a 3 já concluídas).
 As structs (antiga ideia 3), a conversão struct para buffer (antiga ideia 4), as
 propriedades/atributos uniformes (antiga ideia 1) e o replacement de structs (antiga ideia 2)
 já estão implementadas e documentadas em docs/.

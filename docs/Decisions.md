@@ -1849,3 +1849,29 @@ Validacao:
 - `build/release/emux.exe --test tests -j 4`: 71/71 (NASM).
 - `build/release/emux.exe --generator asmjit --test tests -j 4`: 60/71 (as 11
   falhas continuam a ser wide, float, fixed, decimal e bigint).
+
+=== 2026-12-02: paridade do backend AsmJit com o NASM (fase 3) ===
+
+- O AsmJitX64Generator passou a baixar floats, ponto fixo, decimal, bigint,
+  inteiros largos (>64 bits), casts/conversoes e as comparacoes/unarios que
+  faltavam. Load e store de regioes usam copia de bytes com extensao de sinal;
+  a aritmetica larga usa as rotinas multi-limb; floats e ponto fixo chamam o
+  runtime numerico; conv cobre inteiro<->float, fixed<->float e fixed<->inteiro.
+- As rotinas `__emux_w*` (wcopy, wadd, wsub, wmul, wand, wor, wxor, wneg, wnot,
+  wshl, wshr, wsar, wcmp, wudiv, wurem, wsdiv, wsrem) passaram tambem para o
+  runtime C (`runtime/emux_rt.c`), com a mesma ABI de 4 argumentos. O NASM
+  continua a emitir as suas versoes locais no modulo; como nao sao `global`,
+  nao colidem com as do runtime. Isto evita reimplementar ~700 linhas de
+  assembly no AsmJit e mantem a semantica num unico sitio (divisao por zero e
+  MIN / -1 continuam a terminar em ud2).
+- O preenchimento de extensao de sinal faz-se antes do `wcopy`: ao contrario dos
+  helpers NASM, as funcoes C podem estragar registos caller-saved, pelo que o
+  codigo gerado nao assume que r10/r11 sobrevivem a chamada.
+- Sem mudanca de gramatica Exir, layout do .emo ou ABI gerada; o compiler
+  continua 0.8.0 e o object_format continua 20. O NASM continua o default e o
+  corte para 0.9.0 fica para depois da fase 5.
+
+Validacao:
+- `cmake --preset release` e `cmake --build --preset fast`.
+- `build/release/emux.exe --test tests -j 4`: 71/71 (NASM).
+- `build/release/emux.exe --generator asmjit --test tests -j 4`: 71/71 (AsmJit).

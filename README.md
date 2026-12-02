@@ -64,10 +64,10 @@ copiado para junto do `emux.exe` no build e no pacote de release. Nesta fase
 cobre PE x86_64; o default continua `gcc`.
 
 O generator AsmJit emite código de máquina e escreve o objeto COFF x64 sem
-texto NASM. Nesta fase cobre inteiros escalares até 64 bits, ponteiros,
-branches, chamadas, globais, strings, `memcpy`/`memset`/`memcmp` e `trap`; float,
-fixed, decimal, bigint e inteiros largos (>64 bits) continuam no NASM até à
-fase 3. O AsmJit só emite COFF, pelo que `--linker tcc` ainda é rejeitado com
+texto NASM. O lowering tem paridade com o NASM na suite (71/71): inteiros
+escalares e largos (>64 bits), ponteiros, floats, ponto fixo, decimal, bigint,
+branches, chamadas, globais, strings, `memcpy`/`memset`/`memcmp` e `trap`. O
+AsmJit só emite COFF, pelo que `--linker tcc` ainda é rejeitado com
 `--generator asmjit`.
 
 ### Projetos Multi-Arquivo (`project.json` / `emux.json`)

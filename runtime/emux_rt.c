@@ -389,6 +389,260 @@ static void rt_add_at(uint8_t* x, uint32_t bytes, uint32_t index)
 }
 
 /* ------------------------------------------------------------------------- */
+/* Helpers de inteiros largos chamados pelo backend AsmJit.                   */
+/*                                                                            */
+/* O NASM emite estas rotinas dentro do proprio modulo; aqui ficam no runtime */
+/* para que o AsmJit (que so gera COFF) as possa chamar. A ABI e a mesma:     */
+/*   rcx = destino, rdx = operando esquerdo, r8 = direito, r9d = bytes.       */
+/* As definicoes locais do NASM continuam a ganhar no caminho NASM.           */
+/* ------------------------------------------------------------------------- */
+
+static void rt_fill(uint8_t* d, uint32_t n, uint8_t value)
+{
+    for (uint32_t i = 0; i < n; ++i) d[i] = value;
+}
+
+/* d = s >> count com extensao de sinal. */
+static void rt_sar(uint8_t* d, const uint8_t* s, uint32_t n, uint64_t count)
+{
+    const uint8_t sign = (n != 0 && (s[n - 1] & 0x80u) != 0) ? 0xFFu : 0x00u;
+    const uint64_t total = (uint64_t)n * 8;
+
+    if (count >= total)
+    {
+        rt_fill(d, n, sign);
+        return;
+    }
+
+    const uint32_t byte_shift = (uint32_t)(count >> 3);
+    const uint32_t bit_shift = (uint32_t)(count & 7);
+
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        const uint64_t j = (uint64_t)i + byte_shift;
+        uint32_t value;
+
+        if (j < n)
+        {
+            value = (uint32_t)s[j] >> bit_shift;
+            if (bit_shift != 0)
+            {
+                const uint8_t hi = (j + 1 < n) ? s[j + 1] : sign;
+                value |= (uint32_t)hi << (8 - bit_shift);
+            }
+        }
+        else
+        {
+            value = sign;
+        }
+
+        d[i] = (uint8_t)value;
+    }
+}
+
+/* d = a * b truncado a n bytes (o carry acima de n e descartado). */
+static void rt_mul_trunc(uint8_t* d, const uint8_t* a, const uint8_t* b, uint32_t n)
+{
+    rt_zero(d, n);
+
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        uint32_t carry = 0;
+        const uint32_t ai = a[i];
+
+        for (uint32_t j = 0; i + j < n; ++j)
+        {
+            const uint32_t value = (uint32_t)d[i + j] + ai * (uint32_t)b[j] + carry;
+            d[i + j] = (uint8_t)value;
+            carry = value >> 8;
+        }
+    }
+}
+
+/* q = a / b e, se rem nao for nulo, rem = a % b. Divisor zero trap. */
+static void rt_wide_divmod(
+    uint8_t* q,
+    uint8_t* rem,
+    const uint8_t* a,
+    const uint8_t* b,
+    uint32_t n
+)
+{
+    if (rt_is_zero(b, n))
+    {
+        RT_TRAP();
+    }
+
+    uint8_t rem_buf[n + 1];
+    rt_divmod(q, rem_buf, a, n * 8, b, n);
+
+    if (rem != 0)
+    {
+        rt_copy(rem, rem_buf, n);
+    }
+}
+
+static void rt_wide_abs(uint8_t* d, const uint8_t* s, uint32_t n)
+{
+    rt_copy(d, s, n);
+    if (rt_is_negative(s, n))
+    {
+        rt_neg(d, d, n);
+    }
+}
+
+/* MIN / -1 nao cabe no tipo: trap explicito, como no NASM. */
+static void rt_wide_overflow(const uint8_t* a, const uint8_t* b, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        if (b[i] != 0xFFu) return;
+    }
+
+    if (n == 0 || a[n - 1] != 0x80u) return;
+
+    for (uint32_t i = 0; i + 1 < n; ++i)
+    {
+        if (a[i] != 0) return;
+    }
+
+    RT_TRAP();
+}
+
+int __emux_wcmp(const void* a_ptr, const void* b_ptr, uint32_t bytes, uint32_t sign)
+{
+    (void)sign;
+    return rt_cmp((const uint8_t*)a_ptr, (const uint8_t*)b_ptr, bytes);
+}
+
+void __emux_wcopy(void* d_ptr, const void* s_ptr, uint32_t n)
+{
+    rt_copy((uint8_t*)d_ptr, (const uint8_t*)s_ptr, n);
+}
+
+void __emux_wadd(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    rt_add((uint8_t*)d_ptr, (const uint8_t*)a_ptr, (const uint8_t*)b_ptr, n);
+}
+
+void __emux_wsub(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    rt_sub((uint8_t*)d_ptr, (const uint8_t*)a_ptr, (const uint8_t*)b_ptr, n);
+}
+
+void __emux_wand(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    const uint8_t* b = (const uint8_t*)b_ptr;
+    for (uint32_t i = 0; i < n; ++i) d[i] = (uint8_t)(a[i] & b[i]);
+}
+
+void __emux_wor(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    const uint8_t* b = (const uint8_t*)b_ptr;
+    for (uint32_t i = 0; i < n; ++i) d[i] = (uint8_t)(a[i] | b[i]);
+}
+
+void __emux_wxor(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    const uint8_t* b = (const uint8_t*)b_ptr;
+    for (uint32_t i = 0; i < n; ++i) d[i] = (uint8_t)(a[i] ^ b[i]);
+}
+
+void __emux_wneg(void* d_ptr, const void* a_ptr, uint32_t n)
+{
+    rt_neg((uint8_t*)d_ptr, (const uint8_t*)a_ptr, n);
+}
+
+void __emux_wnot(void* d_ptr, const void* a_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    for (uint32_t i = 0; i < n; ++i) d[i] = (uint8_t)~a[i];
+}
+
+void __emux_wshl(void* d_ptr, const void* a_ptr, uint32_t count, uint32_t n)
+{
+    rt_shl((uint8_t*)d_ptr, (const uint8_t*)a_ptr, n, count);
+}
+
+void __emux_wshr(void* d_ptr, const void* a_ptr, uint32_t count, uint32_t n)
+{
+    (void)rt_shr_sticky((uint8_t*)d_ptr, n, (const uint8_t*)a_ptr, n, count);
+}
+
+void __emux_wsar(void* d_ptr, const void* a_ptr, uint32_t count, uint32_t n)
+{
+    rt_sar((uint8_t*)d_ptr, (const uint8_t*)a_ptr, n, count);
+}
+
+void __emux_wmul(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    rt_mul_trunc((uint8_t*)d_ptr, (const uint8_t*)a_ptr, (const uint8_t*)b_ptr, n);
+}
+
+void __emux_wudiv(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    rt_wide_divmod((uint8_t*)d_ptr, 0, (const uint8_t*)a_ptr, (const uint8_t*)b_ptr, n);
+}
+
+void __emux_wurem(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    rt_wide_divmod(d, d, (const uint8_t*)a_ptr, (const uint8_t*)b_ptr, n);
+}
+
+void __emux_wsdiv(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    const uint8_t* b = (const uint8_t*)b_ptr;
+    const uint32_t size = n != 0 ? n : 1;
+
+    rt_wide_overflow(a, b, n);
+
+    uint8_t a_abs[size];
+    uint8_t b_abs[size];
+    rt_wide_abs(a_abs, a, n);
+    rt_wide_abs(b_abs, b, n);
+
+    rt_wide_divmod(d, 0, a_abs, b_abs, n);
+
+    if (rt_is_negative(a, n) != rt_is_negative(b, n))
+    {
+        rt_neg(d, d, n);
+    }
+}
+
+void __emux_wsrem(void* d_ptr, const void* a_ptr, const void* b_ptr, uint32_t n)
+{
+    uint8_t* d = (uint8_t*)d_ptr;
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    const uint8_t* b = (const uint8_t*)b_ptr;
+    const uint32_t size = n != 0 ? n : 1;
+
+    rt_wide_overflow(a, b, n);
+
+    uint8_t a_abs[size];
+    uint8_t b_abs[size];
+    rt_wide_abs(a_abs, a, n);
+    rt_wide_abs(b_abs, b, n);
+
+    rt_wide_divmod(d, d, a_abs, b_abs, n);
+
+    /* O resto segue o sinal do dividendo, como em C. */
+    if (rt_is_negative(a, n))
+    {
+        rt_neg(d, d, n);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
 /* Floats.                                                                    */
 /* ------------------------------------------------------------------------- */
 
