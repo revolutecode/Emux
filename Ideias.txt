@@ -121,6 +121,18 @@ limites em execução.
      sintática. Reabrir [Nome] em vários ficheiros acumula declarações no mesmo
      módulo; um ficheiro pode continuar a ter várias secções. [Main] continua o
      módulo de entrada e [nome] mantém a sintaxe atual.
+   - Nível estrutural: a secção [Nome] sobe de "atributo especial" (hoje um
+     Scope com AttrSet) para nó próprio da AST (SectionNode/ModuleNode), com
+     identidade, declarações e atributos próprios. O AttrSet deixa de acumular
+     semântica de escopo; a secção passa a ser nó de primeira classe.
+   - O AttrSet evolui para uma classe maior (novo nome a definir, por exemplo
+     AttrList/AttributeSet) com mais funcionalidades: validação por alvo
+     (função, variável, tipo, campo, parâmetro, secção/módulo), valores
+     tipados, normalização e merge determinístico. Pequena quebra de
+     compatibilidade: o atributo [[import(...)]] (import de símbolo/DLL) colide
+     com a keyword import, pelo que é renomeado (por exemplo
+     [[dllimport(...)]] ou [[extern(...)]]), com diagnóstico para o nome antigo
+     e migração documentada.
    - global é a API pública do módulo; local é privado ao módulo (ou variável
      local dentro de uma função). O acesso entre módulos usa nomes qualificados
      Nome::simbolo. Usar um local de outro módulo produz erro explícito de
