@@ -7,7 +7,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ---
 
-## [Por publicar]
+## [0.9.0] - 2026-12-03
 
 ### Adicionado
 - **Cross-compile ELF64 no `BuiltinLinker` (fase 5 da ideia 9)**: adicionados `ElfReader`, opção `--target pe|elf` (`TargetFormat`) e `LinkElf64` no `BuiltinLinker`, permitindo ligar objetos ELF64 (`--generator asmjit` ou `nasm`) num executável `ELF64 ET_EXEC` x86_64 diretamente no Windows com stub `_start`/`emux_entry` (`syscall` `SYS_exit`) sem depender de ferramentas externas.

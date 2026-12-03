@@ -305,17 +305,19 @@ e publica os binários da tag.
 
 ## 8. Estado atual
 
-- Compilador: `0.8.0`. A `0.9.0` será cortada depois da fase 5 da ideia 9
-  (linker TinyCC e generator AsmJit), sem bump intermédio.
+- Compilador: `0.9.0` (corte de 2026-12-03), que fecha as fases 0–5 da ideia
+  9 (pipeline de link, TinyCC, AsmJit x64/x86, objetos ELF e linkers próprios
+  PE/ELF).
 - Formato de objeto: `20` (composição da chave de cache com `linker:` e
   `generator:`; fases 1 e 2 da ideia 9). A gramática da Exir, o layout do
   `.emo` e a ABI gerada não mudaram.
-- Tags publicadas: `v0.2.0` até `v0.8.0`. A `v0.2.1` não tem release: o job de
+- Tags publicadas: `v0.2.0` até `v0.9.0`. A `v0.2.1` não tem release: o job de
   CI ficou preso no configure e não publicou artefactos. A `v0.2.2` contém o
   mesmo código e é a primeira release com binários pré-compilados, conforme a
   regra de release falhada em 5.4.
 - A migração para a Exir v3 em memória entrou no `object_format` `14`; a
   correção de tipos numéricos no builder e a propagação da convenção de
   chamada entraram no `object_format` `15`.
-- Marco `0.8.0`: concluído (structs). As fases 1 e 2 da ideia 9 estão em
-  `[Por publicar]`; as fases 3–5 seguem para a `0.9.0`.
+- Marco `0.9.0`: concluído (fases 0–5 da ideia 9). A ideia 5 (diagnósticos
+  configuráveis e `[[control]]`) foi adiada em 2026-12-03 e continua em
+  `Ideias.txt`.

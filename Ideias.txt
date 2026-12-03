@@ -72,72 +72,15 @@ limites em execução.
    - [ ] Multithreading, mutex e operações atómicas como operações da linguagem.
    - [ ] Metaprogramação genérica ao estilo C++.
 
-8. ABI SysV, runtime portável e alvo ELF no CLI [criada: 2026-11-15 | estado: pendente]
-   O backend e o runtime C ainda assumem Win32/MS-x64 e executável PE.
-   Enquanto a emissão de objetos ELF64 relocáveis avança na ideia 9 (ElfWriter),
-   falta aqui a camada de plataforma/ABI para produzir executáveis ELF reais:
+8. ABI SysV e runtime portável [criada: 2026-11-15 | estado: pendente]
+   A emissão de objetos ELF64 e de um executável ELF64 x86_64 já existe
+   (`--target elf` com o linker próprio, fase 5 da ideia 9). Falta a camada de
+   plataforma/ABI para o código gerado e o runtime correrem fora do modelo
+   Win32/MS-x64:
    - Convenção de chamada SysV (x86_64 primeiro).
    - Runtime C sem pressupostos MS-x64.
-   - Seleção de alvo no CLI.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
-
-9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF [criada: 2026-11-29 | estado: concluída (base)]
-   - Separar o pipeline: o Generator produz apenas objeto relocável (.obj COFF
-     ou .o ELF); uma etapa Linker liga os objetos + runtime e escreve o
-     executável. O NASM continua a coexistir como backend alternativo (CLI e
-     config), sem ser removido agora.
-   - Generator novo baseado em AsmJit (x86/x86_64), sem texto NASM: funções,
-     labels, secções .text/.rdata/.data/.bss e relocações para globais/imports.
-   - Linker baseado em libtcc para o alvo nativo: compila o runtime C em
-     memória e liga os objetos, substituindo gcc/ld em todos os generators. As
-     bibliotecas de runtime/import do GCC (código aberto) são copiadas para
-     libs/<target>/ ao lado do executável, como a std.
-   - LIEF para manipulação de binários: ler/validar COFF/ELF, resolver
-     imports/exports e construir/patchar a imagem PE final.
-   - Restrições conhecidas: o LIEF 2.0 lê COFF mas não escreve objetos COFF, e
-     o Builder ELF não cria objetos relocáveis de raiz; logo, o Generator
-     AsmJit precisa de um escritor COFF/ELF mínimo próprio. O libtcc é
-     single-target por build (PE no Windows, ELF no Linux); cross-compile real
-     (PE e ELF no mesmo emux) usa o linker próprio e, a prazo, o runtime
-     integrado sem TCC, segundo o Zero Runtime Bloat.
-   - Alvos iniciais: PE x86_64 e ELF x86_64; x86 e outros alvos depois.
-     A chave de cache passa a incluir o linker/formato dos objetos.
-   - Fases: (0) etapa Linker com interface própria e gcc por trás; (1) libtcc
-     no link PE x64 com runtime; (2) escritor COFF + Generator AsmJit x64;
-     (3) paridade com o NASM na suite; (4) ELF/x86 e cross-compile; (5)
-     runtime integrado sem TCC.
-   - Progresso: fases 0, 1, 2 e 3 concluídas e fase 4 iniciada. O libtcc foi vendorizado em
-     third_party/tinycc, o libtcc e ligado ao emux e os assets (headers,
-     import libs .def, alloca.S) vivem em libs/tcc junto ao executável. O
-     libtcc só lê objetos ELF relocáveis, mesmo com alvo PE; por isso o NASM
-     passa a emitir elf64 quando o linker é tcc. O runtime é compilado em
-     memória pelo libtcc e o caminho `--linker tcc` passa a suite completa.
-     A fase 2 acrescenta o AsmJit vendorizado em third_party/asmjit (estático,
-     sem JIT/builder/compiler/UJIT/AArch64), o CoffWriter x64 e o
-     AsmJitX64Generator, selecionáveis com `--generator asmjit` ou
-     `build.generator`. A fase 3 completa o lowering do AsmJit: floats, ponto
-     fixo, decimal, bigint, inteiros largos (>64 bits), casts/conversões e as
-     rotinas __emux_w* do runtime, e o caminho `--generator asmjit` passa
-     71/71, igual ao NASM. O NASM continua o default. A fase 4 acrescenta o
-     ElfWriter (ELF64 relocável: .text/.data/.rodata/.bss, symtab/strtab e
-     RELA R_X86_64_64/PC32) e o AsmJit passa a escolher o formato do objeto
-     pelo linker: COFF para gcc, ELF para tcc. As quatro combinações
-     generator/linker passam 71/71 (NASM/AsmJit x gcc/tcc), e o formato é
-     plumbing do IGenerator, não descoberto pelo backend. A fase 4 acrescenta
-     também o `AsmJitX86Generator` (32 bits, `CoffWriter` i386 com relocações
-     `DIR32`/`REL32`, `cdecl`/`stdcall`/`fastcall` e helpers `__emux_udiv64`/
-     `__emux_idiv64` em código de máquina). Falta apenas o cross-compile real
-     para executáveis ELF, que depende do linker/runtime próprios (fase 5);
-     o libtcc continua single-target (PE x64 no Windows). A fase 5 inicia o
-     linker próprio (`BuiltinLinker`, `--linker builtin`) com leitor COFF x64
-     (`CoffReader`), resolução de símbolos/weak/IAT (via `.def`), stub de
-     entrada COFF embutido e runtime numérico `emux_rt.c` pré-compilado no
-     build do compilador (`RuntimeObject.hpp`), passando 71/71 com
-     `--generator asmjit --linker builtin` sem invocar `nasm`, `gcc`, `ld`
-     nem `libtcc` em execução. O `ElfReader` + `LinkElf64` no `BuiltinLinker`
-     (com `--target pe|elf`) completam a base do cross-compile ELF64 na fase 5;
-     a convenção SysV e o runtime numérico em Exir avançam nas ideias 8 e 11.
 
 10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: pendente]
    - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração
@@ -216,8 +159,8 @@ limites em execução.
 
 11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: aprovada]
    - Em vez de manter o runtime numérico em C (`runtime/emux_rt.c`) compilado
-     por `gcc`/`libtcc` ou pré-compilado por alvo (ponte atual da fase 5 da
-     ideia 9), o runtime numérico passa a viver em Exir (escrito em `.ex`
+     por `gcc`/`libtcc` ou pré-compilado por alvo (ponte atual da 0.9.0), o
+     runtime numérico passa a viver em Exir (escrito em `.ex`
      restrito a `u1..u64`/`i1..u64`, ponteiros e buffers), sendo injetado no
      módulo antes do `ExirOptimizer`.
    - Separação nativo vs runtime na Exir: a Exir mantém as operações tipadas
@@ -263,13 +206,12 @@ limites em execução.
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-9 (generator integrado + linker, fases 0 a 4 concluídas e fase 5 em curso),
-11 (runtime numérico em Exir, evolução da fase 5 da 9 após validação), 8 (ABI
-SysV, runtime portável e alvo ELF no CLI, após ou em paralelo ao fecho do
-linker/runtime da 9), 10 (módulos reais, independente do backend, pode avançar
-em paralelo às fases 4 e 5 da 9).
+11 (runtime numérico em Exir), 8 (ABI SysV, runtime portável e alvo ELF no
+CLI), 10 (módulos reais, independente do backend).
 A ideia 5 (diagnósticos configuráveis e [[control]]) fica adiada por decisão de
 2026-12-03; as alterações parciais foram abandonadas.
+A ideia 9 foi concluída na 0.9.0 (fases 0 a 5) e removida; o registo fica em
+docs/Decisions.md.
 As ideias 6 e 7 são transversais e avançam à medida que os itens acima entram.
 
 === Ideias deprecadas ===

@@ -1875,3 +1875,61 @@ Validacao:
 - `cmake --preset release` e `cmake --build --preset fast`.
 - `build/release/emux.exe --test tests -j 4`: 71/71 (NASM).
 - `build/release/emux.exe --generator asmjit --test tests -j 4`: 71/71 (AsmJit).
+=== 2026-12-02: objetos ELF no AsmJit e gerador x86 (fase 4) ===
+
+- ElfWriter (include/Emux/Generator/ElfWriter.hpp, src/Generator/ElfWriter.cpp)
+  escreve objetos ELF64 relocaveis x86_64 com .text, .data, .rodata e .bss,
+  symtab/strtab e relacoes RELA R_X86_64_64 (addend 0) e R_X86_64_PC32
+  (addend -4). Os simbolos locais entram antes dos globais e sh_info marca o
+  primeiro global.
+- O formato do objeto passou a ser plumbing do driver: ObjectFormat
+  (include/Emux/Core/ObjectFormat.hpp), IGenerator::SetObjectFormat e escolha
+  COFF para gcc / ELF para tcc ou --target elf. O backend nao descobre o
+  formato a partir do linker.
+- AsmJitX64Generator escolhe WriteCoffObject ou WriteElfObject. O .bss e
+  sempre SHT_NOBITS, mesmo quando vazio, porque o TinyCC ja cria .bss NOBITS e
+  rejeita uma definicao PROGBITS com o mesmo nome.
+- AsmJitX86Generator (32 bits) emite COFF i386 (CoffMachine::I386, relacoes
+  Direct32/I386Relative32) com cdecl/stdcall/fastcall e helpers
+  __emux_udiv64/__emux_idiv64 em codigo de maquina.
+- Sem mudanca de gramatica Exir, layout do .emo ou ABI gerada; object_format
+  mantem-se 20. O NASM continua o default.
+
+Validacao:
+- 71/71 nas quatro combinacoes NASM/AsmJit x gcc/tcc (tcc com -j 1).
+- tests/smoke.sh verde, incluindo AsmJit com os dois linkers.
+- Objetos AsmJit deterministicos entre builds (SHA256 igual).
+
+=== 2026-12-02: linkers proprios PE/ELF e runtime embutido (fase 5) ===
+
+- BuiltinLinker (--linker builtin) liga objetos COFF x64 e escreve PE32+
+  diretamente: CoffReader, secoes .text/.rdata/.data/.bss/.idata, thunks IAT a
+  partir dos .def, stub emux_entry em COFF e runtime numerico emux_rt.c
+  pre-compilado no build do compilador (RuntimeObject.hpp).
+- O caminho --generator asmjit --linker builtin passa 71/71 sem invocar nasm,
+  gcc, ld ou libtcc em execucao.
+- ElfReader + LinkElf64 no BuiltinLinker e --target pe|elf escrevem um
+  executavel ELF64 ET_EXEC x86_64 no Windows, com stub _start/emux_entry e
+  syscall SYS_exit. O TestRunner ganhou --wsl/--wsl-distro para executar os
+  binarios ELF de teste no Windows Subsystem for Linux.
+- Sem mudanca de contrato Exir/.emo/ABI; object_format mantem-se 20.
+
+Validacao:
+- 71/71 com --generator asmjit --linker builtin.
+- Cross-compile ELF64 validado no WSL.
+
+=== 2026-12-03: corte da 0.9.0 e fecho da ideia 9 ===
+
+- compiler 0.8.0 -> 0.9.0 (minor): novas flags --linker builtin, --target
+  pe|elf, --generator asmjit para x86 e --wsl/--wsl-distro, alem da mudanca de
+  comportamento do pipeline de link.
+- object_format mantem-se 20; nao ha mudanca de gramatica Exir, layout do
+  .emo nem ABI gerada.
+- A ideia 9 (generator cross-compile + linker) foi removida de Ideias.txt com
+  as fases 0 a 5 concluidas. A ideia 5 (diagnosticos configuraveis e
+  [[control]]) foi adiada e as alteracoes parciais abandonadas.
+
+Validacao:
+- cmake --preset release e cmake --build --preset fast.
+- build/release/emux.exe --test tests -j 4: 71/71.
+- tests/smoke.sh e python tools/version.py check.

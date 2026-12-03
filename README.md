@@ -55,20 +55,31 @@ e `sanitize` (ASan/UBSan, Linux). Os build presets fixam `jobs: 4`.
 # Usar o linker TinyCC integrado (objetos ELF; padrão: gcc com objetos COFF)
 ./emux arquivo.ex -o output --linker tcc
 
-# Usar o generator AsmJit (COFF x64 direto; padrão: NASM + assembler externo)
+# Usar o linker próprio PE32+ com runtime embutido (sem gcc/nasm/tcc)
+./emux arquivo.ex -o output --linker builtin
+
+# Cross-compile para um executável ELF64 x86_64 (linker próprio)
+./emux arquivo.ex -o output --linker builtin --target elf
+
+# Usar o generator AsmJit (COFF x64 com gcc, ELF64 com tcc/ELF; padrão: NASM)
 ./emux arquivo.ex -o output --generator asmjit
 ```
 
 O linker TinyCC lê os seus headers, import libs e `alloca.S` de `libs/tcc`,
-copiado para junto do `emux.exe` no build e no pacote de release. Nesta fase
-cobre PE x86_64; o default continua `gcc`.
+copiado para junto do `emux.exe` no build e no pacote de release. Cobre PE
+x86_64; o default continua `gcc`.
 
-O generator AsmJit emite código de máquina e escreve o objeto COFF x64 sem
-texto NASM. O lowering tem paridade com o NASM na suite (71/71): inteiros
-escalares e largos (>64 bits), ponteiros, floats, ponto fixo, decimal, bigint,
-branches, chamadas, globais, strings, `memcpy`/`memset`/`memcmp` e `trap`. O
-AsmJit só emite COFF, pelo que `--linker tcc` ainda é rejeitado com
-`--generator asmjit`.
+O linker `builtin` liga objetos COFF e escreve PE32+ diretamente, com o runtime
+numérico embutido no executável. Com `--target elf` lê objetos ELF64 e escreve
+um executável ELF64 (`ET_EXEC`) x86_64. Nenhum destes caminhos invoca `nasm`,
+`gcc`, `ld` ou `libtcc`.
+
+O generator AsmJit emite código de máquina sem texto NASM. O lowering tem
+paridade com o NASM na suite (71/71): inteiros escalares e largos (>64 bits),
+ponteiros, floats, ponto fixo, decimal, bigint, branches, chamadas, globais,
+strings, `memcpy`/`memset`/`memcmp` e `trap`. O formato do objeto acompanha o
+linker: COFF x64 no caminho `gcc`, ELF64 no caminho `tcc` ou `--target elf`.
+`--arch x86 --generator asmjit` emite COFF i386 para o linker `gcc`.
 
 ### Projetos Multi-Arquivo (`project.json` / `emux.json`)
 
