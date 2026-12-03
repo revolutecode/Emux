@@ -254,7 +254,7 @@ bool IsDecimalLiteralNode(const Node& node)
 }
 
 // Um literal decimal adquire o tipo do contexto (fixed/float). O texto
-// mantem-se inalterado; o builder canoniza-o mais tarde.
+// mantem-se inalterado; o lowering canoniza-o mais tarde.
 bool ResolveDecimalLiteral(Node& node, const Type& target)
 {
     if (!IsDecimalLiteralNode(node))
@@ -3909,7 +3909,7 @@ Type SemanticAnalyzer::AnalyzeFor(
         AnalyzeExpression(*node.Init);
     }
     // A seccao do teste e opcional num 'for': vazia significa loop infinito,
-    // que e precisamente o que o builder emite (so sai por 'break'/'return').
+    // que e precisamente o que o lowering emite (so sai por 'break'/'return').
     if (node.Condition)
     {
         AnalyzeCondition(node.Condition.get(), node.GetLocation());
@@ -4698,7 +4698,7 @@ Type SemanticAnalyzer::AnalyzeExpression(
         case NodeType::Break:
         case NodeType::Continue:
         {
-            // Os alvos vivem na pilha de loops do builder; aqui so se
+            // Os alvos vivem na pilha de loops do lowering; aqui so se
             // garante que o statement esta de facto dentro de um loop.
             if (m_LoopDepth == 0)
             {
@@ -4964,12 +4964,12 @@ void ValidateSemantic(
 namespace
 {
 
-void InitModuleSemantics(std::vector<BuildModule>& modules, std::uint32_t ptrBits)
+void InitModuleSemantics(std::vector<Module>& modules, std::uint32_t ptrBits)
 {
-    for (BuildModule& module : modules)
+    for (Module& module : modules)
     {
         RegisterBuiltinTypes(module.Semantic, ptrBits);
-        for (const auto& [name, scope] : module.Context.Scopes)
+        for (const auto& [name, scope] : module.Frontend.Scopes)
         {
             module.Semantic.Scopes.emplace(name, scope);
         }
@@ -4977,12 +4977,12 @@ void InitModuleSemantics(std::vector<BuildModule>& modules, std::uint32_t ptrBit
 }
 
 void CollectTypesAndScopes(
-    const std::vector<BuildModule>& modules,
+    const std::vector<Module>& modules,
     SemanticContext& projectInterface,
     Diagnostics& diagnostics
 )
 {
-    for (const BuildModule& module : modules)
+    for (const Module& module : modules)
     {
         for (const auto& [name, alias] : module.Semantic.TypeAliases)
         {
@@ -5008,9 +5008,9 @@ void CollectTypesAndScopes(
     }
 }
 
-void DistributeTypesAndScopes(std::vector<BuildModule>& modules, const SemanticContext& projectInterface)
+void DistributeTypesAndScopes(std::vector<Module>& modules, const SemanticContext& projectInterface)
 {
-    for (BuildModule& module : modules)
+    for (Module& module : modules)
     {
         for (const auto& [name, alias] : projectInterface.TypeAliases)
             module.Semantic.TypeAliases.emplace(name, alias);
@@ -5026,7 +5026,7 @@ void DistributeTypesAndScopes(std::vector<BuildModule>& modules, const SemanticC
 }
 
 void CollectModuleExports(
-    const BuildModule& module,
+    const Module& module,
     SemanticContext& projectInterface,
     std::unordered_map<std::string, std::string>& symbolOwner,
     Diagnostics& diagnostics
@@ -5072,9 +5072,9 @@ void CollectModuleExports(
     }
 }
 
-void DistributeExportsToModules(std::vector<BuildModule>& modules, const SemanticContext& projectInterface)
+void DistributeExportsToModules(std::vector<Module>& modules, const SemanticContext& projectInterface)
 {
-    for (BuildModule& module : modules)
+    for (Module& module : modules)
     {
         for (const auto& [name, sig] : projectInterface.Functions)
             module.Semantic.Functions.emplace(name, sig);
@@ -5094,7 +5094,7 @@ void DistributeExportsToModules(std::vector<BuildModule>& modules, const Semanti
 } // namespace
 
 bool SemanticAnalyzer::Analyze(
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     SemanticContext& projectInterface,
     Diagnostics& diagnostics,
     std::uint32_t pointerBits
@@ -5104,10 +5104,10 @@ bool SemanticAnalyzer::Analyze(
 
     std::vector<std::unique_ptr<SemanticAnalyzer>> analyzers;
     analyzers.reserve(modules.size());
-    for (BuildModule& module : modules)
+    for (Module& module : modules)
     {
-        if (module.Context.AST)
-            analyzers.push_back(std::make_unique<SemanticAnalyzer>(*module.Context.AST, module.Semantic, diagnostics, pointerBits));
+        if (module.Frontend.AST)
+            analyzers.push_back(std::make_unique<SemanticAnalyzer>(*module.Frontend.AST, module.Semantic, diagnostics, pointerBits));
     }
 
     for (auto& a : analyzers) a->RegisterTypeAliases();
@@ -5120,12 +5120,12 @@ bool SemanticAnalyzer::Analyze(
     for (auto& a : analyzers) a->RegisterDeclarations();
 
     std::unordered_map<std::string, std::string> symbolOwner;
-    for (const BuildModule& module : modules)
+    for (const Module& module : modules)
         CollectModuleExports(module, projectInterface, symbolOwner, diagnostics);
     DistributeExportsToModules(modules, projectInterface);
 
     for (auto& a : analyzers) a->AnalyzeBodies();
-    for (const BuildModule& module : modules) ValidateModuleCalls(module.Semantic, diagnostics);
+    for (const Module& module : modules) ValidateModuleCalls(module.Semantic, diagnostics);
     ValidateProjectSemantic(projectInterface, diagnostics);
 
     return !diagnostics.HasErrors();

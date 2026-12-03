@@ -5,7 +5,7 @@
 #include <Emux/Core/Config.hpp>
 #include <Emux/Core/LinkerKind.hpp>
 #include <Emux/Core/Subsystem.hpp>
-#include <Emux/Compiler/BuildModule.hpp>
+#include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 
@@ -66,15 +66,15 @@ public:
 
     // Fases modulares sobre a colecao de modulos:
     bool PrepareProject(Config::Project& project, Diagnostics& diagnostics);
-    bool SetupModules(const Config::Project& project, std::vector<BuildModule>& modules, Diagnostics& diagnostics);
-    bool RunFrontend(std::vector<BuildModule>& modules, unsigned jobs, Diagnostics& diagnostics);
-    bool RunSemantic(std::vector<BuildModule>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
-    bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<BuildModule>& modules, BuildLayout& layout, Diagnostics& diagnostics);
-    bool RunLowering(std::vector<BuildModule>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
-    // Etapa dedicada de otimizacao sobre Exir::Module (pos-Lowering, pre-Generator).
-    bool RunExirOptimization(std::vector<BuildModule>& modules, unsigned optLevel);
-    bool RunCodegen(std::vector<BuildModule>& modules, const Config::Project& project, const BuildLayout& layout, unsigned jobs, Diagnostics& diagnostics, std::size_t& compiledCount);
-    bool RunLink(std::vector<BuildModule>& modules, const Config::Project& project, const SemanticContext& projectInterface, const BuildLayout& layout, std::size_t compiledCount, Diagnostics& diagnostics);
+    bool SetupModules(const Config::Project& project, std::vector<Module>& modules, Diagnostics& diagnostics);
+    bool RunFrontend(std::vector<Module>& modules, unsigned jobs, Diagnostics& diagnostics);
+    bool RunSemantic(std::vector<Module>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
+    bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<Module>& modules, BuildLayout& layout, Diagnostics& diagnostics);
+    bool RunLowering(std::vector<Module>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
+    // Etapa dedicada de otimizacao sobre Exir::Ir (pos-Lowering, pre-Generator).
+    bool RunExirOptimization(std::vector<Module>& modules, unsigned optLevel);
+    bool RunCodegen(std::vector<Module>& modules, const Config::Project& project, const BuildLayout& layout, unsigned jobs, Diagnostics& diagnostics, std::size_t& compiledCount);
+    bool RunLink(std::vector<Module>& modules, const Config::Project& project, const SemanticContext& projectInterface, const BuildLayout& layout, std::size_t compiledCount, Diagnostics& diagnostics);
 
     const CompilerDriverOptions& GetOptions() const { return m_Options; }
     void SetOptions(const CompilerDriverOptions& options) { m_Options = options; }

@@ -1,6 +1,6 @@
 #include <Emux/Compiler/Preprocessor/Preprocessor.hpp>
 #include <Emux/CLI/FileReader.hpp>
-#include "Emux/Compiler/CompilerContext.hpp"
+#include "Emux/Compiler/FrontendContext.hpp"
 #include "Emux/Compiler/Diagnostic.hpp"
 #include "Emux/Compiler/Lexer/Lexer.hpp"
 #include "Emux/Compiler/Parser/ExprParser.hpp"
@@ -19,12 +19,12 @@ namespace fs = std::filesystem;
 namespace Emux
 {
 
-Preprocessor::Preprocessor(CompilerContext& context)
+Preprocessor::Preprocessor(FrontendContext& context)
     : m_Context(context), m_Defines(m_LocalDefines), m_FunctionMacros(m_LocalFunctionMacros)
 {
 }
 
-Preprocessor::Preprocessor(CompilerContext& context,
+Preprocessor::Preprocessor(FrontendContext& context,
                            std::unordered_map<std::string, std::vector<Token>>& defines,
                            std::unordered_map<std::string, FunctionMacro>& functionMacros)
     : m_Context(context), m_Defines(defines), m_FunctionMacros(functionMacros)
@@ -733,7 +733,7 @@ void Preprocessor::Process()
 
                 m_Context.Sources[sourceKey] = std::move(file);
 
-                CompilerContext subContext;
+                FrontendContext subContext;
                 subContext.Arguments = m_Context.Arguments;
                 subContext.Project = m_Context.Project;
                 subContext.Sources = m_Context.Sources;

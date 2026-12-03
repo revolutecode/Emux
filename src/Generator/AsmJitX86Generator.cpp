@@ -172,7 +172,7 @@ const char* OpName(Exir::OpCode op)
 // Contexto de emissao
 // ---------------------------------------------------------------------------
 
-struct ModuleNames
+struct IrNames
 {
     std::unordered_map<std::uint32_t, std::string> Globals;
     std::unordered_map<std::uint32_t, std::string> Externals;
@@ -181,14 +181,14 @@ struct ModuleNames
 
 struct Emitter
 {
-    const Exir::Module* Module = nullptr;
+    const Exir::Ir* Ir = nullptr;
     CodeHolder* Code = nullptr;
     x86::Assembler* Asm = nullptr;
     Section* Text = nullptr;
     Section* Data = nullptr;
     Section* RData = nullptr;
     Section* Bss = nullptr;
-    ModuleNames* Names = nullptr;
+    IrNames* Names = nullptr;
 
     std::unordered_map<std::string, Label> Externals;
     std::unordered_set<std::string> DefinedInternal;
@@ -232,8 +232,8 @@ const std::string& GlobalName(const Emitter& e, const Exir::Value& value)
 
 const Exir::Function* FindFunction(const Emitter& e, std::string_view name)
 {
-    if (!e.Module) return nullptr;
-    for (const auto& fn : e.Module->Functions)
+    if (!e.Ir) return nullptr;
+    for (const auto& fn : e.Ir->Functions)
     {
         if (fn && fn->Name == name) return fn.get();
     }
@@ -242,8 +242,8 @@ const Exir::Function* FindFunction(const Emitter& e, std::string_view name)
 
 const Exir::Import* FindImport(const Emitter& e, std::string_view name)
 {
-    if (!e.Module) return nullptr;
-    for (const Exir::Import& imp : e.Module->Imports)
+    if (!e.Ir) return nullptr;
+    for (const Exir::Import& imp : e.Ir->Imports)
     {
         if (imp.Symbol == name) return &imp;
     }
@@ -2172,7 +2172,7 @@ bool WriteCoffI386Object(
 } // namespace
 
 int AsmJitX86Generator::GenerateModule(
-    const Exir::Module& module,
+    const Exir::Ir& module,
     const std::filesystem::path& output
 )
 {
@@ -2203,7 +2203,7 @@ int AsmJitX86Generator::GenerateModule(
             throw std::runtime_error("could not create the AsmJit x86 data sections.");
         }
 
-        ModuleNames names;
+        IrNames names;
         for (const Exir::Global& global : module.Globals)
         {
             names.Globals.emplace(global.Id, global.Name);
@@ -2218,7 +2218,7 @@ int AsmJitX86Generator::GenerateModule(
         }
 
         Emitter emitter;
-        emitter.Module = &module;
+        emitter.Ir = &module;
         emitter.Code = &code;
         emitter.Asm = &assembler;
         emitter.Text = text;

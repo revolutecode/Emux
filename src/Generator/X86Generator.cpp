@@ -1052,7 +1052,7 @@ void X86Generator::EmitMemcmp(std::ostringstream& out, const Exir::Instruction& 
 
     // 'repe cmpsb' deixa em CF a ordem do ultimo par de bytes: CF=1 significa
     // que a esquerda e menor. O empate e 0; o desempate de capacidades entra
-    // no builder por aritmetica, nao aqui.
+    // no lowering por aritmetica, nao aqui.
     out << "    push esi\n";
     out << "    push edi\n";
     LoadPointerInto("esi", inst.Operands[0], out, slots);
@@ -1727,7 +1727,7 @@ std::string X86Generator::CallTarget(const Exir::Instruction& inst, std::uint32_
     if (const Exir::Import* import = FindImport(name))
     {
         // Uma importacao nao traz assinatura: os tamanhos saem dos tipos dos
-        // argumentos do call site, que o builder ja alargou ao parametro.
+        // argumentos do call site, que o lowering ja alargou ao parametro.
         std::vector<std::uint32_t> sizes;
         for (const Exir::Value& argument : inst.Extra->Arguments)
         {

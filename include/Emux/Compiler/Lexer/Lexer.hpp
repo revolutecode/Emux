@@ -2,7 +2,7 @@
 #include <vector>
 #include <cstdint>
 
-#include <Emux/Compiler/CompilerContext.hpp>
+#include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/SourceFile.hpp>
 #include <Emux/Compiler/Token.hpp>
 
@@ -16,7 +16,7 @@ class Lexer
 public:
 
     Lexer(
-        CompilerContext& context,
+        FrontendContext& context,
         const SourceFile& source
     );
 
@@ -42,7 +42,7 @@ private:
 
 private:
 
-    CompilerContext& m_Context;
+    FrontendContext& m_Context;
     const SourceFile& m_Source;
 
     size_t m_Position = 0;

@@ -304,16 +304,16 @@ void Printer::Print(const Function& function, std::ostream& out)
     out << "}\n";
 }
 
-void Printer::Print(const Module& module, std::ostream& out)
+void Printer::Print(const Ir& ir, std::ostream& out)
 {
-    out << "; Module: " << module.Name << " (pointer_bits=" << module.TargetPointerBits << ")\n\n";
+    out << "; Ir: " << ir.Name << " (pointer_bits=" << ir.TargetPointerBits << ")\n\n";
 
-    for (const auto& import : module.Imports)
+    for (const auto& import : ir.Imports)
     {
         out << "import " << import.Name << " = \"" << import.Symbol << "\"\n";
     }
 
-    for (const auto& global : module.Globals)
+    for (const auto& global : ir.Globals)
     {
         out << (global.IsConst ? "const " : "global ")
             << "@global_" << global.Id << " (" << global.Name << ") : "
@@ -325,18 +325,18 @@ void Printer::Print(const Module& module, std::ostream& out)
         out << '\n';
     }
 
-    for (const auto& external : module.ExternalFunctions)
+    for (const auto& external : ir.ExternalFunctions)
     {
         out << "extern " << external << '\n';
     }
 
-    if (!module.Globals.empty() || !module.Imports.empty() ||
-        !module.ExternalFunctions.empty())
+    if (!ir.Globals.empty() || !ir.Imports.empty() ||
+        !ir.ExternalFunctions.empty())
     {
         out << '\n';
     }
 
-    for (const auto& function : module.Functions)
+    for (const auto& function : ir.Functions)
     {
         if (function)
         {
@@ -346,10 +346,10 @@ void Printer::Print(const Module& module, std::ostream& out)
     }
 }
 
-std::string Printer::ToString(const Module& module)
+std::string Printer::ToString(const Ir& ir)
 {
     std::ostringstream ss;
-    Print(module, ss);
+    Print(ir, ss);
     return ss.str();
 }
 

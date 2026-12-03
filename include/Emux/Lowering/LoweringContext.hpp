@@ -6,7 +6,6 @@
 #include "Emux/Exir/Exir.hpp"
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,13 +16,46 @@
 namespace Emux
 {
 
-class IRContext
+class LoweringContext
 {
 public:
     std::uint32_t pointerBits = 64;
 
-    // Modulo Exir sob construcao
-    std::unique_ptr<Exir::Module> CurrentModule;
+    // IR do Module sob construcao. O Lowering escreve diretamente no
+    // Module::Ir, sem uma copia intermedia.
+    Exir::Ir* CurrentModule = nullptr;
+
+    // Prepara o contexto para construir a IR de um modulo, limpando todo o
+    // estado de modulo e de funcao antes de o Lowering comecar.
+    void Begin(Exir::Ir& ir, std::uint32_t bits)
+    {
+        CurrentModule = &ir;
+        pointerBits = bits;
+        CurrentFunction = nullptr;
+        CurrentBlock = nullptr;
+        tempCounter = 0;
+        blockCounter = 0;
+        localCounter = 0;
+        globalCounter = 0;
+        currentLocation = SourceLocation{};
+        currentLocation.Line = 0;
+        currentLocation.Column = 0;
+        loopStack.clear();
+        funcName.clear();
+        funcRet = Type{};
+        globalTypes = nullptr;
+        functionSignatures.clear();
+        localSlotIds.clear();
+        localTypes.clear();
+        globalIds.clear();
+        externGlobalIds.clear();
+        externalGlobalIdSet.clear();
+        externGlobalCounter = 0;
+        calledFunctions.clear();
+        importSymbols.clear();
+        stringLabels.clear();
+        wideConstantIds.clear();
+    }
 
     // Funcao e bloco basico atuais
     Exir::Function* CurrentFunction = nullptr;
@@ -77,7 +109,7 @@ public:
     std::unordered_set<std::uint32_t> externalGlobalIdSet;
     std::uint32_t externGlobalCounter = 0;
 
-    // Simbolos de chamada que o builder viu. No fim do modulo, os que nao
+    // Simbolos de chamada que o lowering viu. No fim do modulo, os que nao
     // foram definidos aqui nem sao imports tornam-se ExternalFunctions.
     std::unordered_set<std::string> calledFunctions;
 

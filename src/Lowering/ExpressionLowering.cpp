@@ -1,4 +1,4 @@
-#include "Emux/Builder/IRExpressionBuilder.hpp"
+#include "Emux/Lowering/ExpressionLowering.hpp"
 #include "Emux/Compiler/AST/BinaryNode.hpp"
 #include "Emux/Compiler/AST/CastNode.hpp"
 #include "Emux/Compiler/AST/FunctionCallNode.hpp"
@@ -16,7 +16,7 @@
 namespace Emux
 {
 
-namespace IRExpressionBuilder
+namespace ExpressionLowering
 {
 
 namespace
@@ -56,7 +56,7 @@ bool NeedsWidthMask(const Type& type)
     return repr.Bits != 8 && repr.Bits != 16 && repr.Bits != 32 && repr.Bits != 64;
 }
 
-ExprResult Normalize(const ExprResult& value, const Type& type, IRContext& ctx)
+ExprResult Normalize(const ExprResult& value, const Type& type, LoweringContext& ctx)
 {
     if (value.Val.Kind == Exir::ValueKind::Constant || !NeedsWidthMask(type))
     {
@@ -149,7 +149,7 @@ BigInt NumericValueOf(std::uint64_t imm, const Type& type)
 // Valor constante canonico de um tipo numerico. Abaixo de 64 bits e um
 // imediato; acima, a representacao em bytes vive na .rdata e chega ao codigo
 // por addr+load, porque nenhum operando guarda 128 bits.
-static ExprResult MaterializeConstant(const BigInt& stored, const Type& type, IRContext& ctx)
+static ExprResult MaterializeConstant(const BigInt& stored, const Type& type, LoweringContext& ctx)
 {
     const Type repr = type.Representation();
     const bool signedLike = IsSignedLike(repr);
@@ -195,7 +195,7 @@ static ExprResult MaterializeConstant(const BigInt& stored, const Type& type, IR
     return ExprResult{ Exir::Value::MakeTemp(valId, type), false };
 }
 
-ExprResult MakeNumericConstant(const BigInt& value, const Type& type, IRContext& ctx)
+ExprResult MakeNumericConstant(const BigInt& value, const Type& type, LoweringContext& ctx)
 {
     const Type repr = type.Representation();
 
@@ -218,7 +218,7 @@ ExprResult MakeNumericConstant(
     const BigInt& numerator,
     const BigInt& denominator,
     const Type& type,
-    IRContext& ctx
+    LoweringContext& ctx
 )
 {
     const Type repr = type.Representation();
@@ -239,7 +239,7 @@ ExprResult MakeNumericConstant(
     return MaterializeConstant(divided ? divided->first : BigInt(0), type, ctx);
 }
 
-ExprResult EmitBinaryInst(Exir::OpCode op, const ExprResult& left, const ExprResult& right, const Type& resultTy, IRContext& ctx)
+ExprResult EmitBinaryInst(Exir::OpCode op, const ExprResult& left, const ExprResult& right, const Type& resultTy, LoweringContext& ctx)
 {
     const std::uint32_t dstId = ctx.NewTempId();
     Exir::Instruction inst;
@@ -257,7 +257,7 @@ ExprResult EmitBinaryInst(Exir::OpCode op, const ExprResult& left, const ExprRes
 namespace
 {
 
-ExprResult EmitUnaryInst(Exir::OpCode op, const ExprResult& operand, const Type& resultTy, IRContext& ctx)
+ExprResult EmitUnaryInst(Exir::OpCode op, const ExprResult& operand, const Type& resultTy, LoweringContext& ctx)
 {
     const std::uint32_t dstId = ctx.NewTempId();
     Exir::Instruction inst;
@@ -273,7 +273,7 @@ ExprResult EmitUnaryInst(Exir::OpCode op, const ExprResult& operand, const Type&
 
 // O decaimento de um bloco e um unico 'addr' tipado como u8*, quer a regiao
 // viva num slot da frame quer numa seccao de dados estatica.
-Exir::Value DecayBuffer(const VariableCallNode& varCall, IRContext& ctx)
+Exir::Value DecayBuffer(const VariableCallNode& varCall, LoweringContext& ctx)
 {
     const Type ptrTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
     const std::string name = varCall.Name.Text;
@@ -332,7 +332,7 @@ Exir::OpCode MapBinaryOp(BinaryOperation operation, const Type& type)
     return Exir::OpCode::Add;
 }
 
-ExprResult Coerce(const ExprResult& value, const Type& target, IRContext& ctx)
+ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& ctx)
 {
     if (value.Val.Ty == target)
     {
@@ -439,7 +439,7 @@ ExprResult EmitGep(
     const ExprResult& index,
     std::uint32_t elementSize,
     const Type& resultType,
-    IRContext& ctx,
+    LoweringContext& ctx,
     bool subtract
 )
 {
@@ -500,7 +500,7 @@ bool TieSatisfies(BinaryOperation operation, int tie)
 // restantes operadores os bytes comuns mandam e so um empate faz valer o
 // desempate estatico. Como a memcmp so conhece os bytes comuns, o desempate
 // entra por arimetica: sign(2*cmp + tie) nao altera o sinal de cmp.
-ExprResult BuildBufferComparison(BinaryNode& node, IRContext& ctx)
+ExprResult LowerBufferComparison(BinaryNode& node, LoweringContext& ctx)
 {
     Node& lhs = *node.Children[0];
     Node& rhs = *node.Children[1];
@@ -581,7 +581,7 @@ bool IsBlockComparison(BinaryNode& node)
 
 } // namespace
 
-ExprResult BuildBinary(BinaryNode& node, IRContext& ctx)
+ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
 {
     Node& leftNode = *node.Children[0];
     Node& rightNode = *node.Children[1];
@@ -788,7 +788,7 @@ ExprResult BuildBinary(BinaryNode& node, IRContext& ctx)
 
     if (IsBlockComparison(node))
     {
-        return BuildBufferComparison(node, ctx);
+        return LowerBufferComparison(node, ctx);
     }
 
     ExprResult left = GetValue(leftNode, ctx);
@@ -849,7 +849,7 @@ ExprResult BuildBinary(BinaryNode& node, IRContext& ctx)
     return EmitBinaryInst(op, left, right, resultType, ctx);
 }
 
-ExprResult BuildUnary(UnaryNode& node, IRContext& ctx)
+ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
 {
     Node& childNode = *node.Children[0];
 
@@ -947,7 +947,7 @@ ExprResult BuildUnary(UnaryNode& node, IRContext& ctx)
     return EmitUnaryInst(op, child, child.Val.Ty, ctx);
 }
 
-ExprResult BuildFunctionCall(FunctionCallNode& node, IRContext& ctx)
+ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
 {
     const bool structRet = IsStructValue(node.EvaluatedType);
     const Type retCarrier = StructCarrier(ctx.pointerBits);
@@ -957,7 +957,7 @@ ExprResult BuildFunctionCall(FunctionCallNode& node, IRContext& ctx)
     // mesmo 'conv' em vez de cada um inventar a sua.
     const FunctionSignature* signature = nullptr;
     for (const std::string& key :
-         { node.Name.Text, IRContext::ReplaceDoublePoints(node.Name.Text) })
+         { node.Name.Text, LoweringContext::ReplaceDoublePoints(node.Name.Text) })
     {
         if (auto it = ctx.functionSignatures.find(key); it != ctx.functionSignatures.end())
         {
@@ -1004,7 +1004,7 @@ ExprResult BuildFunctionCall(FunctionCallNode& node, IRContext& ctx)
     inst.ResultTy = structRet ? retCarrier : node.EvaluatedType;
     inst.DstId = dstId;
 
-    std::string callee = IRContext::ReplaceDoublePoints(node.Name.Text);
+    std::string callee = LoweringContext::ReplaceDoublePoints(node.Name.Text);
     if (auto it = ctx.importSymbols.find(node.Name.Text); it != ctx.importSymbols.end())
     {
         callee = it->second;
@@ -1047,7 +1047,7 @@ ExprResult BuildFunctionCall(FunctionCallNode& node, IRContext& ctx)
     return ExprResult{ Exir::Value::MakeTemp(dstId, node.EvaluatedType), false };
 }
 
-ExprResult LoadStructCarrier(const Exir::Value& addr, const Type& structType, IRContext& ctx)
+ExprResult LoadStructCarrier(const Exir::Value& addr, const Type& structType, LoweringContext& ctx)
 {
     const Type carrier = Type::MakeUnsigned(structType.GetByteSize() * 8);
     const std::uint32_t valId = ctx.NewTempId();
@@ -1060,7 +1060,7 @@ ExprResult LoadStructCarrier(const Exir::Value& addr, const Type& structType, IR
     return ExprResult{ Exir::Value::MakeTemp(valId, carrier), false };
 }
 
-ExprResult GetValue(Node& node, IRContext& ctx)
+ExprResult GetValue(Node& node, LoweringContext& ctx)
 {
     // A analise ja dobrou esta expressao com precisao arbitraria (FoldConstant
     // e os inicializadores de [[const]]). Emitir o valor dispensa descer aos
@@ -1190,13 +1190,13 @@ ExprResult GetValue(Node& node, IRContext& ctx)
         }
 
         case NodeType::Binary:
-            return BuildBinary(static_cast<BinaryNode&>(node), ctx);
+            return LowerBinary(static_cast<BinaryNode&>(node), ctx);
 
         case NodeType::Unary:
-            return BuildUnary(static_cast<UnaryNode&>(node), ctx);
+            return LowerUnary(static_cast<UnaryNode&>(node), ctx);
 
         case NodeType::FunctionCall:
-            return BuildFunctionCall(static_cast<FunctionCallNode&>(node), ctx);
+            return LowerFunctionCall(static_cast<FunctionCallNode&>(node), ctx);
 
         case NodeType::Cast:
         {
@@ -1311,7 +1311,7 @@ ExprResult GetValue(Node& node, IRContext& ctx)
     }
 }
 
-ExprResult GetAddress(Node& node, IRContext& ctx)
+ExprResult GetAddress(Node& node, LoweringContext& ctx)
 {
     if (node.GetType() == NodeType::VariableCall)
     {
@@ -1382,6 +1382,6 @@ ExprResult GetAddress(Node& node, IRContext& ctx)
     return GetValue(node, ctx);
 }
 
-} // namespace IRExpressionBuilder
+} // namespace ExpressionLowering
 
 } // namespace Emux

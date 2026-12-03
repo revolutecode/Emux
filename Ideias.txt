@@ -137,8 +137,8 @@ limites em execução.
    - Representação explícita de módulo no pipeline (nome, ficheiros, imports,
      símbolos/tipos públicos e privados, externos necessários, dependências e
      interface hash), com IDs/tipos estruturados em vez de strings soltas,
-     mantendo CompilerContext, SemanticContext, Lowering, Exir, cache e
-     geradores coerentes.
+     mantendo FrontendContext, SemanticContext, Module, Lowering, Exir, cache
+     e geradores coerentes.
    - Cache incremental: interface pública separada do corpo privado. Mudar só o
      corpo não invalida consumidores; mudar a interface invalida os módulos
      dependentes. Expor API segura para invalidar por interface e reaproveitar

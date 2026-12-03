@@ -39,10 +39,10 @@ public:
     // Expressao do alvo (lvalue): VariableCallNode, IndexNode,
     // MemberAccessNode ou UnaryNode(Deref). Esta sempre definida. As flags
     // IsDereference/IsIndexed/IsMember foram removidas: a forma do alvo diz
-    // tudo o que a analise semantica e o builder precisam.
+    // tudo o que a analise semantica e o lowering precisam.
     //
     // Atribuicao composta (x += y, p -= n, ...): Children[0] guarda apenas o
-    // lado direito; o valor atual do alvo e lido e combinado no builder.
+    // lado direito; o valor atual do alvo e lido e combinado no lowering.
     // ++ e -- reutilizam isto com Add/Sub e o literal 1.
     std::optional<BinaryOperation> CompoundOp;
 

@@ -1,7 +1,7 @@
 #include <Emux/Test/TestRunner.hpp>
 
 #include <Emux/Compiler/CompilerDriver.hpp>
-#include <Emux/Compiler/CompilerContext.hpp>
+#include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/CLI/FileReader.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
 #include <Emux/Compiler/Preprocessor/Preprocessor.hpp>
@@ -579,12 +579,12 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
             : item.directive.archs.front();
         const unsigned ptrBits = PointerBits(arch);
 
-        std::vector<BuildModule> modules(1);
-        BuildModule& mod = modules[0];
+        std::vector<Module> modules(1);
+        Module& mod = modules[0];
         mod.Path = item.path;
         mod.Key = item.path.string();
         mod.Name = item.path.stem().string();
-        CompilerContext& context = mod.Context;
+        FrontendContext& context = mod.Frontend;
         context.Project.arch = arch;
         context.Project.include = CompilerDriver::DefaultIncludeDirectories(
             item.path.parent_path(),

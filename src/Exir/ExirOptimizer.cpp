@@ -1,5 +1,5 @@
 #include "Emux/Exir/ExirOptimizer.hpp"
-#include "Emux/Compiler/BuildModule.hpp"
+#include "Emux/Compiler/Module.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
 
 #include <algorithm>
@@ -915,18 +915,18 @@ bool IsEntryFunctionName(const std::string& name)
     return name == "main_Start" || name == "main__Start" || name == "Start" || name == "_Start";
 }
 
-void PruneDeadFunctions(Module& module)
+void PruneDeadFunctions(Ir& ir)
 {
     std::unordered_map<std::string, Function*> funcsByName;
-    for (auto& fn : module.Functions)
+    for (auto& fn : ir.Functions)
         if (fn) funcsByName[fn->Name] = fn.get();
 
     std::unordered_set<std::string> exportAliases;
-    for (const Export& ex : module.Exports) exportAliases.insert(ex.Name);
+    for (const Export& ex : ir.Exports) exportAliases.insert(ex.Name);
 
     std::unordered_set<Function*> live;
     std::queue<Function*> work;
-    for (auto& fn : module.Functions)
+    for (auto& fn : ir.Functions)
     {
         if (!fn) continue;
         if (fn->IsExported || IsEntryFunctionName(fn->Name) || exportAliases.contains(fn->Name))
@@ -951,17 +951,17 @@ void PruneDeadFunctions(Module& module)
         }
     }
 
-    module.Functions.erase(
-        std::remove_if(module.Functions.begin(), module.Functions.end(),
+    ir.Functions.erase(
+        std::remove_if(ir.Functions.begin(), ir.Functions.end(),
             [&](const std::unique_ptr<Function>& fn) { return !live.contains(fn.get()); }),
-        module.Functions.end()
+        ir.Functions.end()
     );
 }
 
-void PruneUnusedImportsAndExterns(Module& module)
+void PruneUnusedImportsAndExterns(Ir& ir)
 {
     std::unordered_set<std::string> called;
-    for (const auto& fn : module.Functions)
+    for (const auto& fn : ir.Functions)
     {
         if (!fn) continue;
         for (const auto& block : fn->Blocks)
@@ -973,52 +973,52 @@ void PruneUnusedImportsAndExterns(Module& module)
         }
     }
 
-    module.Imports.erase(
-        std::remove_if(module.Imports.begin(), module.Imports.end(),
+    ir.Imports.erase(
+        std::remove_if(ir.Imports.begin(), ir.Imports.end(),
             [&](const Import& imp) { return !called.contains(imp.Symbol) && !called.contains(imp.Name); }),
-        module.Imports.end()
+        ir.Imports.end()
     );
-    module.ExternalFunctions.erase(
-        std::remove_if(module.ExternalFunctions.begin(), module.ExternalFunctions.end(),
+    ir.ExternalFunctions.erase(
+        std::remove_if(ir.ExternalFunctions.begin(), ir.ExternalFunctions.end(),
             [&](const std::string& sym) { return !called.contains(sym); }),
-        module.ExternalFunctions.end()
+        ir.ExternalFunctions.end()
     );
 }
 
 } // namespace
 
-void ExirOptimizer::Optimize(Module& module, int optLevel)
+void ExirOptimizer::Optimize(Ir& ir, int optLevel)
 {
     if (optLevel <= 0) return;
 
     std::unordered_map<std::string, Function*> funcsByName;
-    for (auto& fn : module.Functions)
+    for (auto& fn : ir.Functions)
         if (fn) funcsByName[fn->Name] = fn.get();
 
-    for (auto& fn : module.Functions)
+    for (auto& fn : ir.Functions)
     {
         if (!fn) continue;
         OptimizeFunction(*fn);
         for (int inlineRound = 0; inlineRound < 2; ++inlineRound)
         {
-            if (!InlineCallsInFunction(*fn, funcsByName, module.TargetPointerBits)) break;
+            if (!InlineCallsInFunction(*fn, funcsByName, ir.TargetPointerBits)) break;
             OptimizeFunction(*fn);
         }
     }
 
-    PruneDeadFunctions(module);
-    PruneUnusedImportsAndExterns(module);
+    PruneDeadFunctions(ir);
+    PruneUnusedImportsAndExterns(ir);
 }
 
-void ExirOptimizer::Optimize(std::vector<Emux::BuildModule>& modules, int optLevel)
+void ExirOptimizer::Optimize(std::vector<Emux::Module>& modules, int optLevel)
 {
     if (optLevel <= 0) return;
 
-    for (Emux::BuildModule& module : modules)
+    for (Emux::Module& module : modules)
     {
-        if (module.FromCache || !module.ExirModule) continue;
-        Optimize(*module.ExirModule, optLevel);
-        module.Ir = Printer::ToString(*module.ExirModule);
+        if (module.FromCache) continue;
+        Optimize(module.Ir, optLevel);
+        module.IrText = Printer::ToString(module.Ir);
     }
 }
 

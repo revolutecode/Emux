@@ -16,7 +16,7 @@
 namespace Emux
 {
 
-class CompilerContext
+class FrontendContext
 {
 
 public:

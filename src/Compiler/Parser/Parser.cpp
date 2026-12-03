@@ -67,7 +67,7 @@ bool IsAssignToken(TokenType type)
 } // namespace
 
 Parser::Parser(
-    CompilerContext& context
+    FrontendContext& context
 ):
     m_Context(context)
 {
@@ -2529,7 +2529,7 @@ void Parser::ParseStatement(Node& node)
             const SourceLocation loc = Current().Location;
             Advance();
 
-            // Nenhum no filho: o alvo sai da pilha de loops do builder. O
+            // Nenhum no filho: o alvo sai da pilha de loops do lowering. O
             // EndStatement aceita o ';' opcional e queixa-se do resto.
             NodePtr target = isBreak
                 ? NodePtr(std::make_unique<BreakNode>(loc))

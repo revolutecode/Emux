@@ -1,5 +1,5 @@
-#include "Emux/Builder/Lowering.hpp"
-#include "Emux/Builder/IRExpressionBuilder.hpp"
+#include "Emux/Lowering/Lowering.hpp"
+#include "Emux/Lowering/ExpressionLowering.hpp"
 #include "Emux/Core/Parallel.hpp"
 #include "Emux/Compiler/AST/AssignmentNode.hpp"
 #include "Emux/Compiler/AST/ControlFlowNodes.hpp"
@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <stdexcept>
 #include <unordered_set>
 
 namespace Emux
@@ -113,7 +114,7 @@ std::vector<std::uint8_t> ConstInitialBytes(
 // O endereco de um slot da frame ou de uma regiao estatica. Um bloco e
 // apontado como u8*, porque a regiao nao e um valor com a forma do tipo.
 Exir::Value EmitAddress(
-    IRContext& ctx,
+    LoweringContext& ctx,
     const Exir::Value& target,
     const Type& pointee)
 {
@@ -135,7 +136,7 @@ Exir::Value EmitAddress(
 // Copia e escrita de bytes de uma regiao: os operandos sao ponteiros ja
 // materializados e a contagem e um imediato de compile-time.
 void EmitBlockCopy(
-    IRContext& ctx,
+    LoweringContext& ctx,
     const Exir::Value& dst,
     const Exir::Value& src,
     std::uint32_t bytes)
@@ -148,7 +149,7 @@ void EmitBlockCopy(
     ctx.Emit(std::move(inst));
 }
 
-void EmitBlockZero(IRContext& ctx, const Exir::Value& dst, std::uint32_t bytes)
+void EmitBlockZero(LoweringContext& ctx, const Exir::Value& dst, std::uint32_t bytes)
 {
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Memset;
@@ -164,7 +165,7 @@ void EmitBlockZero(IRContext& ctx, const Exir::Value& dst, std::uint32_t bytes)
 // struct inicializado por copia de outra struct compativel usa memcpy. Os
 // offsets/tipos vem anotados pela analise semantica, sem aceder ao registo.
 void EmitAggregateInit(
-    IRContext& ctx,
+    LoweringContext& ctx,
     const Exir::Value& base,
     AggregateNode& node)
 {
@@ -184,9 +185,9 @@ void EmitAggregateInit(
         if (offset != 0)
         {
             // O offset de campo ja esta em bytes.
-            fieldAddr = IRExpressionBuilder::EmitGep(
-                IRExpressionBuilder::ExprResult{ base, false },
-                IRExpressionBuilder::ExprResult{ Exir::Value::MakeConstant(offset, addrType), false },
+            fieldAddr = ExpressionLowering::EmitGep(
+                ExpressionLowering::ExprResult{ base, false },
+                ExpressionLowering::ExprResult{ Exir::Value::MakeConstant(offset, addrType), false },
                 1,
                 fieldPtrTy,
                 ctx
@@ -201,7 +202,7 @@ void EmitAggregateInit(
 
         if (fieldTy.IsBuffer())
         {
-            auto src = IRExpressionBuilder::GetValue(element, ctx);
+            auto src = ExpressionLowering::GetValue(element, ctx);
             const std::uint32_t bytes = element.EvaluatedType.IsBuffer()
                 ? std::min(fieldTy.GetByteSize(), element.EvaluatedType.GetByteSize())
                 : fieldTy.GetByteSize();
@@ -209,8 +210,8 @@ void EmitAggregateInit(
             continue;
         }
 
-        auto val = IRExpressionBuilder::Coerce(
-            IRExpressionBuilder::GetValue(element, ctx), fieldTy, ctx);
+        auto val = ExpressionLowering::Coerce(
+            ExpressionLowering::GetValue(element, ctx), fieldTy, ctx);
 
         Exir::Instruction storeInst;
         storeInst.Op = Exir::OpCode::Store;
@@ -250,80 +251,79 @@ bool NeedsValueConversion(const Type& from, const Type& to)
 } // namespace
 
 Lowering::Lowering()
-    : m_Context(std::make_unique<IRContext>())
+    : m_Context(std::make_unique<LoweringContext>())
 {
 }
 
 Lowering::~Lowering() = default;
 
-std::unique_ptr<Exir::Module> Lowering::LowerModule(
-    const Program& program,
-    const std::unordered_map<std::string, Type>* globalVariables,
-    const std::unordered_map<std::string, ImportInfo>* imports,
-    const std::unordered_map<std::string, FunctionSignature>* functions,
-    std::uint32_t pointerBits)
+void Lowering::Lower(Module& module, std::uint32_t pointerBits)
 {
-    m_Context->CurrentModule = std::make_unique<Exir::Module>();
-    m_Context->CurrentModule->TargetPointerBits = pointerBits;
-    m_Context->pointerBits = pointerBits;
-    m_Context->globalTypes = globalVariables;
+    if (!module.Frontend.AST)
+    {
+        throw std::runtime_error("Module '" + module.Name + "' has no AST.");
+    }
 
-    // A assinatura de cada funcao fica visivel ao builder das chamadas para
+    module.Ir = Exir::Ir{};
+    module.Ir.Name = module.Name;
+    module.Ir.TargetPointerBits = pointerBits;
+    module.IrText.clear();
+
+    m_Context->Begin(module.Ir, pointerBits);
+    m_Context->globalTypes = &module.Semantic.Variables;
+
+    // A assinatura de cada funcao fica visivel ao lowering das chamadas para
     // que a conversao de argumentos seja IR explicita e nao uma invencao do
     // backend. Indexa-se pela forma escrita e pela forma IR do nome.
-    if (functions)
+    for (const auto& [name, signature] : module.Semantic.Functions)
     {
-        for (const auto& [name, signature] : *functions)
+        m_Context->functionSignatures[name] = &signature;
+        m_Context->functionSignatures[LoweringContext::ReplaceDoublePoints(name)] = &signature;
+        const std::size_t lastColon = name.rfind("::");
+        if (lastColon != std::string::npos)
         {
-            m_Context->functionSignatures[name] = &signature;
-            m_Context->functionSignatures[IRContext::ReplaceDoublePoints(name)] = &signature;
-            const std::size_t lastColon = name.rfind("::");
-            if (lastColon != std::string::npos)
-            {
-                m_Context->functionSignatures[name.substr(lastColon + 2)] = &signature;
-            }
+            m_Context->functionSignatures[name.substr(lastColon + 2)] = &signature;
         }
     }
 
     // Registra os imports que restaram depois da poda feita pelo ExirOptimizer.
     // A chamada resolve-se para o simbolo nativo, por isso o mapeamento cobre
     // o nome IR, o nome escrito e o proprio simbolo.
-    if (imports)
+    for (const auto& [name, info] : module.Semantic.Imports)
     {
-        for (const auto& [name, info] : *imports)
-        {
-            Exir::Import imp;
-            imp.Name = IRContext::ReplaceDoublePoints(name);
-            imp.Symbol = info.Symbol;
-            imp.Convention = info.CallingConvention;
+        Exir::Import imp;
+        imp.Name = LoweringContext::ReplaceDoublePoints(name);
+        imp.Symbol = info.Symbol;
+        imp.Convention = info.CallingConvention;
 
-            m_Context->importSymbols[name] = info.Symbol;
-            m_Context->importSymbols[imp.Name] = info.Symbol;
-            m_Context->importSymbols[info.Symbol] = info.Symbol;
+        m_Context->importSymbols[name] = info.Symbol;
+        m_Context->importSymbols[imp.Name] = info.Symbol;
+        m_Context->importSymbols[info.Symbol] = info.Symbol;
 
-            m_Context->CurrentModule->Imports.push_back(std::move(imp));
-        }
+        m_Context->CurrentModule->Imports.push_back(std::move(imp));
     }
 
-    // Registra globais do AST
+    const Program& program = *module.Frontend.AST;
+
+    // Registra globais do AST.
     for (const auto& node : program.Children)
     {
         if (node->GetType() == NodeType::Declaration)
         {
-            BuildDeclaration(static_cast<const DeclarationNode&>(*node));
+            LowerDeclaration(static_cast<const DeclarationNode&>(*node));
         }
         else if (node->GetType() == NodeType::Enum)
         {
-            BuildEnum(static_cast<const EnumNode&>(*node));
+            LowerEnum(static_cast<const EnumNode&>(*node));
         }
     }
 
-    // Constrói funções
+    // Constroi as funcoes.
     for (const auto& node : program.Children)
     {
         if (node->GetType() == NodeType::Function)
         {
-            BuildFunction(static_cast<const FunctionNode&>(*node));
+            LowerFunction(static_cast<const FunctionNode&>(*node));
         }
     }
 
@@ -359,36 +359,18 @@ std::unique_ptr<Exir::Module> Lowering::LowerModule(
         externalFunctions.end());
     m_Context->CurrentModule->ExternalFunctions = std::move(externalFunctions);
 
-    return std::move(m_Context->CurrentModule);
+    module.IrText = Exir::Printer::ToString(module.Ir);
 }
 
-std::string Lowering::LowerToText(
-    const Program& program,
-    const std::unordered_map<std::string, Type>* globalVariables,
-    const std::unordered_map<std::string, ImportInfo>* imports,
-    const std::unordered_map<std::string, FunctionSignature>* functions,
-    std::uint32_t pointerBits)
-{
-    auto mod = LowerModule(program, globalVariables, imports, functions, pointerBits);
-    return Exir::Printer::ToString(*mod);
-}
-
-static std::string LowerSingleModule(BuildModule& module, std::uint32_t pointerBits)
+static std::string LowerSingleModule(Module& module, std::uint32_t pointerBits)
 {
     if (module.FromCache) return {};
-    if (!module.Context.AST) return "Module '" + module.Name + "' has no AST.";
+    if (!module.Frontend.AST) return "Module '" + module.Name + "' has no AST.";
 
     try
     {
         Lowering lowering;
-        module.ExirModule = lowering.LowerModule(
-            *module.Context.AST,
-            &module.Semantic.Variables,
-            &module.Semantic.Imports,
-            &module.Semantic.Functions,
-            pointerBits
-        );
-        module.Ir = Exir::Printer::ToString(*module.ExirModule);
+        lowering.Lower(module, pointerBits);
         return {};
     }
     catch (const std::exception& e)
@@ -397,8 +379,8 @@ static std::string LowerSingleModule(BuildModule& module, std::uint32_t pointerB
     }
 }
 
-bool Lowering::Lower(
-    std::vector<BuildModule>& modules,
+bool Lowering::LowerAll(
+    std::vector<Module>& modules,
     std::uint32_t pointerBits,
     unsigned jobs,
     Diagnostics& diagnostics
@@ -418,7 +400,7 @@ bool Lowering::Lower(
     return !diagnostics.HasErrors();
 }
 
-void Lowering::BuildDeclaration(const DeclarationNode& node)
+void Lowering::LowerDeclaration(const DeclarationNode& node)
 {
     if (node.Storage == StorageClass::Local)
     {
@@ -463,7 +445,7 @@ void Lowering::BuildDeclaration(const DeclarationNode& node)
                 return;
             }
 
-            auto src = IRExpressionBuilder::GetValue(*init, *m_Context);
+            auto src = ExpressionLowering::GetValue(*init, *m_Context);
             std::uint32_t bytes = capacity;
 
             if (init->GetType() == NodeType::Literal)
@@ -489,10 +471,10 @@ void Lowering::BuildDeclaration(const DeclarationNode& node)
         // Sem inicializador o slot tambem recebe zero: um 'local' nao e lido
         // antes de escrito, mas a frame partilha espaco com os temporarios.
         auto val = init
-            ? IRExpressionBuilder::Coerce(
-                  IRExpressionBuilder::GetValue(*init, *m_Context),
+            ? ExpressionLowering::Coerce(
+                  ExpressionLowering::GetValue(*init, *m_Context),
                   node.EvaluatedType, *m_Context)
-            : IRExpressionBuilder::ExprResult{
+            : ExpressionLowering::ExprResult{
                   Exir::Value::MakeConstant(0, node.EvaluatedType), false };
 
         Exir::Instruction storeInst;
@@ -506,7 +488,7 @@ void Lowering::BuildDeclaration(const DeclarationNode& node)
 
     Exir::Global g;
     g.Id = m_Context->globalCounter++;
-    g.Name = IRContext::ReplaceDoublePoints(node.Name.Text);
+    g.Name = LoweringContext::ReplaceDoublePoints(node.Name.Text);
     g.Ty = node.EvaluatedType;
     g.IsConst = node.Attrs.Has(AttrId::Const);
     g.IsExported = node.IsExported;
@@ -534,7 +516,7 @@ void Lowering::BuildDeclaration(const DeclarationNode& node)
     m_Context->CurrentModule->Globals.push_back(std::move(g));
 }
 
-void Lowering::BuildEnum(const EnumNode& node)
+void Lowering::LowerEnum(const EnumNode& node)
 {
     // Elementos escalares dobram para a tabela de constantes e nao ocupam
     // memoria; os blocos b precisam de uma regiao, logo viram globais const.
@@ -545,7 +527,7 @@ void Lowering::BuildEnum(const EnumNode& node)
             continue;
         }
 
-        const std::string irName = IRContext::ReplaceDoublePoints(elem.Key);
+        const std::string irName = LoweringContext::ReplaceDoublePoints(elem.Key);
 
         if (elem.EvaluatedType.IsBuffer())
         {
@@ -569,12 +551,12 @@ void Lowering::BuildEnum(const EnumNode& node)
             continue;
         }
 
-        // Elementos escalares ja chegam ao builder com FoldedValue preenchido
+        // Elementos escalares ja chegam ao lowering com FoldedValue preenchido
         // pela semantica; nao ha tabela paralela de constantes no IR.
     }
 }
 
-void Lowering::BuildFunction(const FunctionNode& node)
+void Lowering::LowerFunction(const FunctionNode& node)
 {
     // Se a função for importada, ela não tem corpo — é um símbolo nativo externo
     if (node.Attrs.Has(AttrId::Import))
@@ -589,11 +571,11 @@ void Lowering::BuildFunction(const FunctionNode& node)
     m_Context->SetLocation(node.GetLocation());
 
     auto func = std::make_unique<Exir::Function>();
-    func->Name = IRContext::ReplaceDoublePoints(node.Name.Text);
+    func->Name = LoweringContext::ReplaceDoublePoints(node.Name.Text);
     // Struct por valor: a assinatura ABI usa o carrier inteiro da palavra
     // nativa; o tipo nominal fica so na semantica e no acesso a campo.
-    func->ReturnType = IRExpressionBuilder::IsStructValue(node.EvaluatedType)
-        ? IRExpressionBuilder::StructCarrier(m_Context->pointerBits)
+    func->ReturnType = ExpressionLowering::IsStructValue(node.EvaluatedType)
+        ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
         : node.EvaluatedType;
     func->IsExported = node.IsExported;
     func->NoInline = node.Attrs.Has(AttrId::NoInline);
@@ -651,8 +633,8 @@ void Lowering::BuildFunction(const FunctionNode& node)
         // O slot do parametro struct e a regiao (tamanho da palavra, para o
         // carrier caber); o tipo nominal fica em localTypes para o acesso a
         // campo. O prologo do gerador guarda o registo de argumento neste slot.
-        const Type abiTy = IRExpressionBuilder::IsStructValue(param.EvaluatedType)
-            ? IRExpressionBuilder::StructCarrier(m_Context->pointerBits)
+        const Type abiTy = ExpressionLowering::IsStructValue(param.EvaluatedType)
+            ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
             : param.EvaluatedType;
 
         Exir::LocalSlot slot;
@@ -672,7 +654,7 @@ void Lowering::BuildFunction(const FunctionNode& node)
     m_Context->SetInsertPoint(entryBb);
 
     // Constrói statements
-    BuildStatements(node.Children);
+    LowerStatements(node.Children);
 
     // Se o bloco atual não tem terminador (ex: void sem ret explícito)
     if (m_Context->CurrentBlock && !m_Context->CurrentBlock->Terminator.IsTerminator())
@@ -685,7 +667,7 @@ void Lowering::BuildFunction(const FunctionNode& node)
     m_Context->CurrentModule->Functions.push_back(std::move(func));
 }
 
-void Lowering::BuildStatements(const std::vector<NodePtr>& statements)
+void Lowering::LowerStatements(const std::vector<NodePtr>& statements)
 {
     for (const auto& stmt : statements)
     {
@@ -696,81 +678,81 @@ void Lowering::BuildStatements(const std::vector<NodePtr>& statements)
         switch (stmt->GetType())
         {
             case NodeType::Return:
-                BuildReturn(static_cast<const ReturnNode&>(*stmt));
+                LowerReturn(static_cast<const ReturnNode&>(*stmt));
                 break;
             case NodeType::Declaration:
-                BuildDeclaration(static_cast<const DeclarationNode&>(*stmt));
+                LowerDeclaration(static_cast<const DeclarationNode&>(*stmt));
                 break;
             case NodeType::Assign:
-                BuildAssignment(static_cast<const AssignmentNode&>(*stmt));
+                LowerAssignment(static_cast<const AssignmentNode&>(*stmt));
                 break;
             case NodeType::If:
-                BuildIf(static_cast<const IfNode&>(*stmt));
+                LowerIf(static_cast<const IfNode&>(*stmt));
                 break;
             case NodeType::While:
-                BuildWhile(static_cast<const WhileNode&>(*stmt));
+                LowerWhile(static_cast<const WhileNode&>(*stmt));
                 break;
             case NodeType::For:
-                BuildFor(static_cast<const ForNode&>(*stmt));
+                LowerFor(static_cast<const ForNode&>(*stmt));
                 break;
             case NodeType::Break:
             case NodeType::Continue:
-                BuildBreakContinue(*stmt);
+                LowerBreakContinue(*stmt);
                 break;
             case NodeType::Block:
-                BuildStatements(static_cast<const BlockNode&>(*stmt).Statements);
+                LowerStatements(static_cast<const BlockNode&>(*stmt).Statements);
                 break;
             default:
-                BuildExpression(*stmt);
+                LowerExpression(*stmt);
                 break;
         }
     }
 }
 
-// A declaracao local foi absorvida por BuildDeclaration (StorageClass::Local).
+// A declaracao local foi absorvida por LowerDeclaration (StorageClass::Local).
 
 namespace
 {
 
 // 'alvo op= rhs' = 'alvo = alvo op rhs'. Os dois lados sao normalizados para o
 // tipo do alvo e o deslocamento de 'p += n' e escalado por sizeof(pointee).
-IRExpressionBuilder::ExprResult ApplyCompound(
-    const IRExpressionBuilder::ExprResult& current,
-    const IRExpressionBuilder::ExprResult& rhs,
+ExpressionLowering::ExprResult ApplyCompound(
+    const ExpressionLowering::ExprResult& current,
+    const ExpressionLowering::ExprResult& rhs,
     BinaryOperation operation,
     const Type& type,
-    IRContext& ctx
+    LoweringContext& ctx
 )
 {
-    IRExpressionBuilder::ExprResult value = rhs;
+    ExpressionLowering::ExprResult value = rhs;
 
     if ((operation == BinaryOperation::Add || operation == BinaryOperation::Sub) &&
         type.IsPointer())
     {
         // 'p += n' e 'p -= n' sao 'gep' com o sinal aplicado ao indice; a
         // subtracao recua sem materializar um 'sub' de ponteiros.
-        const IRExpressionBuilder::ExprResult left =
-            IRExpressionBuilder::Coerce(current, type, ctx);
-        return IRExpressionBuilder::EmitGep(
+        const ExpressionLowering::ExprResult left =
+            ExpressionLowering::Coerce(current, type, ctx);
+        return ExpressionLowering::EmitGep(
             left,
             value,
-            IRExpressionBuilder::PointerElementSize(type),
+            ExpressionLowering::PointerElementSize(type),
             type,
             ctx,
             operation == BinaryOperation::Sub);
     }
 
-    const IRExpressionBuilder::ExprResult left = IRExpressionBuilder::Coerce(current, type, ctx);
-    value = IRExpressionBuilder::Coerce(value, type, ctx);
+    const ExpressionLowering::ExprResult left = ExpressionLowering::Coerce(current, type, ctx);
+    value = ExpressionLowering::Coerce(value, type, ctx);
 
-    return IRExpressionBuilder::EmitBinaryInst(
-        IRExpressionBuilder::MapBinaryOp(operation, type), left, value, type, ctx
+    return ExpressionLowering::EmitBinaryInst(
+        ExpressionLowering::MapBinaryOp(operation, type), left, value, type, ctx
     );
 }
 
 } // namespace
 
-void Lowering::BuildAssignment(const AssignmentNode& node)
+void Lowering::LowerAssignment(const AssignmentNode& node)
 {
     if (node.Children.empty() || !node.Children[0]) return;
 
@@ -801,12 +783,12 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
 
         // Um bloco ja decai para o endereco do primeiro byte em contexto de
         // valor; um ponteiro T* e lido e o indice escala por sizeof(T).
-        IRExpressionBuilder::ExprResult baseVal =
-            IRExpressionBuilder::GetValue(*indexNode.Children[0], *m_Context);
+        ExpressionLowering::ExprResult baseVal =
+            ExpressionLowering::GetValue(*indexNode.Children[0], *m_Context);
 
-        auto idxVal = IRExpressionBuilder::GetValue(*indexNode.Children[1], *m_Context);
+        auto idxVal = ExpressionLowering::GetValue(*indexNode.Children[1], *m_Context);
 
-        idxVal = IRExpressionBuilder::Coerce(idxVal, addrType, *m_Context);
+        idxVal = ExpressionLowering::Coerce(idxVal, addrType, *m_Context);
 
         elemType = indexNode.EvaluatedType;
         if (!elemType.IsValid())
@@ -814,7 +796,7 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
             elemType = Type::MakeUnsigned(8);
         }
 
-        addr = IRExpressionBuilder::EmitGep(
+        addr = ExpressionLowering::EmitGep(
             baseVal,
             idxVal,
             elemType.GetByteSize(),
@@ -827,14 +809,14 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
     else if (isDereference)
     {
         auto& unary = static_cast<const UnaryNode&>(*node.Target);
-        addr = IRExpressionBuilder::GetValue(*unary.Children[0], *m_Context).Val;
+        addr = ExpressionLowering::GetValue(*unary.Children[0], *m_Context).Val;
         elemType = node.EvaluatedType;
         coerceValue = true;
     }
     // Atribuição a campo: s.field = val (o endereco ja inclui o offset)
     else if (targetKind == NodeType::MemberAccess)
     {
-        addr = IRExpressionBuilder::GetAddress(*node.Target, *m_Context).Val;
+        addr = ExpressionLowering::GetAddress(*node.Target, *m_Context).Val;
         elemType = node.Target->EvaluatedType;
         if (!elemType.IsValid())
         {
@@ -904,7 +886,7 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
         return;
     }
 
-    auto val = IRExpressionBuilder::GetValue(*node.Children[0], *m_Context);
+    auto val = ExpressionLowering::GetValue(*node.Children[0], *m_Context);
 
     // Atribuicao de bloco: o destino e uma regiao, por isso copiam-se bytes
     // da fonte em vez de armazenar um valor no endereco.
@@ -950,7 +932,7 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
         m_Context->Emit(std::move(loadInst));
 
         val = ApplyCompound(
-            IRExpressionBuilder::ExprResult{ Exir::Value::MakeTemp(currentId, elemType), false },
+            ExpressionLowering::ExprResult{ Exir::Value::MakeTemp(currentId, elemType), false },
             val,
             *node.CompoundOp,
             elemType,
@@ -959,7 +941,7 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
     }
     else if (coerceValue || NeedsValueConversion(val.Val.Ty, elemType))
     {
-        val = IRExpressionBuilder::Coerce(val, elemType, *m_Context);
+        val = ExpressionLowering::Coerce(val, elemType, *m_Context);
     }
 
     Exir::Instruction storeInst;
@@ -970,20 +952,20 @@ void Lowering::BuildAssignment(const AssignmentNode& node)
     m_Context->Emit(std::move(storeInst));
 }
 
-void Lowering::BuildReturn(const ReturnNode& node)
+void Lowering::LowerReturn(const ReturnNode& node)
 {
     Exir::Instruction retInst;
     retInst.Op = Exir::OpCode::Ret;
 
     if (!node.Children.empty() && node.Children[0])
     {
-        auto val = IRExpressionBuilder::GetValue(*node.Children[0], *m_Context);
+        auto val = ExpressionLowering::GetValue(*node.Children[0], *m_Context);
 
         // Struct por valor: GetValue devolve o endereco da regiao; le os bytes
         // crus como carrier inteiro e retorna-os no registo de retorno.
-        if (IRExpressionBuilder::IsStructValue(node.Children[0]->EvaluatedType))
+        if (ExpressionLowering::IsStructValue(node.Children[0]->EvaluatedType))
         {
-            val = IRExpressionBuilder::LoadStructCarrier(
+            val = ExpressionLowering::LoadStructCarrier(
                 val.Val, node.Children[0]->EvaluatedType, *m_Context);
         }
 
@@ -994,9 +976,9 @@ void Lowering::BuildReturn(const ReturnNode& node)
     m_Context->Emit(std::move(retInst));
 }
 
-void Lowering::BuildIf(const IfNode& node)
+void Lowering::LowerIf(const IfNode& node)
 {
-    auto cond = IRExpressionBuilder::GetValue(*node.Condition, *m_Context);
+    auto cond = ExpressionLowering::GetValue(*node.Condition, *m_Context);
 
     Exir::BasicBlock* thenBb = m_Context->CreateBlock("if.then");
     Exir::BasicBlock* elseBb = node.Else ? m_Context->CreateBlock("if.else") : nullptr;
@@ -1014,7 +996,7 @@ void Lowering::BuildIf(const IfNode& node)
     m_Context->SetInsertPoint(thenBb);
     if (node.Then)
     {
-        BuildStatements(static_cast<const BlockNode&>(*node.Then).Statements);
+        LowerStatements(static_cast<const BlockNode&>(*node.Then).Statements);
     }
     if (m_Context->CurrentBlock && !m_Context->CurrentBlock->Terminator.IsTerminator())
     {
@@ -1030,7 +1012,7 @@ void Lowering::BuildIf(const IfNode& node)
         m_Context->SetInsertPoint(elseBb);
         if (node.Else)
         {
-            BuildStatements(static_cast<const BlockNode&>(*node.Else).Statements);
+            LowerStatements(static_cast<const BlockNode&>(*node.Else).Statements);
         }
         if (m_Context->CurrentBlock && !m_Context->CurrentBlock->Terminator.IsTerminator())
         {
@@ -1044,7 +1026,7 @@ void Lowering::BuildIf(const IfNode& node)
     m_Context->SetInsertPoint(mergeBb);
 }
 
-void Lowering::BuildWhile(const WhileNode& node)
+void Lowering::LowerWhile(const WhileNode& node)
 {
     Exir::BasicBlock* condBb = m_Context->CreateBlock("while.cond");
     Exir::BasicBlock* bodyBb = m_Context->CreateBlock("while.body");
@@ -1058,7 +1040,7 @@ void Lowering::BuildWhile(const WhileNode& node)
 
     // Cond
     m_Context->SetInsertPoint(condBb);
-    auto cond = IRExpressionBuilder::GetValue(*node.Condition, *m_Context);
+    auto cond = ExpressionLowering::GetValue(*node.Condition, *m_Context);
     Exir::Instruction cbrInst;
     cbrInst.Op = Exir::OpCode::CBr;
     cbrInst.Operands[0] = cond.Val;
@@ -1071,7 +1053,7 @@ void Lowering::BuildWhile(const WhileNode& node)
     m_Context->SetInsertPoint(bodyBb);
     if (node.Body)
     {
-        BuildStatements(static_cast<const BlockNode&>(*node.Body).Statements);
+        LowerStatements(static_cast<const BlockNode&>(*node.Body).Statements);
     }
     if (m_Context->CurrentBlock && !m_Context->CurrentBlock->Terminator.IsTerminator())
     {
@@ -1085,13 +1067,13 @@ void Lowering::BuildWhile(const WhileNode& node)
     m_Context->SetInsertPoint(exitBb);
 }
 
-void Lowering::BuildFor(const ForNode& node)
+void Lowering::LowerFor(const ForNode& node)
 {
     if (node.Init)
     {
         std::vector<NodePtr> initStmts;
         initStmts.push_back(NodePtr(const_cast<Node*>(node.Init.get())));
-        BuildStatements(initStmts);
+        LowerStatements(initStmts);
         initStmts[0].release();
     }
 
@@ -1109,7 +1091,7 @@ void Lowering::BuildFor(const ForNode& node)
     m_Context->SetInsertPoint(condBb);
     if (node.Condition)
     {
-        auto cond = IRExpressionBuilder::GetValue(*node.Condition, *m_Context);
+        auto cond = ExpressionLowering::GetValue(*node.Condition, *m_Context);
         Exir::Instruction cbrInst;
         cbrInst.Op = Exir::OpCode::CBr;
         cbrInst.Operands[0] = cond.Val;
@@ -1130,7 +1112,7 @@ void Lowering::BuildFor(const ForNode& node)
     m_Context->SetInsertPoint(bodyBb);
     if (node.Body)
     {
-        BuildStatements(static_cast<const BlockNode&>(*node.Body).Statements);
+        LowerStatements(static_cast<const BlockNode&>(*node.Body).Statements);
     }
     if (m_Context->CurrentBlock && !m_Context->CurrentBlock->Terminator.IsTerminator())
     {
@@ -1147,7 +1129,7 @@ void Lowering::BuildFor(const ForNode& node)
     {
         std::vector<NodePtr> stepStmts;
         stepStmts.push_back(NodePtr(const_cast<Node*>(node.Step.get())));
-        BuildStatements(stepStmts);
+        LowerStatements(stepStmts);
         stepStmts[0].release();
     }
     Exir::Instruction brCond;
@@ -1158,12 +1140,12 @@ void Lowering::BuildFor(const ForNode& node)
     m_Context->SetInsertPoint(exitBb);
 }
 
-void Lowering::BuildBreakContinue(const Node& node)
+void Lowering::LowerBreakContinue(const Node& node)
 {
-    // O alvo nao vive no no, vive na pilha de loops do builder: 'break' salta
+    // O alvo nao vive no no, vive na pilha de loops do lowering: 'break' salta
     // para a saida do loop mais interno, 'continue' para o passo (for) ou para
     // a reavaliacao da condicao (while).
-    const IRContext::LoopTargets* loop = m_Context->InnerLoop();
+    const LoweringContext::LoopTargets* loop = m_Context->InnerLoop();
     if (!loop)
     {
         return;
@@ -1186,9 +1168,9 @@ void Lowering::BuildBreakContinue(const Node& node)
     m_Context->SetInsertPoint(m_Context->CreateBlock("dead"));
 }
 
-void Lowering::BuildExpression(Node& node)
+void Lowering::LowerExpression(Node& node)
 {
-    IRExpressionBuilder::GetValue(node, *m_Context);
+    ExpressionLowering::GetValue(node, *m_Context);
 }
 
 } // namespace Emux

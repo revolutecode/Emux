@@ -99,12 +99,12 @@ public:
     explicit NasmGeneratorBase(Architecture arch);
     ~NasmGeneratorBase() override = default;
 
-    int GenerateModule(const Exir::Module& module, const std::filesystem::path& output) override;
+    int GenerateModule(const Exir::Ir& module, const std::filesystem::path& output) override;
     int Generate(std::string_view code, const std::filesystem::path& output) override;
 
     void SetOptLevel(unsigned level) override { m_OptLevel = level; }
 
-    virtual std::string TranslateModule(const Exir::Module& module);
+    virtual std::string TranslateModule(const Exir::Ir& module);
 
 protected:
     virtual void EmitFunction(std::ostringstream& text, const Exir::Function& function) = 0;
@@ -124,7 +124,7 @@ protected:
     Architecture m_Arch;
     std::uint32_t m_PointerBits;
     unsigned m_OptLevel = 0;
-    const Exir::Module* m_CurrentModule = nullptr;
+    const Exir::Ir* m_CurrentModule = nullptr;
     const Exir::Function* m_CurrentFunction = nullptr;
 
 private:

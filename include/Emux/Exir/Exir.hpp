@@ -259,7 +259,9 @@ struct Export
     std::string Alias;
 };
 
-struct Module
+// Representacao Exir de um modulo. O Module (Emux::Module) e a unidade de
+// compilacao; esta estrutura e apenas a IR que o Lowering produz para ele.
+struct Ir
 {
     std::string Name;
     std::uint32_t TargetPointerBits = 64;
@@ -270,7 +272,7 @@ struct Module
     // reserva de memoria pertence ao ficheiro que os declara.
     std::vector<Global> ExternalGlobals;
     // Funcoes chamadas mas nao definidas neste modulo (outro ficheiro do
-    // projecto). O builder descobre-as; o gerador apenas as formata no bloco
+    // projecto). O Lowering descobre-as; o gerador apenas as formata no bloco
     // 'extern' da arquitetura alvo.
     std::vector<std::string> ExternalFunctions;
     std::vector<Export> Exports;

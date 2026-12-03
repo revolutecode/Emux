@@ -1933,3 +1933,32 @@ Validacao:
 - cmake --preset release e cmake --build --preset fast.
 - build/release/emux.exe --test tests -j 4: 71/71.
 - tests/smoke.sh e python tools/version.py check.
+
+=== 2026-12-03: remodelacao de Module e limpeza do legado IRBuilder ===
+
+Objetivo: uma unica classe Module como unidade de compilacao e nomes coerentes
+com o pipeline atual, preparando a ideia 10 (modulos reais) sem a implementar.
+
+- BuildModule passa a Emux::Module (include/Emux/Compiler/Module.hpp) e agrega
+  FrontendContext, SemanticContext, Exir::Ir, IrText, objeto, hashes, caminhos
+  e FromCache. A IR vive por valor em Module::Ir; deixou de existir o
+  unique_ptr ExirModule.
+- CompilerContext passa a FrontendContext (fontes, tokens, AST, escopos e
+  diagnosticos do ficheiro).
+- Exir::Module passa a Exir::Ir. O nome Module fica reservado para a unidade
+  de compilacao; a IR e apenas o produto do Lowering.
+- A pasta Builder/ passa a Lowering/. IRContext -> LoweringContext,
+  IRExpressionBuilder -> ExpressionLowering e os Build* internos do lowering
+  passam a Lower*. O AsmJit x86 deixa de ter um campo Module a apontar para a
+  IR (passa a Ir/IrNames).
+- Lowering::Lower(Module&) escreve diretamente em module.Ir e module.IrText;
+  Lowering::LowerAll substitui o antigo Lower(vector<...>). O driver, o
+  ExirOptimizer, o TestRunner e os geradores consomem module.Ir por referencia.
+
+Sem mudanca de gramatica Exir, layout do .emo, ABI gerada ou object_format
+(mantem-se 20). Nao e a implementacao da ideia 10.
+
+Validacao:
+- cmake --preset release e cmake --build --preset fast.
+- build/release/emux.exe --test tests -j 4: 71/71.
+- tests/smoke.sh build/release/emux.exe: verde.

@@ -1,6 +1,6 @@
 #include "Emux/Compiler/CompilerDriver.hpp"
 
-#include "Emux/Builder/Lowering.hpp"
+#include "Emux/Lowering/Lowering.hpp"
 #include "Emux/Compiler/Preprocessor/Preprocessor.hpp"
 #include "Emux/Core/Abi.hpp"
 #include "Emux/Core/Arch.hpp"
@@ -27,7 +27,7 @@
 #include "Emux/Utilities/Hash.hpp"
 
 #include <Emux/CLI/FileReader.hpp>
-#include <Emux/Compiler/CompilerContext.hpp>
+#include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
@@ -210,7 +210,7 @@ bool MergeDependentProject(
     return true;
 }
 
-void RunSingleModuleFrontend(BuildModule& module)
+void RunSingleModuleFrontend(Module& module)
 {
     try
     {
@@ -218,25 +218,25 @@ void RunSingleModuleFrontend(BuildModule& module)
         module.SourceHash = Hash::Hex(file.GetContent());
 
         const std::string sourceKey = file.GetName();
-        module.Context.Sources[sourceKey] = std::move(file);
+        module.Frontend.Sources[sourceKey] = std::move(file);
 
-        Lexer lexer(module.Context, module.Context.Sources[sourceKey]);
+        Lexer lexer(module.Frontend, module.Frontend.Sources[sourceKey]);
         lexer.Tokenize();
 
-        if (!module.Context.Diagnostics.HasErrors())
+        if (!module.Frontend.Diagnostics.HasErrors())
         {
-            Preprocessor preprocessor(module.Context);
+            Preprocessor preprocessor(module.Frontend);
             preprocessor.Process();
         }
-        if (!module.Context.Diagnostics.HasErrors())
+        if (!module.Frontend.Diagnostics.HasErrors())
         {
-            Parser parser(module.Context);
+            Parser parser(module.Frontend);
             parser.Parse();
         }
     }
     catch (const std::exception& e)
     {
-        module.Context.Diagnostics.Add(DiagnosticLevel::Fatal, SourceLocation{}, e.what());
+        module.Frontend.Diagnostics.Add(DiagnosticLevel::Fatal, SourceLocation{}, e.what());
     }
 }
 
@@ -296,9 +296,9 @@ std::string ComputeInterfaceHash(const SemanticContext& projectInterface)
     return hasher.Hex();
 }
 
-void PopulateModuleCacheMetadata(BuildModule& module, const BuildLayout& layout)
+void PopulateModuleCacheMetadata(Module& module, const BuildLayout& layout)
 {
-    std::vector<std::string> deps(module.Context.IncludedFiles.begin(), module.Context.IncludedFiles.end());
+    std::vector<std::string> deps(module.Frontend.IncludedFiles.begin(), module.Frontend.IncludedFiles.end());
     std::sort(deps.begin(), deps.end());
 
     Hash::Hasher depsHasher;
@@ -324,10 +324,8 @@ void PopulateModuleCacheMetadata(BuildModule& module, const BuildLayout& layout)
     module.LogPath += ".log";
 }
 
-std::string CodegenSingleModule(BuildModule& module, const Config::Project& project, const std::string& archName)
+std::string CodegenSingleModule(Module& module, const Config::Project& project, const std::string& archName)
 {
-    if (!module.ExirModule) return "Module '" + module.Name + "' has no Exir module.";
-
     const ObjectFormat objectFormat =
         (project.linker == LinkerKind::Tcc || project.target == TargetFormat::Elf)
             ? ObjectFormat::Elf
@@ -357,19 +355,19 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
         module.LogPath = module.ObjPath;
         module.LogPath += ".log";
 
-        if (generator->GenerateModule(*module.ExirModule, module.ObjPath) != 0)
+        if (generator->GenerateModule(module.Ir, module.ObjPath) != 0)
             return "Could not generate object for module '" + module.Name + "' (see " + module.LogPath.string() + ").";
 
         if (!ReadBinaryFile(module.ObjPath, module.Object))
             return "Could not read object produced for module '" + module.Name + "'.";
 
-        ObjectInfo info{ module.Key, archName, module.CacheKey, module.Ir, module.Object };
+        ObjectInfo info{ module.Key, archName, module.CacheKey, module.IrText, module.Object };
         std::string error;
         if (!WriteObject(module.EmoPath, info, error)) return error;
         return {};
     }
 
-    if (generator->GenerateModule(*module.ExirModule, module.AsmPath) != 0)
+    if (generator->GenerateModule(module.Ir, module.AsmPath) != 0)
         return "Could not generate assembly for module '" + module.Name + "'.";
 
     if (NasmToolchain::Assemble(
@@ -385,7 +383,7 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
     if (!ReadBinaryFile(module.ObjPath, module.Object))
         return "Could not read object produced for module '" + module.Name + "'.";
 
-    ObjectInfo info{ module.Key, archName, module.CacheKey, module.Ir, module.Object };
+    ObjectInfo info{ module.Key, archName, module.CacheKey, module.IrText, module.Object };
     std::string error;
     if (!WriteObject(module.EmoPath, info, error)) return error;
     return {};
@@ -429,7 +427,7 @@ std::optional<std::string> ResolveEntrySymbol(
 
 void WriteDebugExirSidecar(
     const fs::path& base,
-    const std::vector<BuildModule>& modules,
+    const std::vector<Module>& modules,
     const std::string& suffix = ".exir"
 )
 {
@@ -438,10 +436,10 @@ void WriteDebugExirSidecar(
     std::ofstream exir(exirPath, std::ios::trunc);
     if (!exir) return;
 
-    for (const BuildModule& module : modules)
+    for (const Module& module : modules)
     {
-        exir << "; module " << module.Key << '\n' << module.Ir;
-        if (module.Ir.empty() || module.Ir.back() != '\n') exir << '\n';
+        exir << "; module " << module.Key << '\n' << module.IrText;
+        if (module.IrText.empty() || module.IrText.back() != '\n') exir << '\n';
     }
 }
 
@@ -459,17 +457,17 @@ void DumpAstNode(std::ostream& out, const Node& node, int indent)
     }
 }
 
-void DumpAstSidecar(const fs::path& base, const std::vector<BuildModule>& modules)
+void DumpAstSidecar(const fs::path& base, const std::vector<Module>& modules)
 {
     fs::path astPath = base;
     astPath += ".ast";
     std::ofstream out(astPath, std::ios::trunc);
     if (!out) return;
 
-    for (const BuildModule& module : modules)
+    for (const Module& module : modules)
     {
         out << "; ast " << module.Key << '\n';
-        if (module.Context.AST) DumpAstNode(out, *module.Context.AST, 0);
+        if (module.Frontend.AST) DumpAstNode(out, *module.Frontend.AST, 0);
     }
 }
 
@@ -488,7 +486,7 @@ std::string ComputeLinkKey(
     const Config::Project& project,
     const std::string& entry,
     const std::vector<std::string>& libraries,
-    const std::vector<BuildModule>& modules
+    const std::vector<Module>& modules
 )
 {
     Hash::Hasher hasher;
@@ -497,13 +495,13 @@ std::string ComputeLinkKey(
     hasher.AddDelimited(SubsystemName(project.subsystem));
     hasher.AddDelimited(layout.ExePath.string());
     for (const std::string& lib : libraries) hasher.AddDelimited(lib);
-    for (const BuildModule& mod : modules) hasher.AddDelimited(mod.CacheKey);
+    for (const Module& mod : modules) hasher.AddDelimited(mod.CacheKey);
     if (project.arch == Architecture::X86_64) hasher.AddDelimited("rt:" + NumericRuntimeKey());
     return hasher.Hex();
 }
 
 bool CollectLinkObjects(
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     const Config::Project& project,
     const BuildLayout& layout,
     const fs::path& runtimeCacheDir,
@@ -597,7 +595,7 @@ bool CollectLinkObjects(
         objects.push_back(rtObj);
     }
 
-    for (const BuildModule& module : modules)
+    for (const Module& module : modules)
     {
         if (module.FromCache && !WriteBinaryFile(module.ObjPath, module.Object))
         {
@@ -686,7 +684,7 @@ bool CompilerDriver::PrepareProject(Config::Project& project, Diagnostics& diagn
     return true;
 }
 
-bool CompilerDriver::SetupModules(const Config::Project& project, std::vector<BuildModule>& modules, Diagnostics& diagnostics)
+bool CompilerDriver::SetupModules(const Config::Project& project, std::vector<Module>& modules, Diagnostics& diagnostics)
 {
     std::vector<fs::path> sourcePaths;
     std::unordered_set<std::string> modulePaths;
@@ -712,28 +710,28 @@ bool CompilerDriver::SetupModules(const Config::Project& project, std::vector<Bu
         modules[i].Key = sourcePaths[i].string();
         modules[i].Name = sourcePaths[i].stem().string();
         modules[i].Id = Sanitize(modules[i].Name) + "-" + Hash::Hex(modules[i].Key).substr(0, 8);
-        modules[i].Context.Project = project;
-        modules[i].Context.ModulePaths = modulePaths;
+        modules[i].Frontend.Project = project;
+        modules[i].Frontend.ModulePaths = modulePaths;
     }
     return !modules.empty();
 }
 
-bool CompilerDriver::RunFrontend(std::vector<BuildModule>& modules, unsigned jobs, Diagnostics& diagnostics)
+bool CompilerDriver::RunFrontend(std::vector<Module>& modules, unsigned jobs, Diagnostics& diagnostics)
 {
     Parallel::For(modules.size(), jobs, [&](std::size_t i)
     {
         RunSingleModuleFrontend(modules[i]);
     });
 
-    for (BuildModule& module : modules)
+    for (Module& module : modules)
     {
-        diagnostics.Append(module.Context.Diagnostics);
+        diagnostics.Append(module.Frontend.Diagnostics);
     }
     return !diagnostics.HasErrors();
 }
 
 bool CompilerDriver::RunSemantic(
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     const Config::Project& project,
     Diagnostics& diagnostics,
     SemanticContext& projectInterface
@@ -745,7 +743,7 @@ bool CompilerDriver::RunSemantic(
 bool CompilerDriver::PrepareBuildLayout(
     const Config::Project& project,
     const SemanticContext& projectInterface,
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     BuildLayout& layout,
     Diagnostics& diagnostics
 )
@@ -774,7 +772,7 @@ bool CompilerDriver::PrepareBuildLayout(
     layout.CompilerKey = ComputeCompilerKey(project, m_Options.executablePath);
     layout.InterfaceHash = ComputeInterfaceHash(projectInterface);
 
-    for (BuildModule& module : modules)
+    for (Module& module : modules)
     {
         PopulateModuleCacheMetadata(module, layout);
         if (m_Options.forceRebuild) continue;
@@ -783,7 +781,7 @@ bool CompilerDriver::PrepareBuildLayout(
         if (cached && cached->Key == module.CacheKey && cached->Arch == layout.ArchName)
         {
             module.Object = cached->Code;
-            module.Ir = cached->Ir;
+            module.IrText = cached->Ir;
             module.FromCache = true;
             if (!m_Options.quiet) Logger::Info("Reused " + module.Name + " from cache.");
         }
@@ -792,23 +790,23 @@ bool CompilerDriver::PrepareBuildLayout(
 }
 
 bool CompilerDriver::RunLowering(
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     const Config::Project& project,
     unsigned jobs,
     Diagnostics& diagnostics
 )
 {
-    return Lowering::Lower(modules, PointerBits(project.arch), jobs, diagnostics);
+    return Lowering::LowerAll(modules, PointerBits(project.arch), jobs, diagnostics);
 }
 
-bool CompilerDriver::RunExirOptimization(std::vector<BuildModule>& modules, unsigned optLevel)
+bool CompilerDriver::RunExirOptimization(std::vector<Module>& modules, unsigned optLevel)
 {
     Exir::ExirOptimizer::Optimize(modules, static_cast<int>(optLevel));
     return true;
 }
 
 bool CompilerDriver::RunCodegen(
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     const Config::Project& project,
     const BuildLayout& layout,
     unsigned jobs,
@@ -818,11 +816,11 @@ bool CompilerDriver::RunCodegen(
 {
     std::vector<std::string> failures(modules.size());
     std::size_t reused = 0;
-    for (const BuildModule& m : modules) if (m.FromCache) ++reused;
+    for (const Module& m : modules) if (m.FromCache) ++reused;
 
     Parallel::For(modules.size(), jobs, [&](std::size_t i)
     {
-        BuildModule& module = modules[i];
+        Module& module = modules[i];
         if (module.FromCache) return;
         try { failures[i] = CodegenSingleModule(module, project, layout.ArchName); }
         catch (const std::exception& e) { failures[i] = "Module '" + module.Name + "': " + e.what(); }
@@ -845,7 +843,7 @@ bool CompilerDriver::RunCodegen(
 }
 
 bool CompilerDriver::RunLink(
-    std::vector<BuildModule>& modules,
+    std::vector<Module>& modules,
     const Config::Project& project,
     const SemanticContext& projectInterface,
     const BuildLayout& layout,
@@ -928,7 +926,7 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (m_Options.quiet) Logger::SetQuiet(true);
     if (!PrepareProject(project, diagnostics)) return false;
 
-    std::vector<BuildModule> modules;
+    std::vector<Module> modules;
     if (!SetupModules(project, modules, diagnostics)) return false;
 
     const unsigned jobs = ResolveJobCount(project);

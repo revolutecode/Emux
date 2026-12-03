@@ -62,7 +62,7 @@ public:
 };
 
 // 'break' e 'continue' nao carregam filhos: o alvo vive na pilha de loops do
-// builder, nao no no. Sao statements puros — nunca produzem valor.
+// lowering, nao no no. Sao statements puros — nunca produzem valor.
 class BreakNode final : public Node
 {
 public:

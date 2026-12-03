@@ -13,13 +13,13 @@ namespace Emux::Exir
 class Printer
 {
 public:
-    static void Print(const Module& module, std::ostream& out);
+    static void Print(const Ir& ir, std::ostream& out);
     static void Print(const Function& function, std::ostream& out);
     static void Print(const BasicBlock& block, std::ostream& out);
     static void Print(const Instruction& inst, std::ostream& out);
     static void Print(const Value& val, std::ostream& out);
 
-    static std::string ToString(const Module& module);
+    static std::string ToString(const Ir& ir);
     static std::string ToString(const Function& function);
     static std::string ToString(const BasicBlock& block);
     static std::string ToString(const Instruction& inst);

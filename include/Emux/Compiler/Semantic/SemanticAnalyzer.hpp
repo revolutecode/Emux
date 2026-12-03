@@ -15,7 +15,7 @@
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
-#include <Emux/Compiler/BuildModule.hpp>
+#include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Type/Type.hpp>
@@ -71,7 +71,7 @@ public:
     // Analisa toda a colecao de modulos em conjunto (tipos, simbolos exportados
     // e corpos), preenchendo projectInterface sem recriar analisadores por fase.
     static bool Analyze(
-        std::vector<BuildModule>& modules,
+        std::vector<Module>& modules,
         SemanticContext& projectInterface,
         Diagnostics& diagnostics,
         std::uint32_t pointerBits = 64

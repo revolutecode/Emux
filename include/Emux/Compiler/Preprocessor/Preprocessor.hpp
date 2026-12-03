@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Emux/Compiler/CompilerContext.hpp"
+#include "Emux/Compiler/FrontendContext.hpp"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -29,8 +29,8 @@ struct FunctionMacro
 class Preprocessor
 {
 public:
-    Preprocessor(CompilerContext& context);
-    Preprocessor(CompilerContext& context,
+    Preprocessor(FrontendContext& context);
+    Preprocessor(FrontendContext& context,
                  std::unordered_map<std::string, std::vector<Token>>& defines,
                  std::unordered_map<std::string, FunctionMacro>& functionMacros);
 
@@ -53,7 +53,7 @@ private:
     void HandleEndif(const Token& directive);
 
 private:
-    CompilerContext& m_Context;
+    FrontendContext& m_Context;
     std::unordered_map<std::string, std::vector<Token>> m_LocalDefines;
     std::unordered_map<std::string, std::vector<Token>>& m_Defines;
     std::unordered_map<std::string, FunctionMacro> m_LocalFunctionMacros;

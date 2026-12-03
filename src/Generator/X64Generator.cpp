@@ -459,7 +459,7 @@ void X64Generator::EmitOperandAddress(
             if (StorageBytes(value.Ty) > 8)
             {
                 throw std::runtime_error(
-                    "Backend x64: constante larga sem blob de dados; o builder "
+                    "Backend x64: constante larga sem blob de dados; o lowering "
                     "deve internala na .rdata."
                 );
             }
@@ -788,7 +788,7 @@ void X64Generator::EmitInstruction(
             }
 
             // A conversao de cada argumento ja e IR explicita ('conv'), emitida
-            // pelo builder a partir da assinatura do callee. O backend limita-se
+            // pelo lowering a partir da assinatura do callee. O backend limita-se
             // a carregar os valores finais para os registos/stack.
             const std::vector<Exir::Value>& coerced = inst.Extra->Arguments;
 
@@ -1352,7 +1352,7 @@ void X64Generator::EmitCompare(
         valueType = inst.ResultTy;
     }
 
-    // Comparar dois escalares de largura diferente e trabalho do builder: o
+    // Comparar dois escalares de largura diferente e trabalho do lowering: o
     // resultado do tipo mais largo decide sinal e numero de bytes.
     if (inst.Operands[1].Ty.IsValid() &&
         inst.Operands[1].Ty.Representation().GetByteSize() > valueType.Representation().GetByteSize())

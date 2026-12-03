@@ -72,7 +72,7 @@ void EmitBytes(std::ostringstream& out, const std::vector<std::uint8_t>& bytes)
 
 } // namespace
 
-std::string NasmGeneratorBase::TranslateModule(const Exir::Module& module)
+std::string NasmGeneratorBase::TranslateModule(const Exir::Ir& module)
 {
     m_CurrentModule = &module;
 
@@ -137,7 +137,7 @@ std::string NasmGeneratorBase::TranslateModule(const Exir::Module& module)
     {
         externals.insert(GlobalSymbol(g.Name));
     }
-    // O builder ja fechou a lista de funcoes chamadas mas nao definidas aqui
+    // O lowering ja fechou a lista de funcoes chamadas mas nao definidas aqui
     // nem importadas; o gerador limita-se a declara-las.
     for (const std::string& symbol : module.ExternalFunctions)
     {
@@ -259,7 +259,7 @@ std::string NasmGeneratorBase::TranslateModule(const Exir::Module& module)
     return out.str();
 }
 
-int NasmGeneratorBase::GenerateModule(const Exir::Module& module, const std::filesystem::path& output)
+int NasmGeneratorBase::GenerateModule(const Exir::Ir& module, const std::filesystem::path& output)
 {
     std::string asmCode = TranslateModule(module);
 

@@ -536,7 +536,7 @@ void EmitOperandAddress(
             if (StorageBytes(value.Ty) > 8)
             {
                 throw std::runtime_error(
-                    "asmjit x64: wide constant without a data blob; the builder "
+                    "asmjit x64: wide constant without a data blob; the lowering "
                     "must internalize it in .rdata.");
             }
 
@@ -2146,7 +2146,7 @@ bool WriteElfObject(
 } // namespace
 
 int AsmJitX64Generator::GenerateModule(
-    const Exir::Module& module,
+    const Exir::Ir& module,
     const std::filesystem::path& output
 )
 {

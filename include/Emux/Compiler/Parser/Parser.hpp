@@ -10,7 +10,7 @@
 #include <functional>
 #include <optional>
 
-#include <Emux/Compiler/CompilerContext.hpp>
+#include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Parser/OptionalToken.hpp>
 #include <Emux/Compiler/AST/Program.hpp>
 #include <Emux/Compiler/AST/FunctionParameter.hpp>
@@ -29,7 +29,7 @@ class Parser
 public:
 
     explicit Parser(
-        CompilerContext& context
+        FrontendContext& context
     );
 
     void Parse();
@@ -144,7 +144,7 @@ private:
         
 private:
 
-    CompilerContext& m_Context;
+    FrontendContext& m_Context;
     std::unordered_map<std::string, Scope> m_Scopes;
     
     size_t m_Position = 0;

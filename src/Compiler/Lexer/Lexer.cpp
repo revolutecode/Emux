@@ -8,7 +8,7 @@ namespace Emux
 {
 
 
-Lexer::Lexer(CompilerContext& context, const SourceFile& source):
+Lexer::Lexer(FrontendContext& context, const SourceFile& source):
     m_Context(context),
     m_Source(source)
 {

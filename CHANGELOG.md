@@ -7,6 +7,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ---
 
+## [Unreleased]
+
+### Alterado
+- **Um único `Module` e nomes coerentes no pipeline**: `BuildModule` passa a `Emux::Module` e a IR (`Exir::Module`) passa a `Exir::Ir`, vivendo por valor em `Module::Ir` (`IrText` para a forma textual). `CompilerContext` passa a `FrontendContext`; a pasta `Builder/` passa a `Lowering/` (`IRContext` → `LoweringContext`, `IRExpressionBuilder` → `ExpressionLowering`) e `Lowering::Lower(Module&)` escreve diretamente na IR. Sem alteração da gramática Exir, do layout do `.emo`, da ABI ou do `object_format` (20).
+
+---
+
 ## [0.9.0] - 2026-12-03
 
 ### Adicionado

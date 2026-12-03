@@ -11,7 +11,7 @@ namespace Emux
 class AsmJitX86Generator final : public IGenerator
 {
 public:
-    int GenerateModule(const Exir::Module& module, const std::filesystem::path& output) override;
+    int GenerateModule(const Exir::Ir& module, const std::filesystem::path& output) override;
     int Generate(std::string_view code, const std::filesystem::path& output) override;
 
     void SetObjectFormat(ObjectFormat format) override { m_ObjectFormat = format; }

@@ -6,7 +6,7 @@
 
 namespace Emux
 {
-struct BuildModule;
+struct Module;
 }
 
 namespace Emux::Exir
@@ -17,11 +17,11 @@ namespace Emux::Exir
 class ExirOptimizer
 {
 public:
-    // Nivel 0 nao altera o modulo; 1+ aplica os passes gerais em ponto fixo.
-    static void Optimize(Module& module, int optLevel);
+    // Nivel 0 nao altera a IR; 1+ aplica os passes gerais em ponto fixo.
+    static void Optimize(Ir& ir, int optLevel);
 
     // Otimiza todos os modulos fora da cache na colecao de build.
-    static void Optimize(std::vector<Emux::BuildModule>& modules, int optLevel);
+    static void Optimize(std::vector<Emux::Module>& modules, int optLevel);
 };
 
 } // namespace Emux::Exir
