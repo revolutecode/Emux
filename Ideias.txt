@@ -24,12 +24,15 @@ Todas as ideias respeitam a política Zero Runtime Bloat do README: verificaçã
 em comptime sempre que possível e nenhum runtime oculto nem verificação de
 limites em execução.
 
-5. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: pendente]
+5. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: adiada]
    - Erros e avisos podem ser ligados/desligados por atributo, por exemplo
      exigir que uma função não declare locais ou que use sempre ';'.
    - [[control]] marca uma função que manipula registadores como variáveis,
      sem passar pela Exir. Exige temporários de utilizador num espaço próprio
      (%uN) e um namespace separado para os slots de parâmetros.
+   - Adiada em 2026-12-03: as alterações parciais de [[semicolons]],
+     [[nowarn]] e [[werror]] foram abandonadas. A ideia continua por
+     implementar na íntegra, incluindo [[control]].
 
 6. Buffers com indexação por bit [criada: 2026-11-15 | estado: pendente]
    A indexação aceita uma largura explícita: b[indice...tipo]. O indice conta
@@ -260,11 +263,13 @@ limites em execução.
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-5 (diagnósticos configuráveis), 9 (generator integrado + linker, fases 0 a 4
-concluídas e fase 5 em curso), 11 (runtime numérico em Exir, evolução da fase 5
-da 9 após validação), 8 (ABI SysV, runtime portável e alvo ELF no CLI,
-após ou em paralelo ao fecho do linker/runtime da 9), 10 (módulos reais,
-independente do backend, pode avançar em paralelo às fases 4 e 5 da 9).
+9 (generator integrado + linker, fases 0 a 4 concluídas e fase 5 em curso),
+11 (runtime numérico em Exir, evolução da fase 5 da 9 após validação), 8 (ABI
+SysV, runtime portável e alvo ELF no CLI, após ou em paralelo ao fecho do
+linker/runtime da 9), 10 (módulos reais, independente do backend, pode avançar
+em paralelo às fases 4 e 5 da 9).
+A ideia 5 (diagnósticos configuráveis e [[control]]) fica adiada por decisão de
+2026-12-03; as alterações parciais foram abandonadas.
 As ideias 6 e 7 são transversais e avançam à medida que os itens acima entram.
 
 === Ideias deprecadas ===
