@@ -1,5 +1,6 @@
 #include "Emux/Linker/Linker.hpp"
 #include "Emux/Linker/CoffReader.hpp"
+#include "Emux/Linker/ElfReader.hpp"
 
 #ifdef EMUX_HAS_EMBEDDED_RUNTIME_COFF_X64
 #include "Emux/Generator/RuntimeObject.hpp"
@@ -248,14 +249,414 @@ struct ResolvedTarget
     std::size_t ImportIndex = 0;
 };
 
+int LinkElf64(const LinkRequest& request)
+{
+    constexpr std::uint64_t kElfBase = 0x400000ull;
+    constexpr std::uint64_t kPageSize = 0x1000ull;
+    constexpr std::uint16_t kEtRel = 1u;
+    constexpr std::uint16_t kEtExec = 2u;
+    constexpr std::uint16_t kEmX86_64 = 62u;
+    constexpr std::uint32_t kShtProgbits = 1u;
+    constexpr std::uint32_t kShtStrtab = 3u;
+    constexpr std::uint32_t kShtNobits = 8u;
+    constexpr std::uint64_t kShfWrite = 0x1ull;
+    constexpr std::uint64_t kShfAlloc = 0x2ull;
+    constexpr std::uint64_t kShfExecInstr = 0x4ull;
+    constexpr std::uint16_t kShnAbs = 0xFFF1u;
+    constexpr std::uint16_t kShnCommon = 0xFFF2u;
+
+    auto alignUp64 = [](std::uint64_t v, std::uint64_t a) -> std::uint64_t
+    {
+        return (v + a - 1ull) & ~(a - 1ull);
+    };
+
+    std::vector<ElfObject> objects;
+    std::vector<std::string> objectNames;
+    objects.reserve(request.Objects.size());
+
+    for (const std::filesystem::path& path : request.Objects)
+    {
+        ElfObject obj;
+        std::string err;
+        if (!ReadElfObjectFile(path, obj, err))
+        {
+            WriteLog(request.LogPath, err + "\n");
+            return 1;
+        }
+        if (obj.Type != kEtRel || obj.Machine != kEmX86_64)
+        {
+            WriteLog(request.LogPath, "ELF object '" + path.string() + "' is not relocatable x86_64.\n");
+            return 1;
+        }
+        objects.push_back(std::move(obj));
+        objectNames.push_back(path.filename().string());
+    }
+
+    std::vector<std::uint8_t> textBytes;
+    std::vector<std::uint8_t> rodataBytes;
+    std::vector<std::uint8_t> dataBytes;
+    std::uint64_t bssSize = 0;
+
+    auto appendTo = [&](std::vector<std::uint8_t>& buf, const std::vector<std::uint8_t>& src, std::uint64_t size, std::uint64_t align) -> std::uint32_t
+    {
+        const std::uint64_t a = std::max<std::uint64_t>(align, 16ull);
+        const std::uint64_t off = alignUp64(buf.size(), a);
+        buf.resize(static_cast<std::size_t>(off), 0);
+        buf.insert(buf.end(), src.begin(), src.end());
+        if (size > src.size()) buf.resize(static_cast<std::size_t>(off + size), 0);
+        return static_cast<std::uint32_t>(off);
+    };
+
+    std::vector<std::vector<PlacedSection>> placements(objects.size());
+    for (std::size_t oi = 0; oi < objects.size(); ++oi)
+    {
+        const ElfObject& obj = objects[oi];
+        placements[oi].resize(obj.Sections.size());
+        for (std::size_t si = 0; si < obj.Sections.size(); ++si)
+        {
+            const ElfObjSection& sec = obj.Sections[si];
+            if ((sec.Flags & kShfAlloc) == 0) continue;
+
+            if (sec.Type == kShtNobits)
+            {
+                const std::uint64_t a = std::max<std::uint64_t>(sec.Align, 16ull);
+                const std::uint64_t off = alignUp64(bssSize, a);
+                placements[oi][si] = PlacedSection{ Bucket::Bss, static_cast<std::uint32_t>(off) };
+                bssSize = off + sec.Size;
+            }
+            else if ((sec.Flags & kShfExecInstr) != 0)
+            {
+                placements[oi][si] = PlacedSection{ Bucket::Text, appendTo(textBytes, sec.Data, sec.Size, sec.Align) };
+            }
+            else if ((sec.Flags & kShfWrite) != 0)
+            {
+                placements[oi][si] = PlacedSection{ Bucket::Data, appendTo(dataBytes, sec.Data, sec.Size, sec.Align) };
+            }
+            else
+            {
+                placements[oi][si] = PlacedSection{ Bucket::RData, appendTo(rodataBytes, sec.Data, sec.Size, sec.Align) };
+            }
+        }
+    }
+
+    struct ElfResolved
+    {
+        bool IsAbsolute = false;
+        Bucket Sec = Bucket::Text;
+        std::uint64_t Offset = 0;
+        bool IsWeak = false;
+    };
+    std::unordered_map<std::string, ElfResolved> globals;
+
+    for (std::size_t oi = 0; oi < objects.size(); ++oi)
+    {
+        const ElfObject& obj = objects[oi];
+        for (const ElfObjSymbol& sym : obj.Symbols)
+        {
+            if (sym.Bind == 0 || sym.Name.empty()) continue; // skip LOCAL / unnamed
+
+            if (sym.SectionIndex == kShnCommon)
+            {
+                if (!globals.contains(sym.Name))
+                {
+                    const std::uint64_t off = alignUp64(bssSize, 16ull);
+                    bssSize = off + sym.Size;
+                    globals.emplace(sym.Name, ElfResolved{ false, Bucket::Bss, off, sym.Bind == 2 });
+                }
+                continue;
+            }
+
+            if (sym.SectionIndex == 0) continue; // SHN_UNDEF
+
+            ElfResolved res;
+            res.IsWeak = (sym.Bind == 2);
+            if (sym.SectionIndex == kShnAbs)
+            {
+                res.IsAbsolute = true;
+                res.Offset = sym.Value;
+            }
+            else if (sym.SectionIndex < obj.Sections.size())
+            {
+                const PlacedSection& placed = placements[oi][sym.SectionIndex];
+                if (placed.Kind == Bucket::Ignore) continue;
+                res.Sec = placed.Kind;
+                res.Offset = placed.OffsetInBucket + sym.Value;
+            }
+            else
+            {
+                continue;
+            }
+
+            auto it = globals.find(sym.Name);
+            if (it == globals.end())
+            {
+                globals.emplace(sym.Name, res);
+            }
+            else if (it->second.IsWeak && !res.IsWeak)
+            {
+                it->second = res;
+            }
+            else if (!it->second.IsWeak && !res.IsWeak)
+            {
+                WriteLog(request.LogPath, "duplicate ELF symbol '" + sym.Name + "' in " + objectNames[oi] + ".\n");
+                return 1;
+            }
+        }
+    }
+
+    const auto entryIt = globals.find(request.Entry);
+    if (entryIt == globals.end() || entryIt->second.IsAbsolute || entryIt->second.Sec != Bucket::Text)
+    {
+        WriteLog(request.LogPath, "ELF entry symbol '" + request.Entry + "' not found in .text.\n");
+        return 1;
+    }
+
+    // Layout:
+    //   File [0 .. text/rodata end) -> PT_LOAD RX at kElfBase
+    //   File [dataFileOff .. dataEnd) -> PT_LOAD RW at dataVaddr (page-aligned)
+    const std::uint64_t textFileOff = kPageSize;
+    const std::uint64_t textVaddr = kElfBase + textFileOff;
+    const std::uint64_t rodataFileOff = alignUp64(textFileOff + textBytes.size(), 16ull);
+    const std::uint64_t rodataVaddr = kElfBase + rodataFileOff;
+    const std::uint64_t rxEndFileOff = rodataFileOff + rodataBytes.size();
+
+    const bool hasRw = !dataBytes.empty() || bssSize > 0;
+    const std::uint64_t dataFileOff = alignUp64(rxEndFileOff, kPageSize);
+    const std::uint64_t dataVaddr = kElfBase + dataFileOff + kPageSize; // distinct virtual page from RX
+    // Keep vaddr % kPageSize == fileOff % kPageSize (both 0!).
+    const std::uint64_t bssVaddr = dataVaddr + alignUp64(dataBytes.size(), 16ull);
+    const std::uint64_t rwFileEnd = dataFileOff + dataBytes.size();
+
+    auto bucketVaddr = [&](Bucket b) -> std::uint64_t
+    {
+        switch (b)
+        {
+            case Bucket::Text: return textVaddr;
+            case Bucket::RData: return rodataVaddr;
+            case Bucket::Data: return dataVaddr;
+            case Bucket::Bss: return bssVaddr;
+            default: return 0;
+        }
+    };
+
+    auto bucketBuf = [&](Bucket b) -> std::vector<std::uint8_t>*
+    {
+        switch (b)
+        {
+            case Bucket::Text: return &textBytes;
+            case Bucket::RData: return &rodataBytes;
+            case Bucket::Data: return &dataBytes;
+            default: return nullptr;
+        }
+    };
+
+    // Apply RELA relocations.
+    for (std::size_t oi = 0; oi < objects.size(); ++oi)
+    {
+        const ElfObject& obj = objects[oi];
+        for (std::size_t si = 0; si < obj.Sections.size(); ++si)
+        {
+            const PlacedSection& placed = placements[oi][si];
+            if (placed.Kind == Bucket::Ignore || placed.Kind == Bucket::Bss) continue;
+
+            std::vector<std::uint8_t>* buf = bucketBuf(placed.Kind);
+            if (!buf) continue;
+
+            for (const ElfObjRelocation& rel : obj.Sections[si].Relocations)
+            {
+                if (rel.SymbolIndex >= obj.Symbols.size())
+                {
+                    WriteLog(request.LogPath, "invalid ELF relocation symbol index in " + objectNames[oi] + ".\n");
+                    return 1;
+                }
+
+                const ElfObjSymbol& sym = obj.Symbols[rel.SymbolIndex];
+                std::uint64_t targetVaddr = 0;
+
+                if (sym.Bind == 0) // STB_LOCAL
+                {
+                    if (sym.SectionIndex == kShnAbs)
+                    {
+                        targetVaddr = sym.Value;
+                    }
+                    else if (sym.SectionIndex < obj.Sections.size() &&
+                             placements[oi][sym.SectionIndex].Kind != Bucket::Ignore)
+                    {
+                        const PlacedSection& targetPlaced = placements[oi][sym.SectionIndex];
+                        targetVaddr = bucketVaddr(targetPlaced.Kind) + targetPlaced.OffsetInBucket + sym.Value;
+                    }
+                    else
+                    {
+                        WriteLog(request.LogPath, "invalid local ELF symbol '" + sym.Name + "' in " + objectNames[oi] + ".\n");
+                        return 1;
+                    }
+                }
+                else
+                {
+                    const auto git = globals.find(sym.Name);
+                    if (git == globals.end())
+                    {
+                        WriteLog(request.LogPath, "undefined ELF symbol '" + sym.Name + "' referenced by " + objectNames[oi] + ".\n");
+                        return 1;
+                    }
+                    targetVaddr = git->second.IsAbsolute
+                        ? git->second.Offset
+                        : bucketVaddr(git->second.Sec) + git->second.Offset;
+                }
+
+                const std::uint64_t locOff = placed.OffsetInBucket + rel.Offset;
+                const std::uint64_t locVaddr = bucketVaddr(placed.Kind) + locOff;
+                const std::int64_t val = static_cast<std::int64_t>(targetVaddr) + rel.Addend;
+
+                switch (rel.Type)
+                {
+                    case 1: // R_X86_64_64
+                        if (locOff + 8 <= buf->size()) Write64(*buf, static_cast<std::size_t>(locOff), static_cast<std::uint64_t>(val));
+                        break;
+                    case 2: // R_X86_64_PC32
+                    case 4: // R_X86_64_PLT32
+                        if (locOff + 4 <= buf->size())
+                        {
+                            const std::int64_t pcRel = val - static_cast<std::int64_t>(locVaddr);
+                            Write32(*buf, static_cast<std::size_t>(locOff), static_cast<std::uint32_t>(static_cast<std::int32_t>(pcRel)));
+                        }
+                        break;
+                    case 10: // R_X86_64_32
+                    case 11: // R_X86_64_32S
+                        if (locOff + 4 <= buf->size()) Write32(*buf, static_cast<std::size_t>(locOff), static_cast<std::uint32_t>(val));
+                        break;
+                    default:
+                        WriteLog(request.LogPath, "unsupported ELF relocation type " + std::to_string(rel.Type) + ".\n");
+                        return 1;
+                }
+            }
+        }
+    }
+
+    // Build .shstrtab and section headers for clean inspection with readelf/objdump.
+    std::vector<std::uint8_t> shstrtab = { 0 };
+    auto addShStr = [&](std::string_view s) -> std::uint32_t
+    {
+        const std::uint32_t off = static_cast<std::uint32_t>(shstrtab.size());
+        shstrtab.insert(shstrtab.end(), s.begin(), s.end());
+        shstrtab.push_back(0);
+        return off;
+    };
+
+    struct OutShdr
+    {
+        std::uint32_t Name = 0;
+        std::uint32_t Type = 0;
+        std::uint64_t Flags = 0;
+        std::uint64_t Addr = 0;
+        std::uint64_t Offset = 0;
+        std::uint64_t Size = 0;
+        std::uint64_t Align = 1;
+    };
+    std::vector<OutShdr> shdrs(1); // SHT_NULL
+    shdrs.push_back(OutShdr{ addShStr(".text"), kShtProgbits, kShfAlloc | kShfExecInstr, textVaddr, textFileOff, textBytes.size(), 16 });
+    if (!rodataBytes.empty())
+    {
+        shdrs.push_back(OutShdr{ addShStr(".rodata"), kShtProgbits, kShfAlloc, rodataVaddr, rodataFileOff, rodataBytes.size(), 16 });
+    }
+    if (!dataBytes.empty())
+    {
+        shdrs.push_back(OutShdr{ addShStr(".data"), kShtProgbits, kShfAlloc | kShfWrite, dataVaddr, dataFileOff, dataBytes.size(), 16 });
+    }
+    if (bssSize > 0)
+    {
+        shdrs.push_back(OutShdr{ addShStr(".bss"), kShtNobits, kShfAlloc | kShfWrite, bssVaddr, rwFileEnd, bssSize, 16 });
+    }
+    const std::uint16_t shstrIdx = static_cast<std::uint16_t>(shdrs.size());
+    const std::uint64_t shstrFileOff = alignUp64(hasRw ? rwFileEnd : rxEndFileOff, 8ull);
+    shdrs.push_back(OutShdr{ addShStr(".shstrtab"), kShtStrtab, 0, 0, shstrFileOff, shstrtab.size(), 1 });
+
+    const std::uint64_t shoff = alignUp64(shstrFileOff + shstrtab.size(), 8ull);
+    const std::uint64_t totalFileSize = shoff + shdrs.size() * 64ull;
+    std::vector<std::uint8_t> image(static_cast<std::size_t>(totalFileSize), 0);
+
+    // Elf64_Ehdr
+    image[0] = 0x7F; image[1] = 'E'; image[2] = 'L'; image[3] = 'F';
+    image[4] = 2; image[5] = 1; image[6] = 1; // ELFCLASS64, ELFDATA2LSB, EV_CURRENT
+    Write16(image, 16, kEtExec);
+    Write16(image, 18, kEmX86_64);
+    Write32(image, 20, 1u);
+    Write64(image, 24, textVaddr + entryIt->second.Offset); // e_entry
+    Write64(image, 32, 64ull); // e_phoff
+    Write64(image, 40, shoff); // e_shoff
+    Write16(image, 52, 64u);   // e_ehsize
+    Write16(image, 54, 56u);   // e_phentsize
+    Write16(image, 56, hasRw ? 2u : 1u); // e_phnum
+    Write16(image, 58, 64u);   // e_shentsize
+    Write16(image, 60, static_cast<std::uint16_t>(shdrs.size()));
+    Write16(image, 62, shstrIdx);
+
+    auto writePhdr = [&](std::size_t idx, std::uint32_t flags, std::uint64_t offset, std::uint64_t vaddr, std::uint64_t filesz, std::uint64_t memsz)
+    {
+        const std::size_t off = 64 + idx * 56;
+        Write32(image, off + 0, 1u); // PT_LOAD
+        Write32(image, off + 4, flags);
+        Write64(image, off + 8, offset);
+        Write64(image, off + 16, vaddr);
+        Write64(image, off + 24, vaddr);
+        Write64(image, off + 32, filesz);
+        Write64(image, off + 40, memsz);
+        Write64(image, off + 48, kPageSize);
+    };
+
+    writePhdr(0, 5u /* PF_R | PF_X */, 0ull, kElfBase, rxEndFileOff, rxEndFileOff);
+    if (hasRw)
+    {
+        const std::uint64_t rwMemSize = (bssVaddr + bssSize) - dataVaddr;
+        writePhdr(1, 6u /* PF_R | PF_W */, dataFileOff, dataVaddr, dataBytes.size(), rwMemSize);
+    }
+
+    if (!textBytes.empty()) std::memcpy(image.data() + textFileOff, textBytes.data(), textBytes.size());
+    if (!rodataBytes.empty()) std::memcpy(image.data() + rodataFileOff, rodataBytes.data(), rodataBytes.size());
+    if (!dataBytes.empty()) std::memcpy(image.data() + dataFileOff, dataBytes.data(), dataBytes.size());
+    std::memcpy(image.data() + shstrFileOff, shstrtab.data(), shstrtab.size());
+
+    for (std::size_t i = 0; i < shdrs.size(); ++i)
+    {
+        const std::size_t off = static_cast<std::size_t>(shoff) + i * 64;
+        Write32(image, off + 0, shdrs[i].Name);
+        Write32(image, off + 4, shdrs[i].Type);
+        Write64(image, off + 8, shdrs[i].Flags);
+        Write64(image, off + 16, shdrs[i].Addr);
+        Write64(image, off + 24, shdrs[i].Offset);
+        Write64(image, off + 32, shdrs[i].Size);
+        Write64(image, off + 48, shdrs[i].Align);
+    }
+
+    std::ofstream out(request.Output, std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        WriteLog(request.LogPath, "could not open output '" + request.Output.string() + "'.\n");
+        return 1;
+    }
+    out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+    if (!out)
+    {
+        WriteLog(request.LogPath, "could not write output '" + request.Output.string() + "'.\n");
+        return 1;
+    }
+
+    return 0;
+}
+
 } // namespace
 
 int BuiltinLinker::Link(const LinkRequest& request)
 {
     if (request.Arch != Architecture::X86_64)
     {
-        WriteLog(request.LogPath, "builtin linker currently supports x86_64 PE32+ only.\n");
+        WriteLog(request.LogPath, "builtin linker currently supports x86_64 only.\n");
         return 1;
+    }
+
+    if (request.Target == TargetFormat::Elf)
+    {
+        return LinkElf64(request);
     }
 
     std::vector<CoffObject> objects;

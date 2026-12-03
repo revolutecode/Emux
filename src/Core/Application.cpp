@@ -44,6 +44,22 @@ int RunTests(const Arguments& args, const char* executablePath)
         }
         testOptions.generator = *parsed;
     }
+    testOptions.useWsl = args.wsl;
+    testOptions.wslDistro = args.wslDistro;
+    if (!args.target.empty())
+    {
+        const auto parsed = TargetFormatFromString(args.target);
+        if (!parsed)
+        {
+            Logger::Fatal("Unknown target '" + args.target + "' (use pe or elf).");
+            return EXIT_FAILURE;
+        }
+        testOptions.target = *parsed;
+    }
+    else if (args.wsl)
+    {
+        testOptions.target = TargetFormat::Elf;
+    }
     Test::TestRunner runner(testOptions);
     return runner.Run();
 }
@@ -173,6 +189,17 @@ bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
             return false;
         }
         project.generator = *parsed;
+    }
+
+    if (!args.target.empty())
+    {
+        const auto parsed = TargetFormatFromString(args.target);
+        if (!parsed)
+        {
+            Logger::Fatal("Unknown target '" + args.target + "' (use pe or elf).");
+            return false;
+        }
+        project.target = *parsed;
     }
     return true;
 }

@@ -2,6 +2,7 @@
 
 #include <Emux/Core/Arch.hpp>
 #include <Emux/Core/LinkerKind.hpp>
+#include <Emux/Core/ObjectFormat.hpp>
 #include <Emux/Core/Subsystem.hpp>
 
 #include <filesystem>
@@ -24,6 +25,7 @@ struct LinkRequest
     std::string Entry;                 // simbolo de entrada do stub (ex.: emux_entry)
     std::vector<std::string> Libraries;
     LinkerKind Kind = LinkerKind::Gcc;
+    TargetFormat Target = DefaultTargetFormat();
 
     // O linker TinyCC compila o runtime C em memoria em vez de receber um
     // objeto compilado pelo gcc (que seria COFF e o libtcc so le ELF).

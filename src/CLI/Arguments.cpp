@@ -25,6 +25,7 @@ Arguments ParseArguments(
         ("semicolons", "Semicolon requirement: optional or required", cxxopts::value<std::string>())
         ("linker", "Link stage: gcc (default), tcc (ELF objects + libtcc), or builtin (native PE64 + embedded runtime)", cxxopts::value<std::string>())
         ("generator", "Code generator: nasm (default, assembly text) or asmjit (direct COFF/ELF x64)", cxxopts::value<std::string>())
+        ("target", "Output executable format: pe or elf", cxxopts::value<std::string>())
         ("O,opt", "Optimization level: 0 (none), 1 (Exir passes), 2 (Exir passes + register peephole)", cxxopts::value<std::string>())
         ("o,output", "Output file", cxxopts::value<std::string>())
         ("j,jobs", "Parallel jobs (default: hardware threads)", cxxopts::value<unsigned>())
@@ -34,6 +35,8 @@ Arguments ParseArguments(
         ("c,config", "Config file", cxxopts::value<std::string>()->default_value("./emux.json"))
         ("test", "Run integrated test runner on specified directory, file, or suite", cxxopts::value<std::string>()->implicit_value(""))
         ("test-filter", "Filter test names by substring pattern", cxxopts::value<std::string>())
+        ("wsl", "Execute ELF test binaries via WSL (Windows Subsystem for Linux)")
+        ("wsl-distro", "WSL distribution name for --wsl (e.g. Debian, Alpine)", cxxopts::value<std::string>())
         ("input", "Input file", cxxopts::value<std::string>());
    
     options.parse_positional({"input"});
@@ -76,6 +79,12 @@ Arguments ParseArguments(
         args.testFilter = result["test-filter"].as<std::string>();
     }
 
+    args.wsl = result.count("wsl") > 0;
+    if (result.count("wsl-distro"))
+    {
+        args.wslDistro = result["wsl-distro"].as<std::string>();
+    }
+
     if (result.count("arch"))
     {
         args.arch = result["arch"].as<std::string>();
@@ -104,6 +113,11 @@ Arguments ParseArguments(
     if (result.count("generator"))
     {
         args.generator = result["generator"].as<std::string>();
+    }
+
+    if (result.count("target"))
+    {
+        args.target = result["target"].as<std::string>();
     }
 
 

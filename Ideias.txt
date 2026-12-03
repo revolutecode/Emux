@@ -79,7 +79,7 @@ limites em execução.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
-9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF [criada: 2026-11-29 | estado: fase 5 em curso]
+9. Generator cross-compile integrado, etapa Linker (TinyCC) e LIEF [criada: 2026-11-29 | estado: concluída (base)]
    - Separar o pipeline: o Generator produz apenas objeto relocável (.obj COFF
      ou .o ELF); uma etapa Linker liga os objetos + runtime e escreve o
      executável. O NASM continua a coexistir como backend alternativo (CLI e
@@ -132,8 +132,9 @@ limites em execução.
      entrada COFF embutido e runtime numérico `emux_rt.c` pré-compilado no
      build do compilador (`RuntimeObject.hpp`), passando 71/71 com
      `--generator asmjit --linker builtin` sem invocar `nasm`, `gcc`, `ld`
-     nem `libtcc` em execução. Falta ainda o linker ELF64 próprio para
-     cross-compile de executáveis ELF.
+     nem `libtcc` em execução. O `ElfReader` + `LinkElf64` no `BuiltinLinker`
+     (com `--target pe|elf`) completam a base do cross-compile ELF64 na fase 5;
+     a convenção SysV e o runtime numérico em Exir avançam nas ideias 8 e 11.
 
 10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: pendente]
    - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração

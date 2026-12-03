@@ -41,9 +41,10 @@ struct ProcessOutput
     DWORD exitCode = 0;
     bool started = false;
     bool timedOut = false;
+    std::string output;
 };
 
-ProcessOutput ExecProcess(const std::string& commandLine, DWORD timeoutMs = 15000)
+ProcessOutput ExecProcess(const std::string& commandLine, DWORD timeoutMs = 15000, bool capture = false)
 {
     ProcessOutput result;
     STARTUPINFOA si;
@@ -54,6 +55,33 @@ ProcessOutput ExecProcess(const std::string& commandLine, DWORD timeoutMs = 1500
     si.wShowWindow = SW_HIDE;
     ZeroMemory(&pi, sizeof(pi));
 
+    SECURITY_ATTRIBUTES sa;
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = NULL;
+    sa.bInheritHandle = TRUE;
+
+    HANDLE hNul = CreateFileA("NUL", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE hReadPipe = NULL;
+    HANDLE hWritePipe = NULL;
+    if (capture)
+    {
+        if (CreatePipe(&hReadPipe, &hWritePipe, &sa, 0))
+        {
+            SetHandleInformation(hReadPipe, HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+
+    BOOL inheritHandles = FALSE;
+    if (hNul != INVALID_HANDLE_VALUE || hWritePipe != NULL)
+    {
+        si.dwFlags |= STARTF_USESTDHANDLES;
+        si.hStdInput = hNul != INVALID_HANDLE_VALUE ? hNul : NULL;
+        si.hStdOutput = hWritePipe != NULL ? hWritePipe : hNul;
+        si.hStdError = hWritePipe != NULL ? hWritePipe : hNul;
+        inheritHandles = TRUE;
+    }
+
     std::vector<char> cmd(commandLine.begin(), commandLine.end());
     cmd.push_back('\0');
 
@@ -62,18 +90,33 @@ ProcessOutput ExecProcess(const std::string& commandLine, DWORD timeoutMs = 1500
         cmd.data(),
         NULL,
         NULL,
-        FALSE,
+        inheritHandles,
         CREATE_NO_WINDOW,
         NULL,
         NULL,
         &si,
         &pi))
     {
+        if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+        if (hReadPipe) CloseHandle(hReadPipe);
+        if (hWritePipe) CloseHandle(hWritePipe);
         result.started = false;
         return result;
     }
+    if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+    if (hWritePipe) CloseHandle(hWritePipe);
 
     result.started = true;
+    if (hReadPipe)
+    {
+        char buf[512];
+        DWORD readBytes = 0;
+        while (ReadFile(hReadPipe, buf, sizeof(buf), &readBytes, NULL) && readBytes > 0)
+        {
+            result.output.append(buf, readBytes);
+        }
+        CloseHandle(hReadPipe);
+    }
     DWORD waitResult = WaitForSingleObject(pi.hProcess, timeoutMs);
     if (waitResult == WAIT_TIMEOUT)
     {
@@ -405,6 +448,30 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                                 dir.optLevels.push_back(0);
                         }
 
+                        if (item.contains("targets") || item.contains("target"))
+                        {
+                            dir.targets.clear();
+                            const auto& tVal = item.contains("targets") ? item.at("targets") : item.at("target");
+                            auto addTarget = [&](const std::string& s)
+                            {
+                                if (auto parsed = Emux::TargetFormatFromString(s))
+                                {
+                                    if (std::find(dir.targets.begin(), dir.targets.end(), *parsed) == dir.targets.end())
+                                        dir.targets.push_back(*parsed);
+                                }
+                            };
+                            if (tVal.is_string()) addTarget(tVal.get<std::string>());
+                            else if (tVal.is_array())
+                            {
+                                for (const auto& t : tVal)
+                                    if (t.is_string()) addTarget(t.get<std::string>());
+                            }
+                            if (dir.targets.empty())
+                            {
+                                dir.targets = { Emux::TargetFormat::Pe, Emux::TargetFormat::Elf };
+                            }
+                        }
+
                         items.push_back({ name, testPath, dir });
                     }
                 }
@@ -455,6 +522,13 @@ std::vector<TestItem> TestRunner::ExpandMatrix(std::vector<TestItem> items)
         {
             if (m_Options.filter.empty() || item.name.find(m_Options.filter) != std::string::npos)
                 expanded.push_back(item);
+            continue;
+        }
+
+        if (!item.directive.targets.empty() &&
+            std::find(item.directive.targets.begin(), item.directive.targets.end(), m_Options.target) ==
+                item.directive.targets.end())
+        {
             continue;
         }
 
@@ -654,7 +728,8 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
 
     static std::atomic<uint64_t> s_Counter{0};
     uint64_t id = ++s_Counter;
-    fs::path exePath = outDir / ("_t_" + std::to_string(id) + "_" + item.name + ".exe");
+    fs::path exePath = outDir / ("_t_" + std::to_string(id) + "_" + item.name +
+        (m_Options.target == Emux::TargetFormat::Elf ? ".out" : ".exe"));
 
     // Compilação direta in-process via CompilerDriver
     CompilerDriverOptions driverOpts;
@@ -662,6 +737,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     driverOpts.optLevel = opt;
     driverOpts.linker = m_Options.linker;
     driverOpts.generator = m_Options.generator;
+    driverOpts.target = m_Options.target;
     driverOpts.output = exePath;
     driverOpts.executablePath = m_Options.emuxPath;
     driverOpts.runtimeCacheDir = outDir / ".runtime";
@@ -688,6 +764,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
         project.opt = opt;
         project.linker = m_Options.linker;
         project.generator = m_Options.generator;
+        project.target = m_Options.target;
         project.output = exePath;
 
         std::unordered_set<std::string> visited;
@@ -729,7 +806,28 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     }
 
     // Executa o binario gerado
-    ProcessOutput runProc = ExecProcess("\"" + exePath.string() + "\"", 10000);
+    std::string execCmd;
+    if (m_Options.useWsl)
+    {
+        execCmd = "wsl ";
+        if (!m_Options.wslDistro.empty())
+        {
+            if (m_Options.wslDistro.find(' ') != std::string::npos)
+                execCmd += "-d \"" + m_Options.wslDistro + "\" ";
+            else
+                execCmd += "-d " + m_Options.wslDistro + " ";
+        }
+        const std::string linuxPath = "./" + exePath.generic_string();
+        if (linuxPath.find(' ') != std::string::npos)
+            execCmd += "-- \"" + linuxPath + "\"";
+        else
+            execCmd += "-- " + linuxPath;
+    }
+    else
+    {
+        execCmd = "\"" + exePath.string() + "\"";
+    }
+    ProcessOutput runProc = ExecProcess(execCmd, 10000, m_Options.useWsl);
 
     // Remove executavel temporario e artefactos do driver (o cache .emux e o
     // .exir usam o caminho sem extensao, nao o nome do .exe).
@@ -749,8 +847,9 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     {
         if (item.directive.expectedTrap == ExpectedTrap::TrapUD2)
         {
-            // STATUS_ILLEGAL_INSTRUCTION = 0xC000001D, bash = 132
-            bool isUD2 = (runProc.exitCode == 0xC000001Du) || (runProc.exitCode == 132u);
+            // STATUS_ILLEGAL_INSTRUCTION = 0xC000001D, bash = 132, wsl direct SIGILL = 4
+            bool isUD2 = (runProc.exitCode == 0xC000001Du) || (runProc.exitCode == 132u) ||
+                         (m_Options.useWsl && runProc.exitCode == 4u);
             if (isUD2)
             {
                 result.passed = true;
@@ -765,8 +864,9 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
         }
         else if (item.directive.expectedTrap == ExpectedTrap::TrapSIGSEGV)
         {
-            // STATUS_ACCESS_VIOLATION = 0xC0000005, bash = 139
-            bool isSegv = (runProc.exitCode == 0xC0000005u) || (runProc.exitCode == 139u);
+            // STATUS_ACCESS_VIOLATION = 0xC0000005, bash = 139, wsl direct SIGSEGV = 11
+            bool isSegv = (runProc.exitCode == 0xC0000005u) || (runProc.exitCode == 139u) ||
+                          (m_Options.useWsl && runProc.exitCode == 11u);
             if (isSegv)
             {
                 result.passed = true;
@@ -796,6 +896,10 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
             result.passed = false;
             result.message = "Expected exit " + std::to_string(item.directive.expectedExit) +
                              ", but got " + std::to_string(runProc.exitCode);
+            if (!runProc.output.empty())
+            {
+                result.message += " (" + Trim(runProc.output) + ")";
+            }
         }
     }
 #else
@@ -857,7 +961,7 @@ int TestRunner::Run()
     }
     // O linker TinyCC compila o runtime em memoria; so o caminho gcc precisa
     // do objeto COFF pre-compilado.
-    if (needsX64Runtime && m_Options.linker == LinkerKind::Gcc)
+    if (m_Options.target == Emux::TargetFormat::Pe && needsX64Runtime && m_Options.linker == LinkerKind::Gcc)
     {
         std::error_code ec;
         const fs::path runtimeDir = fs::path("tests/out") / ".runtime";

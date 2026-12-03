@@ -16,6 +16,7 @@
 #include "Emux/Generator/AsmJitX64Generator.hpp"
 #include "Emux/Generator/AsmJitX86Generator.hpp"
 #include "Emux/Generator/CoffWriter.hpp"
+#include "Emux/Generator/ElfWriter.hpp"
 #include "Emux/Generator/IGenerator.hpp"
 #include "Emux/Generator/NasmToolchain.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
@@ -246,6 +247,7 @@ std::string ComputeCompilerKey(const Config::Project& project, const fs::path& e
     hasher.AddDelimited(std::to_string(kObjectFormatVersion));
     hasher.AddDelimited(ArchName(project.arch));
     hasher.AddDelimited(std::string("linker:") + LinkerKindName(project.linker));
+    hasher.AddDelimited(std::string("target:") + TargetFormatName(project.target));
     hasher.AddDelimited(std::string("generator:") + GeneratorKindName(project.generator));
     hasher.AddDelimited("opt:" + std::to_string(project.opt));
     for (const fs::path& include : project.include)
@@ -327,7 +329,9 @@ std::string CodegenSingleModule(BuildModule& module, const Config::Project& proj
     if (!module.ExirModule) return "Module '" + module.Name + "' has no Exir module.";
 
     const ObjectFormat objectFormat =
-        project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
+        (project.linker == LinkerKind::Tcc || project.target == TargetFormat::Elf)
+            ? ObjectFormat::Elf
+            : ObjectFormat::Coff;
 
     std::unique_ptr<IGenerator> generator;
     if (project.generator == GeneratorKind::AsmJit)
@@ -512,32 +516,60 @@ bool CollectLinkObjects(
     const fs::path entryObj = layout.LinkDir / "emux_entry.obj";
     const fs::path linkLog = layout.LinkDir / "link.log";
     const ObjectFormat objectFormat =
-        project.linker == LinkerKind::Tcc ? ObjectFormat::Elf : ObjectFormat::Coff;
+        (project.linker == LinkerKind::Tcc || project.target == TargetFormat::Elf)
+            ? ObjectFormat::Elf
+            : ObjectFormat::Coff;
 
     if (project.linker == LinkerKind::Builtin && project.arch == Architecture::X86_64)
     {
-        CoffWriter writer;
-        CoffSection text;
-        text.Name = ".text";
-        text.Characteristics = 0x60500020u;
-        text.Data = {
-            0x48, 0x83, 0xEC, 0x28,             // sub rsp, 40
-            0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
-            0x89, 0xC1,                         // mov ecx, eax
-            0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
-        };
-        text.Relocations.push_back(CoffRelocation{ 5, entry, CoffRelocationType::Relative32 });
-        text.Relocations.push_back(CoffRelocation{ 12, "ExitProcess", CoffRelocationType::Relative32 });
-        writer.AddSection(std::move(text));
-        writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
-        writer.AddUndefinedSymbol(entry);
-        writer.AddUndefinedSymbol("ExitProcess");
-
-        std::string err;
-        if (!writer.Write(entryObj, err))
+        if (project.target == TargetFormat::Elf)
         {
-            diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
-            return false;
+            ElfWriter writer;
+            ElfSection text;
+            text.Name = ".text";
+            text.Data = {
+                0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+                0x89, 0xC7,                         // mov edi, eax
+                0xB8, 0x3C, 0x00, 0x00, 0x00,       // mov eax, 60 (SYS_exit)
+                0x0F, 0x05                          // syscall
+            };
+            text.Relocations.push_back(ElfRelocation{ 1, entry, ElfRelocationType::PcRelative32 });
+            writer.AddSection(std::move(text));
+            writer.AddSymbol(ElfSymbol{ "emux_entry", 1, 0, true, true });
+            writer.AddUndefinedSymbol(entry);
+
+            std::string err;
+            if (!writer.Write(entryObj, err))
+            {
+                diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin ELF entry stub: " + err);
+                return false;
+            }
+        }
+        else
+        {
+            CoffWriter writer;
+            CoffSection text;
+            text.Name = ".text";
+            text.Characteristics = 0x60500020u;
+            text.Data = {
+                0x48, 0x83, 0xEC, 0x28,             // sub rsp, 40
+                0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+                0x89, 0xC1,                         // mov ecx, eax
+                0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
+            };
+            text.Relocations.push_back(CoffRelocation{ 5, entry, CoffRelocationType::Relative32 });
+            text.Relocations.push_back(CoffRelocation{ 12, "ExitProcess", CoffRelocationType::Relative32 });
+            writer.AddSection(std::move(text));
+            writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
+            writer.AddUndefinedSymbol(entry);
+            writer.AddUndefinedSymbol("ExitProcess");
+
+            std::string err;
+            if (!writer.Write(entryObj, err))
+            {
+                diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
+                return false;
+            }
         }
     }
     else if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
@@ -629,6 +661,7 @@ bool CompilerDriver::PrepareProject(Config::Project& project, Diagnostics& diagn
     if (m_Options.arch) project.arch = *m_Options.arch;
     if (m_Options.optLevel) project.opt = *m_Options.optLevel;
     if (m_Options.generator) project.generator = *m_Options.generator;
+    if (m_Options.target) project.target = *m_Options.target;
     if (!m_Options.output.empty()) project.output = m_Options.output;
 
     const fs::path projectDir = project.sources.empty()
@@ -718,7 +751,7 @@ bool CompilerDriver::PrepareBuildLayout(
 )
 {
     layout.Base = StripOutputExtension(project.output);
-    layout.ExePath = layout.Base.string() + ".exe";
+    layout.ExePath = project.target == TargetFormat::Elf ? project.output : fs::path(layout.Base.string() + ".exe");
     layout.ArchName = ArchName(project.arch);
     layout.CacheRoot = layout.Base;
     layout.CacheRoot += ".emux";
@@ -855,8 +888,9 @@ bool CompilerDriver::RunLink(
     request.Entry = (project.arch == Architecture::X86) ? "_emux_entry" : "emux_entry";
     request.Libraries = libraries;
     request.Kind = project.linker;
+    request.Target = project.target;
     request.IncludeNumericRuntime =
-        (project.linker == LinkerKind::Tcc || project.linker == LinkerKind::Builtin) && project.arch == Architecture::X86_64;
+        (project.linker == LinkerKind::Tcc || project.linker == LinkerKind::Builtin) && project.arch == Architecture::X86_64 && project.target == TargetFormat::Pe;
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
 
@@ -930,6 +964,7 @@ bool CompilerDriver::CompileFile(
     project.arch = m_Options.arch.value_or(Architecture::X86_64);
     project.linker = m_Options.linker;
     project.generator = m_Options.generator.value_or(GeneratorKind::Nasm);
+    project.target = m_Options.target.value_or(DefaultTargetFormat());
     project.subsystem = m_Options.subsystem;
     project.semicolons = m_Options.semicolons;
     project.opt = m_Options.optLevel.value_or(0);

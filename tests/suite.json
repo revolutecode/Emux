@@ -48,7 +48,10 @@
     {
       "name": "exec_wide",
       "path": "cases/exec_wide.ex",
-      "exit": 109
+      "exit": 109,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "exec_subbyte",
@@ -67,7 +70,10 @@
     {
       "name": "exec_float",
       "path": "cases/exec_float.ex",
-      "exit": 183
+      "exit": 183,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "exec_float",
@@ -75,12 +81,18 @@
       "exit": 42,
       "opt": [
         2
+      ],
+      "targets": [
+        "pe"
       ]
     },
     {
       "name": "exec_fixed",
       "path": "cases/exec_fixed.ex",
-      "exit": 80
+      "exit": 80,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "exec_decimal",
@@ -89,12 +101,18 @@
       "opt": [
         0,
         2
+      ],
+      "targets": [
+        "pe"
       ]
     },
     {
       "name": "exec_bigint",
       "path": "cases/exec_bigint.ex",
-      "exit": 155
+      "exit": 155,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "exec_pointer",
@@ -112,6 +130,9 @@
       "opt": [
         0,
         2
+      ],
+      "targets": [
+        "pe"
       ]
     },
     {
@@ -163,7 +184,10 @@
     {
       "name": "exec_func",
       "path": "cases/exec_func.ex",
-      "exit": 231
+      "exit": 231,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "exec_export",
@@ -186,6 +210,9 @@
       "opt": [
         0,
         2
+      ],
+      "targets": [
+        "pe"
       ]
     },
     {
@@ -234,12 +261,18 @@
     {
       "name": "project_stl",
       "path": "multifile/stl/project.json",
-      "exit": 42
+      "exit": 42,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "project_stl_io",
       "path": "multifile/stl_io/project.json",
-      "exit": 69
+      "exit": 69,
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "project_usings",
@@ -458,12 +491,18 @@
     {
       "name": "wide_div_zero_trap_ud2",
       "path": "cases/wide_div_zero.ex",
-      "trap": "ud2"
+      "trap": "ud2",
+      "targets": [
+        "pe"
+      ]
     },
     {
       "name": "fixed_divzero_trap_ud2",
       "path": "cases/fixed_divzero.ex",
-      "trap": "ud2"
+      "trap": "ud2",
+      "targets": [
+        "pe"
+      ]
     }
   ]
 }

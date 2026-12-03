@@ -8,6 +8,7 @@
 #include <Emux/Core/Arch.hpp>
 #include <Emux/Core/GeneratorKind.hpp>
 #include <Emux/Core/LinkerKind.hpp>
+#include <Emux/Core/ObjectFormat.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 
 namespace Emux::Test
@@ -35,6 +36,7 @@ struct TestDirective
     ExpectedTrap expectedTrap = ExpectedTrap::TrapUD2;
     std::vector<Emux::Architecture> archs = { Emux::Architecture::X86_64 };
     std::vector<unsigned> optLevels = { 0 };
+    std::vector<Emux::TargetFormat> targets = { Emux::TargetFormat::Pe, Emux::TargetFormat::Elf };
     std::string requiredExport;
 };
 
@@ -64,6 +66,9 @@ public:
         unsigned jobs = 0;                // 0 = auto (threads de hardware)
         LinkerKind linker = LinkerKind::Gcc;
         GeneratorKind generator = GeneratorKind::Nasm;
+        TargetFormat target = DefaultTargetFormat();
+        bool useWsl = false;
+        std::string wslDistro;
     };
 
     explicit TestRunner(Options options);

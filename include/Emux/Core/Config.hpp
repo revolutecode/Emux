@@ -8,6 +8,7 @@
 #include <Emux/Core/Arch.hpp>
 #include <Emux/Core/GeneratorKind.hpp>
 #include <Emux/Core/LinkerKind.hpp>
+#include <Emux/Core/ObjectFormat.hpp>
 #include <Emux/Core/Semicolon.hpp>
 #include <Emux/Core/Subsystem.hpp>
 
@@ -28,6 +29,7 @@ namespace Emux::Config
         SemicolonMode semicolons = SemicolonMode::Optional;
         LinkerKind linker = LinkerKind::Gcc;
         GeneratorKind generator = GeneratorKind::Nasm;
+        TargetFormat target = DefaultTargetFormat();
         unsigned opt = 0;
         unsigned jobs = 0;
         std::filesystem::path output;

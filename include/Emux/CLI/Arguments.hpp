@@ -16,6 +16,7 @@ struct Arguments
     std::string opt;
     std::string linker;
     std::string generator;
+    std::string target;
 
     unsigned jobs = 0;
     bool force = false;
@@ -28,6 +29,8 @@ struct Arguments
     bool test = false;
     std::string testPath;
     std::string testFilter;
+    bool wsl = false;
+    std::string wslDistro;
 };
 
 Arguments ParseArguments(
