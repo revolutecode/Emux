@@ -203,6 +203,15 @@ limites em execução.
        (sonda de pilha Win64) não pertencem à Exir e continuam no linker/stub
        de plataforma.
 
+12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
+  - Reescrever todo o frontend do Emux compiler em Emux
+  - Manter generator, linker ou qualquer coisa dependente de libs C++/C em C/C++
+  - Devido a complexidade da ideia, isso exige resolução de algumas ideias acima
+  - Essa reescrita complicará pois exigirá escrever estruturas que no C++ são libs prontas (como vector)
+    - Talvez usar libs C
+  - Enquanto facilitará BigInt e os tipos nativos/resolviveis em comptime(poderão ser mais abrangentes)
+
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
