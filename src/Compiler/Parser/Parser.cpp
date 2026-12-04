@@ -557,7 +557,7 @@ void Parser::ParseGroupAttr()
                 }
             }
 
-            // Valor opcional entre parênteses: [[import("kernel32")]]
+            // Valor opcional entre parênteses: [[dllimport("kernel32")]]
             std::string attrValue;
             if (Check(TokenType::LeftParen))
             {

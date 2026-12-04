@@ -8,7 +8,7 @@
 namespace Emux
 {
 
-// Metadados de uma função nativa declarada com [[import(...)]].
+// Metadados de uma função nativa declarada com [[dllimport(...)]].
 struct ImportInfo
 {
     std::string Symbol;     // símbolo no objecto/import library
