@@ -35,11 +35,11 @@ global Start() i64 {
 // case: native_abi (exit 42)
 [Case_native_abi]
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 [[stdcall]]
 global Sleep(u32 milliseconds) void
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 [[stdcall]]
 global GetLastError() u32
 
@@ -53,7 +53,7 @@ global Start() i32 {
 // case: native_fastcall (exit 42)
 [Case_native_fastcall]
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 [[fastcall]]
 global GetTickCount() u32
 
@@ -66,7 +66,7 @@ global Start() i32 {
 // case: native_import (exit 42)
 [Case_native_import]
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 global Sleep(u32 milliseconds) void
 
 global Start() i32 {
@@ -92,7 +92,7 @@ global Start() i32 {
 // case: attr_group (exit 42)
 [Case_attr_group]
 
-[[import("kernel32")],[stdcall]]
+[[dllimport("kernel32")],[stdcall]]
 global Sleep(u32 milliseconds) void
 
 [[fastcall][frame]]

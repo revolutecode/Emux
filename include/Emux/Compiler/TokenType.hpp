@@ -13,6 +13,10 @@ enum class TokenType
     Local,
     Global,
     Using,
+    // Import explicito de outro modulo: 'import Nome' dentro da seccao.
+    Import,
+    // Amizade entre modulos: 'friend Nome' dentro da seccao.
+    Friend,
     Enum,
     Struct,
     If,
@@ -104,6 +108,8 @@ inline bool IsKeyword(TokenType type)
         case TokenType::Local:
         case TokenType::Global:
         case TokenType::Using:
+        case TokenType::Import:
+        case TokenType::Friend:
         case TokenType::Enum:
         case TokenType::Struct:
         case TokenType::If:

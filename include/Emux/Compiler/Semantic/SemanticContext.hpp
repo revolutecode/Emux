@@ -51,6 +51,10 @@ inline constexpr std::uint32_t kMaxFrameBytes = 256 * 1024;
 // semântica do programa inteiro, não de um arquivo isolado.
 struct SemanticContext
 {
+    // Nome exato do modulo de entrada, detetado sem distinguir maiusculas
+    // ('Main', 'main', 'MAIN'). Vazio enquanto a analise do projeto nao corre.
+    std::string EntryModule;
+
     std::unordered_map<std::string, Scope> Scopes;
     std::unordered_map<std::string, Type> Variables;
     // Variaveis declaradas [[const]]: imutaveis depois da inicializacao.

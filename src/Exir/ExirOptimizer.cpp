@@ -912,7 +912,11 @@ void OptimizeFunction(Function& fn)
 
 bool IsEntryFunctionName(const std::string& name)
 {
-    return name == "main_Start" || name == "main__Start" || name == "Start" || name == "_Start";
+    // A entrada vive no modulo [Main] (grafia preservada, papel case-insensitive),
+    // logo o nome Exir termina em _Start ou __Start. A poda e conservadora:
+    // manter viva uma funcao com esse sufixo nunca remove codigo alcancavel.
+    return name == "Start" || name == "_Start" ||
+        (name.size() >= 6 && name.compare(name.size() - 6, 6, "_Start") == 0);
 }
 
 void PruneDeadFunctions(Ir& ir)

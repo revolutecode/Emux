@@ -7,5 +7,5 @@ local Helper() i32 {
 }
 
 global Start() i32 {
-    return GetA() + Helper()
+    return A::GetA() + Helper()
 }

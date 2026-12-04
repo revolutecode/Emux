@@ -221,7 +221,7 @@ local q : Pair = Make()                       // copia o resultado
   registo, pelo que os bytes de padding ficam a zero.
 - Structs maiores que a palavra nativa **não** são suportadas por valor em
   parâmetros/retornos (erro de compilação); use um ponteiro (`Pair*`).
-- A ABI nativa (`[[import]]`) não suporta structs por valor em parâmetros nem
+- A ABI nativa (`[[dllimport]]`) não suporta structs por valor em parâmetros nem
   retornos; use um ponteiro.
 - O inicializador de uma `local` aceita uma chamada que retorna a struct
   (`local q : Pair = Make()`), copiando o bloco recebido.

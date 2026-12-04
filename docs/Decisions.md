@@ -1962,3 +1962,39 @@ Validacao:
 - cmake --preset release e cmake --build --preset fast.
 - build/release/emux.exe --test tests -j 4: 71/71.
 - tests/smoke.sh build/release/emux.exe: verde.
+
+=== 2026-12-04: modulos reais a partir das secoes (fase 1 da ideia 10) ===
+
+Objetivo: dar identidade de modulo as secoes [Nome] e preparar o modelo para as
+fases seguintes da ideia 10. Esta fase nao fecha a ideia; a aplicacao coerciva
+de import/friend fica para depois.
+
+- Identidade: a seccao [Nome] e o modulo Nome. A identidade e exata e
+  case-sensitive ([Math] != [math], Math::Soma != Math::soma). Palavras-chave e
+  atributos continuam case-insensitive. [Main] e a entrada em qualquer grafia
+  (Main/main/MAIN), mas a grafia escrita e preservada nos simbolos; duas
+  grafias de entrada no mesmo projeto sao ambiguidade fatal.
+- SectionNode (NodeType::Section) passa a ser no de primeira classe: dono das
+  declaracoes da seccao e das listas Import e Friend. O Program passa a conter
+  secoes, nao declaracoes soltas; SemanticAnalyzer e Lowering atravessam-nas
+  com TopLevelNodes.
+- Sintaxe nova, dentro da seccao: 'import Nome' e 'friend Nome'. Importar o
+  mesmo modulo duas vezes e valido (aresta unica). O antigo [[import("dll")]]
+  colide com a keyword e passa a erro explicito que indica [[dllimport("dll")]];
+  AttrId::Import -> AttrId::DllImport, com STD, testes e docs migrados.
+- Agregacao multi-ficheiro: reabrir [Nome] em ficheiros diferentes acumula AST,
+  escopos, atributos de seccao, ficheiros e hashes no mesmo Module logico. A
+  compilacao produz um objeto por modulo, nao por ficheiro; a ordem de sources
+  nao afeta a identidade nem a chave de cache. Chamadas e globais de outros
+  modulos tornam-se externos resolvidos no link.
+- Grafo de modulos validado antes da semantica: imports/amigos inexistentes
+  (E0406), ciclos de import com o caminho completo (E0407) e simbolos publicos
+  duplicados (E0202). local continua privado ao modulo (o teste
+  local_isolation passou a usar [A] e [Main]).
+- Sem mudanca de gramatica Exir, layout do .emo ou ABI; object_format
+  mantem-se 20.
+
+Validacao:
+- cmake --preset release e cmake --build --preset fast.
+- build/release/emux.exe --test tests/suite.json: 74/74.
+- tests/smoke.sh build/release/emux.exe: verde.

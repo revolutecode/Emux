@@ -9,6 +9,12 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Adicionado
+- **Módulos reais a partir das secções (fase 1 da ideia 10)**: `[Nome]` passa a ser a identidade de um módulo lógico. Reabrir `[Nome]` em ficheiros diferentes acumula declarações no mesmo módulo e a compilação produz **um objeto por módulo**. Novo `SectionNode` como nó de primeira classe (dono das declarações, `import` e `friend`), sintaxe `import Nome` e `friend Nome` dentro da secção, e validação do grafo de módulos: imports/amigos inexistentes (`E0406`) e ciclos de import (`E0407`). A identidade de módulos e símbolos passa a ser case-sensitive (`[Math]` ≠ `[math]`, `Math::Soma` ≠ `Math::soma`); `[Main]` continua a ser a entrada em qualquer grafia, preservando a grafia escrita nos símbolos. Documentação em `docs/Modules.md`.
+
+### Alterado
+- **`[[import("dll")]]` renomeado para `[[dllimport("dll")]]`**: a keyword `import` passa a ser reservada para módulos Emux. O nome antigo produz um erro explícito com a migração; a ABI e o `object_format` (20) não mudam. Toda a STD, testes e documentação foram migrados.
+
 ### Alterado
 - **Um único `Module` e nomes coerentes no pipeline**: `BuildModule` passa a `Emux::Module` e a IR (`Exir::Module`) passa a `Exir::Ir`, vivendo por valor em `Module::Ir` (`IrText` para a forma textual). `CompilerContext` passa a `FrontendContext`; a pasta `Builder/` passa a `Lowering/` (`IRContext` → `LoweringContext`, `IRExpressionBuilder` → `ExpressionLowering`) e `Lowering::Lower(Module&)` escreve diretamente na IR. Sem alteração da gramática Exir, do layout do `.emo`, da ABI ou do `object_format` (20).
 

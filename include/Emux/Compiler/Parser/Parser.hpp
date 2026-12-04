@@ -13,6 +13,7 @@
 #include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Parser/OptionalToken.hpp>
 #include <Emux/Compiler/AST/Program.hpp>
+#include <Emux/Compiler/AST/SectionNode.hpp>
 #include <Emux/Compiler/AST/FunctionParameter.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/DeclarationNode.hpp>
@@ -88,6 +89,8 @@ private:
     bool ParseDeclaration(DeclarationNode& declaration);
 
     void ParseUsing(Node& node);
+    void ParseImport();
+    void ParseFriend();
     void ParseEnum(Node& node);
     void ParseStruct(Node& node, bool exported = true);
     
@@ -146,7 +149,13 @@ private:
 
     FrontendContext& m_Context;
     std::unordered_map<std::string, Scope> m_Scopes;
-    
+
+    // AST do ficheiro em construcao e a seccao ativa. Um SectionNode por
+    // grafia de seccao neste ficheiro; reabrir [Nome] reutiliza o mesmo no.
+    Program* m_Program = nullptr;
+    SectionNode* m_CurrentSection = nullptr;
+    std::unordered_map<std::string, SectionNode*> m_SectionNodes;
+
     size_t m_Position = 0;
     Scope m_CurrentScope;
     AttrSet m_Pending;

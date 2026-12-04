@@ -1,0 +1,12 @@
+{
+    "project": {
+        "name": "multi_modules",
+        "type": "executable",
+        "include": ["."],
+        "sources": ["math.ex", "main.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/multifile_modules"
+    }
+}

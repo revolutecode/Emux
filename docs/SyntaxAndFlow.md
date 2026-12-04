@@ -17,9 +17,49 @@ global Start() i32 {
 }
 ```
 
-- Cada seção cria um namespace/escopo global.
-- `[Main]` é a seção padrão onde reside o ponto de entrada `Start()` ou `_Start()`.
-- O acesso a símbolos de outras seções ou módulos segue a sintaxe `Secao::simbolo` (ex.: `std::println`).
+- Cada seção cria um módulo e um namespace global. A identidade é o nome exato
+  da seção: `[Math]` e `[math]` são módulos distintos (tudo é case-sensitive,
+  incluindo símbolos: `Math::Soma` ≠ `Math::soma`).
+- `[Main]` é o módulo de entrada e reconhece `Start()` ou `_Start()`. A grafia
+  exata é preservada (`[main]`/`[MAIN]` também contam como entrada), mas os
+  símbolos continuam qualificados pela grafia escrita.
+- Reabrir `[Nome]` — no mesmo ficheiro ou em ficheiros diferentes — acumula
+  declarações no mesmo módulo lógico. A compilação produz um objeto por módulo,
+  independentemente de quantos ficheiros contribuem para ele.
+- O acesso a símbolos de outros módulos segue a sintaxe `Modulo::simbolo`
+  (ex.: `Math::Soma`) e requer `import Modulo` dentro da seção consumidora.
+- `global` é a API pública do módulo; `local` é privado ao módulo (ou variável
+  local dentro de uma função). Um `local` de outro módulo não resolve.
+- `friend Nome` declara `Nome` como amigo do módulo atual, concedendo-lhe acesso
+  aos símbolos `local`. A amizade é dirigida (A amigo de B não implica o
+  inverso).
+
+```emux
+[Math]
+
+global Soma(i32 a, i32 b) i32 {
+    return a + b
+}
+
+[Main]
+
+import Math
+
+global Start() i32 {
+    return Math::Soma(20, 22)
+}
+```
+
+O `import` é textualmente distinto de `#include`: `#include` continua a
+inclusão textual do preprocessador e não substitui imports. Importar o mesmo
+módulo duas vezes é válido; imports inexistentes, públicos duplicados e ciclos
+de import produzem diagnóstico.
+
+> Estado atual da ideia 10: a agregação multi-ficheiro, o grafo de imports
+> (existência e ciclos) e a sintaxe `import`/`friend` já funcionam. A
+> verificação de visibilidade que exige `import`/`friend` para aceder a
+> símbolos de outro módulo entra numa fase seguinte; até lá, o código atual
+> continua a compilar sem imports explícitos. Ver `docs/Modules.md`.
 
 ### Propriedades da seção (atributos inline)
 
@@ -229,7 +269,7 @@ Os atributos personalizam comportamentos do compilador e geração de código:
 - `[[unrestrict]]`: Permite conversão estrutural livre entre tipos semelhantes.
 - `[[packed]]`: Numa struct, alinhamento de 1 byte sem padding.
 - `[[align(N)]]`: Numa struct ou campo, força o alinhamento a `N` bytes.
-- `[[import("dll")]]`: Importa uma função externa de biblioteca compartilhada (ex: `user32`, `kernel32`).
+- `[[dllimport("dll")]]`: Importa uma função externa de biblioteca compartilhada (ex: `user32`, `kernel32`). O nome antigo `[[import("dll")]]` é erro e indica a migração.
 - `[[export]]`: Exporta o símbolo explicitamente para a tabela de exportação do executável.
 - `[[cdecl]]`, `[[stdcall]]`, `[[fastcall]]`: Especifica a convenção de chamada nativa.
 - `[[frame]]`: Garante slot de moldura estável para variável local de pilha.

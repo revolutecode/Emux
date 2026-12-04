@@ -2,23 +2,23 @@
 
 global side_acc : i32 = 0
 
-local bump_side(i32 v) i32 {
+global bump_side(i32 v) i32 {
     side_acc = side_acc + v
     return side_acc
 }
 
 [[always_inline]]
-local fast_add(i32 a, i32 b) i32 {
+global fast_add(i32 a, i32 b) i32 {
     return a + b
 }
 
 [[noinline]]
-local keep_call(i32 a, i32 b) i32 {
+global keep_call(i32 a, i32 b) i32 {
     return a * b + 1
 }
 
 [[always_inline]]
-local clamp_pos(i32 v) i32 {
+global clamp_pos(i32 v) i32 {
     if (v > 0) {
         return v
     } else {

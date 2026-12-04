@@ -15,7 +15,8 @@ enum class AttrId : uint8_t {
     Volatile,
     Restrict,
     Unrestrict,
-    Import,
+    // Import de simbolo/DLL nativa: [[dllimport("kernel32")]].
+    DllImport,
     Export,
     Stdcall,
     Cdecl,
@@ -41,7 +42,7 @@ enum class AttrId : uint8_t {
 
 struct AttrSet {
     std::bitset<size_t(AttrId::Count)> flags;
-    // Valor opcional de cada atributo, ex: [[import("kernel32")]].
+    // Valor opcional de cada atributo, ex: [[dllimport("kernel32")]].
     std::array<std::string, size_t(AttrId::Count)> values;
 
     void Set(AttrId id) { flags.set(size_t(id)); }
@@ -69,7 +70,7 @@ static const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"volatile", AttrId::Volatile},
     {"restrict", AttrId::Restrict},
     {"unrestrict", AttrId::Unrestrict},
-    {"import", AttrId::Import},
+    {"dllimport", AttrId::DllImport},
     {"export", AttrId::Export},
     {"stdcall", AttrId::Stdcall},
     {"cdecl", AttrId::Cdecl},

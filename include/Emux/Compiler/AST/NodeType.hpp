@@ -6,6 +6,8 @@ namespace Emux
 enum class NodeType
 {
     Program,
+    // Seccao [Nome]: identidade do modulo e dona das suas declaracoes.
+    Section,
     Using,
     // Declaracao '<nome> : <tipo> [= valor]'. StorageClass distingue a regiao
     // estatica (global) do slot da frame (local).

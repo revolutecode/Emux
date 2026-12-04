@@ -295,6 +295,21 @@
       "exit": 42
     },
     {
+      "name": "project_modules",
+      "path": "multifile/modules/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_modules_globals",
+      "path": "multifile/modules_globals/project.json",
+      "exit": 17
+    },
+    {
+      "name": "project_modules_split",
+      "path": "multifile/modules_split/project.json",
+      "exit": 42
+    },
+    {
       "name": "project_struct_visibility",
       "path": "multifile/struct_visibility/project.json",
       "exit": 35
@@ -349,7 +364,8 @@
         "'global' is only allowed at section scope. Use 'local' for variables inside a function.",
         "'exir' blocks are not implemented yet; raw Exir emission is not available.",
         "'[[local]]' is not an attribute; use the 'local' keyword before the declaration.",
-        "'[[global]]' is not an attribute; use the 'global' keyword before the declaration."
+        "'[[global]]' is not an attribute; use the 'global' keyword before the declaration.",
+        "Attribute 'import' was renamed to 'dllimport'; use [[dllimport(\"...\")]] for native symbols, or the 'import Nome' keyword for Emux modules."
       ]
     },
     {
@@ -359,19 +375,19 @@
         "E0205"
       ],
       "messages": [
-        "String literal of 4 bytes does not fit in buffer 'case_buffer_overflow_error::text' of 2 bytes.",
-        "Cannot assign 'u8' to buffer 'case_buffer_assign_error::text'; expected a string literal or another buffer.",
+        "String literal of 4 bytes does not fit in buffer 'Case_buffer_overflow_error::text' of 2 bytes.",
+        "Cannot assign 'u8' to buffer 'Case_buffer_assign_error::text'; expected a string literal or another buffer.",
         "Index 5 is out of bounds for a buffer of 4 bytes.",
         "Buffer slice is out of bounds: wanted 20 bytes, but only 13 bytes remain.",
         "Cast to 'u32' reads 4 bytes, but the buffer has only 2 bytes remaining.",
         "Buffer of 2 bytes is too small to convert to 'u32*'.",
         "Invalid static_cast from 'u8*' to 'u32*'.",
-        "Buffer 'case_buffer_restrict_assign_error::text' is declared [[restrict]]; conversion to 'u8*' requires an explicit static_cast.",
-        "Buffer argument is declared [[restrict]]; conversion to 'u8*' in function call 'case_buffer_restrict_arg_error::First' requires an explicit static_cast.",
-        "Buffer 'case_buffer_restrict_return_error::text' is declared [[restrict]]; returning it as 'u8*' requires an explicit static_cast.",
-        "Cannot assign to immutable variable 'case_buffer_const_error::text' declared [[const]].",
-        "Cannot write through 'case_buffer_const_deref_error::text' because it is declared [[const]].",
-        "Const buffer 'case_buffer_const_init_error::text' must be initialized with a string literal.",
+        "Buffer 'Case_buffer_restrict_assign_error::text' is declared [[restrict]]; conversion to 'u8*' requires an explicit static_cast.",
+        "Buffer argument is declared [[restrict]]; conversion to 'u8*' in function call 'Case_buffer_restrict_arg_error::First' requires an explicit static_cast.",
+        "Buffer 'Case_buffer_restrict_return_error::text' is declared [[restrict]]; returning it as 'u8*' requires an explicit static_cast.",
+        "Cannot assign to immutable variable 'Case_buffer_const_error::text' declared [[const]].",
+        "Cannot write through 'Case_buffer_const_deref_error::text' because it is declared [[const]].",
+        "Const buffer 'Case_buffer_const_init_error::text' must be initialized with a string literal.",
         "Cannot read through an empty buffer view; the slice has no bytes left.",
         "Comparison requires two integers, two pointers or two blocks, but got 'b32' and 'i32'."
       ]
@@ -383,15 +399,15 @@
         "error"
       ],
       "messages": [
-        "Cannot assign 'b' to struct 'case_struct_nominal_error::a' of type 'a'; distinct struct types need [[unrestrict]] for structural equivalence.",
-        "Aggregate has 1 element(s) but struct 'case_struct_aggregate_count_error::pair' has 2 field(s).",
+        "Cannot assign 'B' to struct 'Case_struct_nominal_error::a' of type 'A'; distinct struct types need [[unrestrict]] for structural equivalence.",
+        "Aggregate has 1 element(s) but struct 'Case_struct_aggregate_count_error::Pair' has 2 field(s).",
         "Constant value does not fit in type 'u16' for field 'a'.",
-        "Parametro 'b' de 'case_struct_byval_size_error::Use' nao pode ser 'big' por valor; structs com mais de 8 bytes nao sao suportados em parametros. Use um ponteiro.",
-        "Parametro 'p' de 'case_struct_byval_import_error::Native' nao pode ser 'pair'; a ABI nativa nao suporta structs por valor em parametros. Use um ponteiro.",
-        "Parametro [[restrict]] de 'case_struct_restrict_layout_error::Take' exige a struct nominal 'a'; 'b' nao e exatamente esse tipo (structs apenas com o mesmo layout ou literais anonimos sao rejeitados).",
-        "Um literal agregado anonimo nao e aceite como argumento da struct 'pair' em 'case_struct_restrict_aggregate_error::Sum' (parametro [[restrict]] exige identidade nominal); declare uma local desse tipo e passe-a.",
-        "Buffer 'case_struct_to_buffer_error::s' of 4 bytes does not fit in local 'case_struct_to_buffer_error::buf' of 2 bytes.",
-        "Circular struct layout: 'case_struct_replacement_cycle_error::A' contains itself by value."
+        "Parametro 'b' de 'Case_struct_byval_size_error::Use' nao pode ser 'Big' por valor; structs com mais de 8 bytes nao sao suportados em parametros. Use um ponteiro.",
+        "Parametro 'p' de 'Case_struct_byval_import_error::Native' nao pode ser 'Pair'; a ABI nativa nao suporta structs por valor em parametros. Use um ponteiro.",
+        "Parametro [[restrict]] de 'Case_struct_restrict_layout_error::Take' exige a struct nominal 'A'; 'B' nao e exatamente esse tipo (structs apenas com o mesmo layout ou literais anonimos sao rejeitados).",
+        "Um literal agregado anonimo nao e aceite como argumento da struct 'Pair' em 'Case_struct_restrict_aggregate_error::Sum' (parametro [[restrict]] exige identidade nominal); declare uma local desse tipo e passe-a.",
+        "Buffer 'Case_struct_to_buffer_error::s' of 4 bytes does not fit in local 'Case_struct_to_buffer_error::buf' of 2 bytes.",
+        "Circular struct layout: 'Case_struct_replacement_cycle_error::A' contains itself by value."
       ]
     },
     {
@@ -401,7 +417,7 @@
         "E0202"
       ],
       "messages": [
-        "Impossible conversion of Case_enum_restrict_error_Color to Counter in function call 'case_enum_restrict_error::Use'.",
+        "Impossible conversion of Case_enum_restrict_error_Color to Counter in function call 'Case_enum_restrict_error::Use'.",
         "Enum element 'Red' is already defined.",
         "Enum element 'Write' needs an explicit value: the auto-increment is off.",
         "Value of enum element 'Red' is not exactly representable in 'Case_enum_overflow_error_Color'.",
@@ -409,7 +425,7 @@
         "Enum element 'Hello' of buffer type must be a string literal.",
         "String literal of 13 bytes does not fit in enum element 'Hello' of 4 bytes.",
         "Unknown or invalid type 'u4294967296' in enum.",
-        "Type 'case_enum_redefine_error::Case_enum_redefine_error_Color' already defined.",
+        "Type 'Case_enum_redefine_error::Case_enum_redefine_error_Color' already defined.",
         "[[step]] expects an integer or 'off', got 'two'.",
         "Enum of type 'Case_enum_step_type_error_Refs' has no auto-increment; remove [[step]] and give every element a value.",
         "Enum of type 'Case_enum_unsupported_error_Refs' is not supported; use an integer, float, fixed-point or buffer type."
@@ -425,50 +441,57 @@
         "E0212",
         "E0213",
         "E0224",
-        "E0403"
+        "E0403",
+        "E0406",
+        "E0407"
       ],
       "messages": [
-        "Function 'case_macro_fn_recursion::Case_macro_fn_recursion_F' not defined.",
-        "Function 'case_undefined_function::Missing' not defined.",
+        "Function 'Case_macro_fn_recursion::Case_macro_fn_recursion_F' not defined.",
+        "Function 'Case_undefined_function::Missing' not defined.",
         "Valor de retorno excede 64 bits; retornos largos nao sao suportados.",
-        "Argumento de 'case_bigint_arg_error::Take' excede 64 bits; inteiros largos nao sao suportados como argumentos.",
-        "Parametro 'v' de 'case_wide_param_error::F' nao pode ser 'u128'; inteiros com mais de 64 bits nao sao suportados em parametros.",
-        "Funcao 'case_wide_return_error::F' nao pode retornar 'u128'; inteiros com mais de 64 bits nao sao suportados em retornos.",
+        "Argumento de 'Case_bigint_arg_error::Take' excede 64 bits; inteiros largos nao sao suportados como argumentos.",
+        "Parametro 'v' de 'Case_wide_param_error::F' nao pode ser 'u128'; inteiros com mais de 64 bits nao sao suportados em parametros.",
+        "Funcao 'Case_wide_return_error::F' nao pode retornar 'u128'; inteiros com mais de 64 bits nao sao suportados em retornos.",
         "Unknown or invalid type 'u4294967296'.",
         "Unknown or invalid type 'q32.32'.",
-        "Parametro 'v' de 'case_float_param_error::Native' nao pode ser 'f32'; a ABI nativa nao suporta float e ponto fixo em parametros. Use um ponteiro.",
-        "Funcao 'case_float_return_error::Native' nao pode retornar 'f32'; a ABI nativa nao suporta float e ponto fixo em retornos. Use um ponteiro.",
-        "Cannot assign a void expression to 'case_void_value_error::x'.",
+        "Parametro 'v' de 'Case_float_param_error::Native' nao pode ser 'f32'; a ABI nativa nao suporta float e ponto fixo em parametros. Use um ponteiro.",
+        "Funcao 'Case_float_return_error::Native' nao pode retornar 'f32'; a ABI nativa nao suporta float e ponto fixo em retornos. Use um ponteiro.",
+        "Cannot assign a void expression to 'Case_void_value_error::x'.",
         "Unknown or invalid type 'u4294967296'.",
-        "'case_duplicate_symbol_error::Foo' is already declared as a variable.",
-        "Export symbol 'dup' is already defined by function 'case_export_collision_error::A'.",
-        "Impossible conversion of Offset to Counter in function call 'case_using_restrict_error::Bump'.",
-        "Impossible conversion of u8 to bool in function call 'case_bool_literal_error::Take'.",
-        "Type alias 'case_builtin_redefine_error::usize' cannot redefine a built-in type.",
+        "'Case_duplicate_symbol_error::Foo' is already declared as a variable.",
+        "Export symbol 'dup' is already defined by function 'Case_export_collision_error::A'.",
+        "Impossible conversion of Offset to Counter in function call 'Case_using_restrict_error::Bump'.",
+        "Impossible conversion of u8 to bool in function call 'Case_bool_literal_error::Take'.",
+        "Type alias 'Case_builtin_redefine_error::usize' cannot redefine a built-in type.",
         "Compound assignment '*=' cannot be applied to 'u8*' and 'u8'.",
         "Arithmetic operator requires numeric operands, but got 'u8*' and 'u8*'.",
-        "Cannot assign to immutable variable 'case_increment_const_error::x' declared [[const]].",
+        "Cannot assign to immutable variable 'Case_increment_const_error::x' declared [[const]].",
         "Decimal literal cannot be assigned to 'i32'; use a fixed or float variable, or static_cast.",
-        "Cannot assign to immutable variable 'case_const_reassign_error::x' declared [[const]].",
-        "Initializer is not exactly representable in const variable 'case_const_fit_error::small' of type 'u8'.",
-        "Variable 'case_global_init_pointer_error::p' of type 'u8*' cannot take an initializer; only integer, float, fixed-point or buffer types do.",
-        "Cannot assign to immutable variable 'case_section_attr_const_error::x' declared [[const]].",
-        "Function 'case_local_noframe_error::Add' is [[noframe]]; it cannot declare local 'case_local_noframe_error::r'.",
+        "Cannot assign to immutable variable 'Case_const_reassign_error::x' declared [[const]].",
+        "Initializer is not exactly representable in const variable 'Case_const_fit_error::small' of type 'u8'.",
+        "Variable 'Case_global_init_pointer_error::p' of type 'u8*' cannot take an initializer; only integer, float, fixed-point or buffer types do.",
+        "Cannot assign to immutable variable 'Case_section_attr_const_error::x' declared [[const]].",
+        "Function 'Case_local_noframe_error::Add' is [[noframe]]; it cannot declare local 'Case_local_noframe_error::r'.",
         "[[frame]] guarantees a stable stack slot; it only applies to a 'local' declared inside a function.",
         "[[noframe]] is a function attribute; it cannot be applied to a 'local'.",
         "Index 7 is out of bounds for a buffer of 4 bytes.",
-        "Cannot write through 'case_local_const_buffer_write_error::msg' because it is declared [[const]].",
-        "Function 'case_frame_noframe_conflict_error::Stable' cannot be both [[frame]] and [[noframe]].",
-        "Cannot export 'case_local_export_error::r': a local lives on the stack frame.",
+        "Cannot write through 'Case_local_const_buffer_write_error::msg' because it is declared [[const]].",
+        "Function 'Case_frame_noframe_conflict_error::Stable' cannot be both [[frame]] and [[noframe]].",
+        "Cannot export 'Case_local_export_error::r': a local lives on the stack frame.",
         "The left operand of a logical operator must be an integer or a pointer, but got 'b104'.",
         "'break' is only allowed inside a 'while' or a 'for' loop.",
         "'continue' is only allowed inside a 'while' or a 'for' loop.",
         "Implicit conversion from 'u32' to 'i32' reinterprets the value; use an explicit cast.",
-        "Implicit conversion from 'u8' to 'u8*' in assignment to 'case_pointer_from_int_error::p'.",
-        "Constant value does not fit in type 'u32' in declaration of local 'case_negative_unsigned_error::u'.",
+        "Implicit conversion from 'u8' to 'u8*' in assignment to 'Case_pointer_from_int_error::p'.",
+        "Constant value does not fit in type 'u32' in declaration of local 'Case_negative_unsigned_error::u'.",
         "Division by zero in a constant expression.",
         "Modulo by zero in a constant expression.",
-        "Frame da funcao 'case_frame_limit_error::Start' excede o limite de 262144 bytes (local 'case_frame_limit_error::big' soma 300000 bytes). Reduza o tamanho dos locais."
+        "Frame da funcao 'Case_frame_limit_error::Start' excede o limite de 262144 bytes (local 'Case_frame_limit_error::big' soma 300000 bytes). Reduza o tamanho dos locais.",
+        "Module 'Case_import_missing_error' imports unknown module 'NoSuchModule'.",
+        "Circular module import: Case_import_cycle_a -> Case_import_cycle_b -> Case_import_cycle_a.",
+        "Module 'Case_friend_missing_error' declares unknown friend module 'NoSuchFriend'.",
+        "Function 'Case_duplicate_export_error::Dup' already defined.",
+        "Multiple entry modules found ([Main], [main]); the entry module may use only one spelling."
       ]
     },
     {

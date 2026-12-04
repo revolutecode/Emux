@@ -71,7 +71,7 @@ struct Pair {
     b : u16
 }
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 global Native(Pair p) i32
 
 global Start() i32 {

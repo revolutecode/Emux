@@ -17,12 +17,14 @@ struct Keyword
 // Tabela unica de palavras reservadas. O lexer converte o texto no TokenType
 // correspondente; o parser nunca precisa de comparar textos de palavras-chave.
 // 'func' e 'var' ja nao existem: a linguagem usa 'global' e 'local'.
-inline constexpr std::array<Keyword, 15> kKeywords{{
+inline constexpr std::array<Keyword, 17> kKeywords{{
     { "return", TokenType::Return },
     { "exir", TokenType::Exir },
     { "local", TokenType::Local },
     { "global", TokenType::Global },
     { "using", TokenType::Using },
+    { "import", TokenType::Import },
+    { "friend", TokenType::Friend },
     { "enum", TokenType::Enum },
     { "struct", TokenType::Struct },
     { "if", TokenType::If },

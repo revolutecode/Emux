@@ -1,4 +1,4 @@
-[Main]
+[A]
 
 local my_var : i32 = 10
 

@@ -1,0 +1,12 @@
+{
+    "project": {
+        "name": "multi_modules_split",
+        "type": "executable",
+        "include": ["."],
+        "sources": ["math_more.ex", "main.ex", "math_core.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/multifile_modules_split"
+    }
+}

@@ -294,6 +294,9 @@ void Parser::Parse()
     // anexados ao mesmo Program; escopos ([Main], [stl], ...) são preservados
     // entre arquivos para que reabrir uma seção continue a mesma.
     Program& program = *m_Context.AST;
+    m_Program = &program;
+    m_CurrentSection = nullptr;
+    m_SectionNodes.clear();
     m_Scopes = m_Context.Scopes;
     m_Position = 0;
 
@@ -353,15 +356,15 @@ void Parser::Parse()
 
                     if (Check(TokenType::Identifier) && Peek(1).Type == TokenType::LeftParen)
                     {
-                        ParseFunction(program, !isLocal);
+                        ParseFunction(*m_CurrentSection, !isLocal);
                     }
                     else if (Check(TokenType::Identifier) && Peek(1).Type == TokenType::Colon)
                     {
-                        ParseVariable(program, !isLocal);
+                        ParseVariable(*m_CurrentSection, !isLocal);
                     }
                     else if (Check(TokenType::Struct))
                     {
-                        ParseStruct(program, !isLocal);
+                        ParseStruct(*m_CurrentSection, !isLocal);
                     }
                     else
                     {
@@ -376,16 +379,22 @@ void Parser::Parse()
                     break;
                 }
                 case TokenType::Exir:
-                    ParseIR(program);
+                    ParseIR(*m_CurrentSection);
                     break;
                 case TokenType::Using:
-                    ParseUsing(program);
+                    ParseUsing(*m_CurrentSection);
+                    break;
+                case TokenType::Import:
+                    ParseImport();
+                    break;
+                case TokenType::Friend:
+                    ParseFriend();
                     break;
                 case TokenType::Enum:
-                    ParseEnum(program);
+                    ParseEnum(*m_CurrentSection);
                     break;
                 case TokenType::Struct:
-                    ParseStruct(program);
+                    ParseStruct(*m_CurrentSection);
                     break;
                 case TokenType::Identifier:
                 {
@@ -397,13 +406,13 @@ void Parser::Parse()
                             "Variables must be declared with 'global' or 'local': '" +
                             Current().Text + " : <type>'."
                         );
-                        ParseVariable(program, true);
+                        ParseVariable(*m_CurrentSection, true);
                         break;
                     }
                     [[fallthrough]];
                 }
                 default:
-                    ParseExpression(program);
+                    ParseExpression(*m_CurrentSection);
                     EndStatement();
                     break;
             }
@@ -516,9 +525,20 @@ void Parser::ParseGroupAttr()
             auto it = kAttrTable.find(attrName);
             if (it == kAttrTable.end())
             {
+                // O antigo atributo de import nativo colidia com a keyword
+                // 'import'; foi renomeado para [[dllimport(...)]].
+                if (attrName == "import")
+                {
+                    m_Context.Diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        nameTk->get().Location,
+                        "Attribute 'import' was renamed to 'dllimport'; use [[dllimport(\"...\")]] "
+                        "for native symbols, or the 'import Nome' keyword for Emux modules."
+                    );
+                }
                 // Visibilidade deixou de ser um atributo: 'local' e 'global'
                 // sao keywords e aplicam-se antes da declaracao.
-                if (attrName == "local" || attrName == "global")
+                else if (attrName == "local" || attrName == "global")
                 {
                     m_Context.Diagnostics.Add(
                         DiagnosticLevel::Error,
@@ -735,7 +755,7 @@ bool Parser::ParseDeclaration(
         return false;
     }
 
-    std::string scopedName = ToLower(m_CurrentScope.Name.Text) + "::" + name->get().Text;
+    std::string scopedName = m_CurrentScope.Name.Text + "::" + name->get().Text;
     
     Token scopedToken{
         .Type = TokenType::Identifier,
@@ -816,7 +836,7 @@ void Parser::ParseUsing(
         return;
     }
 
-    std::string scopedName = ToLower(m_CurrentScope.Name.Text) + "::" + name->get().Text;
+    std::string scopedName = m_CurrentScope.Name.Text + "::" + name->get().Text;
 
     Token scopedToken{
         .Type = TokenType::Identifier,
@@ -837,6 +857,64 @@ void Parser::ParseUsing(
 
     node.Children.push_back(std::move(usingNode));
 
+    EndStatement();
+}
+
+void Parser::ParseImport()
+{
+    const Token keyword = Current();
+    Consume(TokenType::Import, "Expected 'import'.");
+
+    if (!m_CurrentSection)
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            keyword.Location,
+            "'import' must appear inside a module section, e.g. [Main]."
+        );
+        Synchronize();
+        return;
+    }
+
+    SkipNewLines();
+    auto name = Consume(TokenType::Identifier, "Expected module name after 'import'.");
+    if (!name)
+    {
+        Synchronize();
+        return;
+    }
+
+    // Importar o mesmo módulo duas vezes é válido e não duplica a aresta; o
+    // registo é deduplicado mais tarde, no grafo de módulos.
+    m_CurrentSection->Imports.push_back(name->get());
+    EndStatement();
+}
+
+void Parser::ParseFriend()
+{
+    const Token keyword = Current();
+    Consume(TokenType::Friend, "Expected 'friend'.");
+
+    if (!m_CurrentSection)
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            keyword.Location,
+            "'friend' must appear inside a module section, e.g. [Main]."
+        );
+        Synchronize();
+        return;
+    }
+
+    SkipNewLines();
+    auto name = Consume(TokenType::Identifier, "Expected module name after 'friend'.");
+    if (!name)
+    {
+        Synchronize();
+        return;
+    }
+
+    m_CurrentSection->Friends.push_back(name->get());
     EndStatement();
 }
 
@@ -925,7 +1003,7 @@ void Parser::ParseEnum(
     // 'main::color::red' no primeiro caso e 'main::red' no segundo.
     Token scopedToken{
         .Type = TokenType::Identifier,
-        .Text = ToLower(m_CurrentScope.Name.Text),
+        .Text = m_CurrentScope.Name.Text,
         .Location = keyword.Location
     };
 
@@ -1084,7 +1162,7 @@ void Parser::ParseStruct(
 
     Token scopedToken{
         .Type = TokenType::Identifier,
-        .Text = ToLower(m_CurrentScope.Name.Text) + "::" + name->get().Text,
+        .Text = m_CurrentScope.Name.Text + "::" + name->get().Text,
         .Location = name->get().Location
     };
 
@@ -1217,7 +1295,7 @@ void Parser::ParseFunction(
     }
     Advance(); // Consome ")"
 
-    std::string scopedName = ToLower(m_CurrentScope.Name.Text) + "::" + funcName.Text;
+    std::string scopedName = m_CurrentScope.Name.Text + "::" + funcName.Text;
     Token scopedToken{
         .Type = TokenType::Identifier,
         .Text = scopedName,
@@ -1237,7 +1315,7 @@ void Parser::ParseFunction(
 
     funcNode->Name = scopedToken;
 
-    const bool imported = funcNode->Attrs.Has(AttrId::Import);
+    const bool imported = funcNode->Attrs.Has(AttrId::DllImport);
 
     // Corpo: { ... }
     if (!Check(TokenType::LeftBrace))
@@ -2798,8 +2876,8 @@ std::optional<std::string> Parser::HelperScopedName()
     // Um nome simples pertence ao escopo ativo; um nome qualificado já traz o
     // escopo (ou o enum) na primeira parte, ex: 'Main::Color::Red'.
     std::string result = parts.size() == 1
-        ? ToLower(m_CurrentScope.Name.Text) + "::" + parts.front()
-        : ToLower(parts.front());
+        ? m_CurrentScope.Name.Text + "::" + parts.front()
+        : parts.front();
 
     for (std::size_t i = 1; i < parts.size(); ++i)
     {
@@ -2811,7 +2889,28 @@ std::optional<std::string> Parser::HelperScopedName()
 }
 
 void Parser::OpenGlobalScope(const Token& nameTok, const AttrSet& attrs) {
-    std::string key = ToLower(nameTok.Text);  // Main == main == MAIN
+    std::string key = nameTok.Text;
+
+    // Identidade exata da seccao dentro deste ficheiro: reabrir [Nome]
+    // reutiliza o mesmo SectionNode e acumula declaracoes.
+    if (m_Program)
+    {
+        auto it = m_SectionNodes.find(key);
+        if (it == m_SectionNodes.end())
+        {
+            auto section = std::make_unique<SectionNode>(nameTok, nameTok.Location);
+            section->Attrs = attrs;
+            m_CurrentSection = section.get();
+            m_Program->Children.push_back(std::move(section));
+            m_SectionNodes.emplace(key, m_CurrentSection);
+        }
+        else
+        {
+            m_CurrentSection = it->second;
+            m_CurrentSection->Attrs.Merge(attrs);
+        }
+    }
+
     if (m_Scopes.count(key)) {
         // Reabertura de escopo existente: preserva e mescla atributos
         m_CurrentScope = m_Scopes[key];

@@ -74,7 +74,7 @@ global Start() i32 {
 // case: float_param_error
 [Case_float_param_error]
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 global Native(f32 v) i32
 
 global Start() i32 {
@@ -84,7 +84,7 @@ global Start() i32 {
 // case: float_return_error
 [Case_float_return_error]
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 global Native() f32
 
 global Start() i32 {
@@ -417,6 +417,41 @@ global Start() i32 {
     local big : B300000
     return 0
 }
+
+// case: import_missing_error
+[Case_import_missing_error]
+
+import NoSuchModule
+
+// case: import_cycle_error
+[Case_import_cycle_a]
+
+import Case_import_cycle_b
+
+[Case_import_cycle_b]
+
+import Case_import_cycle_a
+
+// case: friend_missing_error
+[Case_friend_missing_error]
+
+friend NoSuchFriend
+
+// case: duplicate_export_error
+[Case_duplicate_export_error]
+
+global Dup() i32 {
+    return 1
+}
+
+[Case_duplicate_export_error]
+
+global Dup() i32 {
+    return 2
+}
+
+// case: multiple_entry_modules_error
+[main]
 
 [Main]
 

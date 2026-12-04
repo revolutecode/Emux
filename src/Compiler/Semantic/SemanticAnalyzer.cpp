@@ -4,6 +4,7 @@
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
+#include <Emux/Compiler/AST/SectionNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
@@ -15,6 +16,8 @@
 #include <charconv>
 #include <cstddef>
 #include <cctype>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -127,17 +130,31 @@ bool IsValidLibraryName(std::string_view name)
     return true;
 }
 
-std::string ToLower(std::string text)
+// Declaracoes de topo de um Program, atravessando as seccoes. O parser guarda
+// cada [Nome] num SectionNode; esta funcao mantem as fases semanticas alheias
+// a essa organizacao estrutural.
+std::vector<Node*> TopLevelNodes(Program& program)
 {
-    for (char& c : text)
+    std::vector<Node*> nodes;
+    for (auto& child : program.Children)
     {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!child) continue;
+        if (child->GetType() == NodeType::Section)
+        {
+            for (auto& declaration : child->Children)
+            {
+                if (declaration) nodes.push_back(declaration.get());
+            }
+        }
+        else
+        {
+            nodes.push_back(child.get());
+        }
     }
-
-    return text;
+    return nodes;
 }
 
-// "main::Byte" -> "main".
+// "Main::Byte" -> "Main".
 std::string ScopePrefixOf(const std::string& scoped)
 {
     const auto separator = scoped.rfind("::");
@@ -147,6 +164,144 @@ std::string ScopePrefixOf(const std::string& scoped)
     }
 
     return scoped.substr(0, separator);
+}
+
+// Valida o grafo de modulos a partir das seccoes presentes nos ASTs: imports e
+// amigos tem de existir e os imports nao podem formar ciclos. Corre tanto no
+// pipeline normal (modulos ja agregados) como no runner de diagnostico (um
+// modulo por ficheiro), por isso le as seccoes diretamente da AST.
+void ValidateModuleGraph(const std::vector<Module>& modules, Diagnostics& diagnostics)
+{
+    struct Info
+    {
+        std::vector<Token> Imports;
+        std::vector<Token> Friends;
+    };
+
+    std::map<std::string, Info> info;
+    for (const Module& module : modules)
+    {
+        if (!module.Frontend.AST) continue;
+        for (const auto& child : module.Frontend.AST->Children)
+        {
+            if (!child || child->GetType() != NodeType::Section) continue;
+            const SectionNode& section = static_cast<const SectionNode&>(*child);
+            Info& entry = info[section.Name.Text];
+            entry.Imports.insert(
+                entry.Imports.end(),
+                section.Imports.begin(),
+                section.Imports.end());
+            entry.Friends.insert(
+                entry.Friends.end(),
+                section.Friends.begin(),
+                section.Friends.end());
+        }
+    }
+
+    if (info.empty()) return;
+
+    std::unordered_map<std::string, std::vector<std::string>> edges;
+    for (const auto& [name, entry] : info)
+    {
+        std::unordered_set<std::string> seenImports;
+        for (const Token& import : entry.Imports)
+        {
+            // Importar o mesmo modulo duas vezes e valido: a aresta e unica.
+            if (!seenImports.insert(import.Text).second) continue;
+
+            if (!info.contains(import.Text))
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0406_DependencyNotFound,
+                    DiagnosticLevel::Error,
+                    import.Location,
+                    "Module '" + name + "' imports unknown module '" + import.Text + "'."
+                );
+                continue;
+            }
+
+            edges[name].push_back(import.Text);
+        }
+
+        std::unordered_set<std::string> seenFriends;
+        for (const Token& friendName : entry.Friends)
+        {
+            if (!seenFriends.insert(friendName.Text).second) continue;
+            if (!info.contains(friendName.Text))
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0406_DependencyNotFound,
+                    DiagnosticLevel::Error,
+                    friendName.Location,
+                    "Module '" + name + "' declares unknown friend module '" +
+                    friendName.Text + "'."
+                );
+            }
+        }
+    }
+
+    // Ciclos no grafo de imports, com o caminho completo no diagnostico.
+    std::unordered_map<std::string, int> color;
+    std::vector<std::string> stack;
+    std::unordered_set<std::string> reportedCycles;
+
+    std::function<void(const std::string&)> visit = [&](const std::string& name)
+    {
+        color[name] = 1;
+        stack.push_back(name);
+
+        for (const std::string& dependency : edges[name])
+        {
+            if (color[dependency] == 1)
+            {
+                std::string cycle;
+                auto it = std::find(stack.begin(), stack.end(), dependency);
+                for (; it != stack.end(); ++it)
+                {
+                    if (!cycle.empty()) cycle += " -> ";
+                    cycle += *it;
+                }
+                cycle += " -> " + dependency;
+
+                if (reportedCycles.insert(cycle).second)
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0407_CircularDependency,
+                        DiagnosticLevel::Error,
+                        SourceLocation{},
+                        "Circular module import: " + cycle + "."
+                    );
+                }
+            }
+            else if (color[dependency] == 0)
+            {
+                visit(dependency);
+            }
+        }
+
+        stack.pop_back();
+        color[name] = 2;
+    };
+
+    for (const auto& [name, entry] : info)
+    {
+        (void)entry;
+        if (color[name] == 0) visit(name);
+    }
+}
+
+// O modulo de entrada e sempre "Main", mas a grafia exata e preservada:
+// [Main], [main] e [MAIN] identificam todos o mesmo papel de entrada.
+bool IsEntryModuleName(std::string_view name)
+{
+    if (name.size() != 4) return false;
+    constexpr std::string_view expected = "main";
+    for (std::size_t i = 0; i < name.size(); ++i)
+    {
+        const unsigned char c = static_cast<unsigned char>(name[i]);
+        if (std::tolower(c) != static_cast<unsigned char>(expected[i])) return false;
+    }
+    return true;
 }
 
 // Um literal inteiro cabe na representacao do tipo alvo?
@@ -772,7 +927,7 @@ void RegisterBuiltinTypes(
 
 void SemanticAnalyzer::RegisterTypeAliases()
 {
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Using)
         {
@@ -780,7 +935,7 @@ void SemanticAnalyzer::RegisterTypeAliases()
         }
 
         UsingNode& alias = static_cast<UsingNode&>(*child);
-        const std::string key = ToLower(alias.Name.Text);
+        const std::string key = alias.Name.Text;
 
         const auto separator = key.rfind("::");
         const std::string simple = separator == std::string::npos
@@ -821,7 +976,7 @@ void SemanticAnalyzer::RegisterTypeAliases()
         TypeAliasDefinition definition;
         definition.Name = alias.Name.Text;
         definition.Target = alias.Type.Text;
-        definition.Scope = ToLower(ScopePrefixOf(alias.Name.Text));
+        definition.Scope = ScopePrefixOf(alias.Name.Text);
         definition.Unrestricted =
             alias.Attrs.Has(AttrId::Unrestrict) && !alias.Attrs.Has(AttrId::Restrict);
         definition.Location = alias.Name.Location;
@@ -887,11 +1042,11 @@ std::optional<Type> SemanticAnalyzer::ResolveNamedType(
     const std::string& scope
 )
 {
-    const std::string base = ToLower(std::string(name));
+    const std::string base = std::string(name);
 
     if (!scope.empty())
     {
-        const std::string scoped = ToLower(scope) + "::" + base;
+        const std::string scoped = scope + "::" + base;
         if (m_Semantic.ResolvedTypes.contains(scoped) || m_Semantic.TypeAliases.contains(scoped))
         {
             return ResolveAlias(scoped, 0);
@@ -988,14 +1143,14 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
 
 void SemanticAnalyzer::RegisterEnums()
 {
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Enum)
         {
             continue;
         }
 
-        AnalyzeEnum(*static_cast<EnumNode*>(child.get()));
+        AnalyzeEnum(*static_cast<EnumNode*>(child));
     }
 }
 
@@ -1005,7 +1160,7 @@ void SemanticAnalyzer::RegisterStructs()
 
     // Primeira passagem: regista o nome de cada struct (tipo placeholder) para
     // que um campo de struct aninhada resolva independentemente da ordem.
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Struct)
         {
@@ -1013,7 +1168,7 @@ void SemanticAnalyzer::RegisterStructs()
         }
 
         StructNode& node = static_cast<StructNode&>(*child);
-        const std::string key = ToLower(node.Name.Text);
+        const std::string key = node.Name.Text;
 
         if (m_Semantic.Structs.contains(key) ||
             m_Semantic.TypeAliases.contains(key) ||
@@ -1037,7 +1192,7 @@ void SemanticAnalyzer::RegisterStructs()
         // Replacement (ideia 2): regista o nome da base se houver ':'
         if (node.BaseName.has_value())
         {
-            info.BaseName = ToLower(node.BaseName->Text);
+            info.BaseName = node.BaseName->Text;
         }
 
         m_Semantic.Structs.emplace(key, std::move(info));
@@ -1046,7 +1201,7 @@ void SemanticAnalyzer::RegisterStructs()
     }
 
     // Segunda passagem: calcula os layouts (recursivo para structs aninhadas).
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Struct)
         {
@@ -1061,7 +1216,7 @@ void SemanticAnalyzer::ComputeStructLayout(
     StructNode& node
 )
 {
-    const std::string key = ToLower(node.Name.Text);
+    const std::string key = node.Name.Text;
     auto infoIt = m_Semantic.Structs.find(key);
     if (infoIt == m_Semantic.Structs.end())
     {
@@ -1084,7 +1239,7 @@ void SemanticAnalyzer::ComputeStructLayout(
         return;
     }
 
-    const std::string scope = ToLower(ScopePrefixOf(node.Name.Text));
+    const std::string scope = ScopePrefixOf(node.Name.Text);
     const bool packed = info.Packed;
 
     std::uint32_t alignOverride = 0;
@@ -1609,10 +1764,10 @@ void SemanticAnalyzer::AnalyzeEnum(
 {
     // Nomeado: 'escopo::nome'. Anonimo: a chave e apenas o escopo, e os
     // elementos ficam diretamente nele.
-    const std::string enumKey = ToLower(node.Name.Text);
+    const std::string enumKey = node.Name.Text;
     const std::string scope = node.IsAnonymous ? enumKey : ScopePrefixOf(enumKey);
 
-    const auto underlying = ResolveType(node.ElementType.Text, ToLower(scope));
+    const auto underlying = ResolveType(node.ElementType.Text, scope);
 
     if (!underlying.has_value() || !underlying->IsValid())
     {
@@ -1646,7 +1801,7 @@ void SemanticAnalyzer::AnalyzeEnum(
         TypeAliasDefinition definition;
         definition.Name = node.Name.Text;
         definition.Target = node.ElementType.Text;
-        definition.Scope = ToLower(scope);
+        definition.Scope = scope;
         definition.Unrestricted =
             node.Attrs.Has(AttrId::Unrestrict) && !node.Attrs.Has(AttrId::Restrict);
         definition.Location = node.Name.Location;
@@ -1858,25 +2013,25 @@ void SemanticAnalyzer::AnalyzeEnum(
 void SemanticAnalyzer::RegisterDeclarations()
 {
     // Variáveis globais primeiro: funções podem usá-las em qualquer ordem.
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Declaration) continue;
-        AnalyzeDeclaration(*static_cast<DeclarationNode*>(child.get()));
+        AnalyzeDeclaration(*static_cast<DeclarationNode*>(child));
     }
 
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Function) continue;
-        DeclareFunction(*static_cast<FunctionNode*>(child.get()));
+        DeclareFunction(*static_cast<FunctionNode*>(child));
     }
 }
 
 void SemanticAnalyzer::AnalyzeBodies()
 {
-    for (auto& child : m_Program.Children)
+    for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Function) continue;
-        auto* fn = static_cast<FunctionNode*>(child.get());
+        auto* fn = static_cast<FunctionNode*>(child);
         AnalyzeFunctionBody(*fn);
     }
 }
@@ -2619,7 +2774,7 @@ void SemanticAnalyzer::DeclareFunction(
                     " bytes nao sao suportados em retornos. Use um ponteiro."
                 );
             }
-            else if (function.Attrs.Has(AttrId::Import))
+            else if (function.Attrs.Has(AttrId::DllImport))
             {
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
@@ -2654,7 +2809,7 @@ void SemanticAnalyzer::DeclareFunction(
                     "'; float e ponto fixo com mais de 64 bits nao sao suportados em retornos."
                 );
             }
-            else if (function.Attrs.Has(AttrId::Import))
+            else if (function.Attrs.Has(AttrId::DllImport))
             {
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
@@ -2735,7 +2890,7 @@ void SemanticAnalyzer::DeclareFunction(
                         " bytes nao sao suportados em parametros. Use um ponteiro."
                     );
                 }
-                else if (function.Attrs.Has(AttrId::Import))
+                else if (function.Attrs.Has(AttrId::DllImport))
                 {
                     m_Diagnostics.Add(
                         DiagnosticLevel::Error,
@@ -2768,7 +2923,7 @@ void SemanticAnalyzer::DeclareFunction(
                         "'; float e ponto fixo com mais de 64 bits nao sao suportados em parametros."
                     );
                 }
-                else if (function.Attrs.Has(AttrId::Import))
+                else if (function.Attrs.Has(AttrId::DllImport))
                 {
                     m_Diagnostics.Add(
                         DiagnosticLevel::Error,
@@ -2811,7 +2966,7 @@ void SemanticAnalyzer::DeclareFunction(
 
     m_Semantic.Functions.insert_or_assign(name, signature);
 
-    if (function.Attrs.Has(AttrId::Import))
+    if (function.Attrs.Has(AttrId::DllImport))
     {
         if (function.Attrs.Has(AttrId::Export))
         {
@@ -2824,7 +2979,7 @@ void SemanticAnalyzer::DeclareFunction(
 
         ImportInfo info;
         info.Symbol = RawFunctionName(name);
-        info.Library = std::string(function.Attrs.Value(AttrId::Import));
+        info.Library = std::string(function.Attrs.Value(AttrId::DllImport));
         info.CallingConvention = signature.CallingConvention;
 
         if (!IsValidSymbolName(info.Symbol))
@@ -2841,7 +2996,7 @@ void SemanticAnalyzer::DeclareFunction(
             m_Diagnostics.Add(
                 DiagnosticLevel::Error,
                 function.Name.Location,
-                "Invalid library name '" + info.Library + "' in [[import]]."
+                "Invalid library name '" + info.Library + "' in [[dllimport]]."
             );
         }
 
@@ -2890,8 +3045,8 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         return;
     }
 
-    // Um [[import]] so tem assinatura: nao ha corpo nem factos de corpo.
-    if (function.Attrs.Has(AttrId::Import))
+    // Um [[dllimport]] so tem assinatura: nao ha corpo nem factos de corpo.
+    if (function.Attrs.Has(AttrId::DllImport))
     {
         return;
     }
@@ -4876,37 +5031,73 @@ void ValidateModuleCalls(
 }
 
 void ValidateProjectSemantic(
-    const SemanticContext& semantic,
+    SemanticContext& semantic,
     Diagnostics& diagnostics
 )
 {
-    auto it = semantic.Scopes.find("main");
-    if (it == semantic.Scopes.end())
+    std::vector<std::string> entryModules;
+    for (const auto& [name, scope] : semantic.Scopes)
+    {
+        (void)scope;
+        if (IsEntryModuleName(name))
+        {
+            entryModules.push_back(name);
+        }
+    }
+
+    if (entryModules.empty())
     {
         diagnostics.Add(
             DiagnosticLevel::Fatal,
             {},
             "Section 'Main' not found! This is the entry point."
         );
+        return;
     }
 
-    if (!semantic.Functions.contains("main::Start") && !semantic.Functions.contains("main::_Start"))
+    // [Main], [main] e [MAIN] são módulos distintos (identidade exata), mas
+    // todos disputam o papel de entrada. Mais do que uma grafia é ambíguo.
+    if (entryModules.size() > 1)
+    {
+        std::sort(entryModules.begin(), entryModules.end());
+        std::string names;
+        for (const std::string& name : entryModules)
+        {
+            if (!names.empty()) names += ", ";
+            names += "[" + name + "]";
+        }
+        diagnostics.Add(
+            DiagnosticLevel::Fatal,
+            {},
+            "Multiple entry modules found (" + names +
+            "); the entry module may use only one spelling."
+        );
+        return;
+    }
+
+    const std::string entryModule = entryModules.front();
+    semantic.EntryModule = entryModule;
+
+    const std::string startKey = entryModule + "::Start";
+    const std::string underscoreStartKey = entryModule + "::_Start";
+
+    if (!semantic.Functions.contains(startKey) && !semantic.Functions.contains(underscoreStartKey))
     {
         diagnostics.Add(
             DiagnosticLevel::Fatal,
             {},
-            "Function 'Main::Start' or 'Main::_Start' not found! This is the entry point."
+            "Function '" + entryModule + "::Start' or '" + entryModule + "::_Start' not found! This is the entry point."
         );
     }
 
-    for (const char* entry : { "main::Start", "main::_Start" })
+    for (const std::string& entry : { startKey, underscoreStartKey })
     {
         if (semantic.Imports.contains(entry))
         {
             diagnostics.Add(
                 DiagnosticLevel::Fatal,
                 {},
-                "Entry point function '" + std::string(entry) + "' cannot be imported."
+                "Entry point function '" + entry + "' cannot be imported."
             );
         }
     }
@@ -4915,7 +5106,7 @@ void ValidateProjectSemantic(
     // consumidor (CLI, runner de diagnostico ou testes in-process) a rejeite
     // antes de gerar codigo.
     const FunctionSignature* entrySignature = nullptr;
-    for (const char* entry : { "main::Start", "main::_Start" })
+    for (const std::string& entry : { startKey, underscoreStartKey })
     {
         const auto found = semantic.Functions.find(entry);
         if (found != semantic.Functions.end())
@@ -4953,7 +5144,7 @@ void ValidateProjectSemantic(
 }
 
 void ValidateSemantic(
-    const SemanticContext& semantic,
+    SemanticContext& semantic,
     Diagnostics& diagnostics
 )
 {
@@ -5100,6 +5291,7 @@ bool SemanticAnalyzer::Analyze(
     std::uint32_t pointerBits
 )
 {
+    ValidateModuleGraph(modules, diagnostics);
     InitModuleSemantics(modules, pointerBits);
 
     std::vector<std::unique_ptr<SemanticAnalyzer>> analyzers;

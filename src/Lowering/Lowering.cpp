@@ -28,6 +28,28 @@ namespace Emux
 namespace
 {
 
+// Declaracoes de topo de um Program, atravessando as seccoes [Nome].
+std::vector<const Node*> TopLevelNodes(const Program& program)
+{
+    std::vector<const Node*> nodes;
+    for (const auto& child : program.Children)
+    {
+        if (!child) continue;
+        if (child->GetType() == NodeType::Section)
+        {
+            for (const auto& declaration : child->Children)
+            {
+                if (declaration) nodes.push_back(declaration.get());
+            }
+        }
+        else
+        {
+            nodes.push_back(child.get());
+        }
+    }
+    return nodes;
+}
+
 // Bytes iniciais de uma declaracao com inicializador — [[const]] (.rdata) ou
 // mutavel (.data): um literal de string num bloco b ocupa a capacidade toda,
 // com o NUL e o resto a zero; um escalar ocupa o numero de bytes do tipo em
@@ -306,7 +328,7 @@ void Lowering::Lower(Module& module, std::uint32_t pointerBits)
     const Program& program = *module.Frontend.AST;
 
     // Registra globais do AST.
-    for (const auto& node : program.Children)
+    for (const Node* node : TopLevelNodes(program))
     {
         if (node->GetType() == NodeType::Declaration)
         {
@@ -319,7 +341,7 @@ void Lowering::Lower(Module& module, std::uint32_t pointerBits)
     }
 
     // Constroi as funcoes.
-    for (const auto& node : program.Children)
+    for (const Node* node : TopLevelNodes(program))
     {
         if (node->GetType() == NodeType::Function)
         {
@@ -559,7 +581,7 @@ void Lowering::LowerEnum(const EnumNode& node)
 void Lowering::LowerFunction(const FunctionNode& node)
 {
     // Se a função for importada, ela não tem corpo — é um símbolo nativo externo
-    if (node.Attrs.Has(AttrId::Import))
+    if (node.Attrs.Has(AttrId::DllImport))
     {
         return;
     }

@@ -27,6 +27,7 @@
 #include "Emux/Utilities/Hash.hpp"
 
 #include <Emux/CLI/FileReader.hpp>
+#include <Emux/Compiler/AST/SectionNode.hpp>
 #include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
@@ -39,12 +40,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -240,6 +244,124 @@ void RunSingleModuleFrontend(Module& module)
     }
 }
 
+// Agrupa as seccoes [Nome] de todos os ficheiros no modulo logico Nome.
+// Reabrir [Nome] em ficheiros diferentes acumula declaracoes no mesmo modulo;
+// cada modulo logico produz um unico objeto. Tambem valida o grafo de imports
+// (modulos inexistentes e ciclos) antes da analise semantica.
+bool AggregateModules(
+    const Config::Project& project,
+    std::vector<Module>& sources,
+    std::vector<Module>& modules,
+    Diagnostics& diagnostics
+)
+{
+    struct Group
+    {
+        std::string Name;
+        std::unique_ptr<Program> Ast = std::make_unique<Program>();
+        std::unordered_map<std::string, Scope> Scopes;
+        std::unordered_set<std::string> IncludedFiles;
+        std::vector<std::string> SourceHashes;
+        std::vector<fs::path> Paths;
+        std::unordered_set<std::string> SeenPaths;
+    };
+
+    std::map<std::string, Group> groups;
+    std::unordered_set<std::string> modulePaths;
+
+    for (Module& source : sources)
+    {
+        if (!source.Frontend.AST) continue;
+        modulePaths = source.Frontend.ModulePaths;
+
+        for (auto& child : source.Frontend.AST->Children)
+        {
+            if (!child || child->GetType() != NodeType::Section) continue;
+
+            SectionNode& section = static_cast<SectionNode&>(*child);
+            const std::string name = section.Name.Text;
+
+            Group& group = groups[name];
+            group.Name = name;
+            group.Ast->Children.push_back(std::move(child));
+
+            // Uma secção reaberta no mesmo ficheiro não duplica a contribuição
+            // do ficheiro para o módulo.
+            if (group.SeenPaths.insert(source.Path.string()).second)
+            {
+                group.Paths.push_back(source.Path);
+                group.SourceHashes.push_back(source.SourceHash);
+                group.IncludedFiles.insert(
+                    source.Frontend.IncludedFiles.begin(),
+                    source.Frontend.IncludedFiles.end());
+            }
+
+            // Reabrir [Nome] noutro ficheiro acumula também os atributos da
+            // secção, tal como reabrir no mesmo ficheiro.
+            if (auto scope = source.Frontend.Scopes.find(name);
+                scope != source.Frontend.Scopes.end())
+            {
+                auto [it, inserted] = group.Scopes.emplace(name, scope->second);
+                if (!inserted)
+                {
+                    it->second.Attrs.Merge(scope->second.Attrs);
+                }
+            }
+        }
+    }
+
+    if (groups.empty())
+    {
+        diagnostics.Add(
+            DiagnosticCode::E0408_InvalidProjectConfig,
+            DiagnosticLevel::Fatal,
+            SourceLocation{},
+            "No module sections were found in the project sources."
+        );
+        return false;
+    }
+
+    // Um modulo logico por nome exato de seccao.
+    modules.reserve(groups.size());
+    for (auto& [name, group] : groups)
+    {
+        // A ordem de 'sources' nao pode mudar a identidade nem a chave de
+        // cache do modulo logico.
+        std::sort(group.Paths.begin(), group.Paths.end());
+        std::sort(group.SourceHashes.begin(), group.SourceHashes.end());
+
+        Module module;
+        module.Name = name;
+        module.Path = group.Paths.empty() ? fs::path{} : group.Paths.front();
+        module.Key = "module:" + name;
+
+        Hash::Hasher idHasher;
+        idHasher.AddDelimited(name);
+        for (const fs::path& path : group.Paths)
+        {
+            idHasher.AddDelimited(path.string());
+        }
+        module.Id = Sanitize(name) + "-" + idHasher.Hex().substr(0, 8);
+
+        module.Frontend.Project = project;
+        module.Frontend.ModulePaths = modulePaths;
+        module.Frontend.AST = std::move(group.Ast);
+        module.Frontend.Scopes = std::move(group.Scopes);
+        module.Frontend.IncludedFiles = std::move(group.IncludedFiles);
+
+        Hash::Hasher sourceHasher;
+        for (const std::string& hash : group.SourceHashes)
+        {
+            sourceHasher.AddDelimited(hash);
+        }
+        module.SourceHash = sourceHasher.Hex();
+
+        modules.push_back(std::move(module));
+    }
+
+    return true;
+}
+
 std::string ComputeCompilerKey(const Config::Project& project, const fs::path& executablePath)
 {
     Hash::Hasher hasher;
@@ -397,15 +519,16 @@ std::optional<std::string> ResolveEntrySymbol(
 {
     std::string entryName;
     std::string entryKey;
-    if (projectInterface.Functions.contains("main::Start"))
+    const std::string& entryModule = projectInterface.EntryModule;
+    if (!entryModule.empty() && projectInterface.Functions.contains(entryModule + "::Start"))
     {
-        entryName = "main_Start";
-        entryKey = "main::Start";
+        entryName = entryModule + "_Start";
+        entryKey = entryModule + "::Start";
     }
-    else if (projectInterface.Functions.contains("main::_Start"))
+    else if (!entryModule.empty() && projectInterface.Functions.contains(entryModule + "::_Start"))
     {
-        entryName = "main__Start";
-        entryKey = "main::_Start";
+        entryName = entryModule + "__Start";
+        entryKey = entryModule + "::_Start";
     }
     else
     {
@@ -926,13 +1049,17 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (m_Options.quiet) Logger::SetQuiet(true);
     if (!PrepareProject(project, diagnostics)) return false;
 
-    std::vector<Module> modules;
-    if (!SetupModules(project, modules, diagnostics)) return false;
+    std::vector<Module> sourceModules;
+    if (!SetupModules(project, sourceModules, diagnostics)) return false;
 
     const unsigned jobs = ResolveJobCount(project);
     if (!m_Options.quiet) Logger::Info("Using " + std::to_string(jobs) + " job(s).");
 
-    if (!RunFrontend(modules, jobs, diagnostics)) return false;
+    if (!RunFrontend(sourceModules, jobs, diagnostics)) return false;
+
+    std::vector<Module> modules;
+    if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;
+    if (diagnostics.HasErrors()) return false;
 
     SemanticContext projectInterface;
     if (!RunSemantic(modules, project, diagnostics, projectInterface)) return false;

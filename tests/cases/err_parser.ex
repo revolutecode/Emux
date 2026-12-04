@@ -1,7 +1,7 @@
 // case: import_with_body
 [Case_import_with_body]
 
-[[import("kernel32")]]
+[[dllimport("kernel32")]]
 global Sleep(u32 milliseconds) void {
     return 0
 }
@@ -69,6 +69,16 @@ global Start() i32 {
 
 global Start() i32 {
     return helper()
+}
+
+// case: import_attr_renamed_error
+[Case_import_attr_renamed_error]
+
+[[import("kernel32")]]
+global x : i32 = 0
+
+global Start() i32 {
+    return x
 }
 
 [Main]
