@@ -209,6 +209,22 @@ global Start() i32 {
 
 
 [Main]
+import Case_wide_const_global
+import Case_wide_immediate
+import Case_wide_math
+import Case_wide_params
+import Case_wide_runtime_cast
+import Case_wide_runtime_div
+import Case_wide_runtime_mul
+import Case_wide_runtime_pointer
+import Case_wide_runtime_sar
+import Case_wide_runtime_shift
+import Case_wide_runtime_signed
+import Case_wide_runtime_u256
+import Case_wide_runtime_u72
+import Case_wide_subbyte_i129
+import Case_wide_subbyte_u100
+import Case_wide_subbyte_u65
 
 global Start() i32 {
     local acc : i32 = 0

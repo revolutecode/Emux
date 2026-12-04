@@ -53,6 +53,11 @@ módulo lógico.
 A privacidade aplica-se a funções, variáveis, structs, enums, usings e tipos.
 As regras nominais/estruturais e `[[restrict]]`/`[[unrestrict]]` mantêm-se.
 
+Para usar um símbolo público de outro módulo é obrigatório declará-lo em
+`import`. Sem o import, o símbolo não é distribuído ao módulo consumidor e o
+acesso produz `E0231` (módulo não importado). Aceder a um `local` de outro
+módulo sem `friend` produz `E0221` (símbolo privado).
+
 ## 4. Imports
 
 Sintaxe, dentro da secção:
@@ -73,7 +78,10 @@ Regras:
 - Importar o mesmo módulo duas vezes é válido (a aresta é única).
 - Um import de um módulo inexistente produz `E0406`.
 - Um `friend` de um módulo inexistente também produz `E0406`.
-- Ciclos de import produzem `E0407` com o ciclo completo no diagnóstico.
+- Ciclos de import são **permitidos**: `A` pode importar `B` enquanto `B`
+  importa `A`. A resolução é feita sobre o projeto inteiro, pelo que a
+  linguagem não precisa de forward declarations.
+- Aceder a um símbolo público de um módulo sem o importar produz `E0231`.
 - Dois módulos não podem exportar o mesmo símbolo público: o segundo produz
   `E0202`.
 - `import` é distinto de `#include`: `#include` continua a inclusão textual e
@@ -126,8 +134,10 @@ O `CompilerDriver` executa:
    parseado; cada `[Nome]` torna-se um `SectionNode`.
 2. **Agregação** — as secções são agrupadas por nome exato num `Module`
    lógico, que reúne AST, escopos, ficheiros, hashes e dependências.
-3. **Semântica** — o grafo de módulos é validado (imports/amigos inexistentes,
-   ciclos) e a análise semântica corre por módulo lógico.
+3. **Semântica** — o grafo de módulos é validado (imports/amigos inexistentes)
+   e a análise semântica corre por módulo lógico. Só os símbolos públicos dos
+   módulos importados são distribuídos; os `local` chegam apenas a quem foi
+   declarado amigo.
 4. **Lowering/codegen** — um objeto por módulo; chamadas e globais de outros
    módulos tornam-se externos resolvidos no link.
 5. **Link** — resolve os externos e produz o executável/biblioteca.
@@ -145,16 +155,16 @@ Já implementado nesta fase:
 - Sintaxe `import Nome` e `friend Nome` dentro da secção.
 - `[[import(...)]]` → erro de migração para `[[dllimport(...)]]`.
 - Agregação multi-ficheiro por nome exato e um objeto por módulo.
-- Validação do grafo: imports/amigos inexistentes (`E0406`) e ciclos
-  (`E0407`), mais `E0202` para símbolos públicos duplicados.
+- Validação do grafo: imports/amigos inexistentes (`E0406`) e `E0202` para
+  símbolos públicos duplicados. Ciclos de import são permitidos.
 - Módulo de entrada ambíguo: `[Main]` e `[main]` no mesmo projeto produzem um
   erro fatal que pede uma única grafia.
+- Enforcement de visibilidade: `import` obrigatório para símbolos públicos de
+  outro módulo (`E0231`) e `friend` obrigatório para `local` (`E0221`).
+- Amizade dirigida com ligação externa dos `local` acessíveis aos amigos.
 
 Ainda por fazer (fases seguintes da ideia 10):
 
-- **Enforcement de visibilidade**: exigir `import` para aceder a símbolos de
-  outro módulo e `friend` para aceder a `local`. Até lá, o código atual
-  compila sem imports explícitos.
 - **AttrList**: evolução do `AttrSet` para validação por alvo, valores tipados,
   normalização e imutabilidade após a construção; parser de atributos separado.
 - **Interface vs corpo na cache**: mudar só o corpo não invalida consumidores;

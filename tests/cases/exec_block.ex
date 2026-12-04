@@ -112,6 +112,11 @@ global Start() i32 {
 
 
 [Main]
+import Case_block_cmp_content
+import Case_block_cmp_equal
+import Case_block_cmp_local
+import Case_block_cmp_size
+import Case_block_cmp_slice
 
 global Start() i32 {
     local acc : i32 = 0

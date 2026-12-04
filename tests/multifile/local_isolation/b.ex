@@ -1,4 +1,5 @@
 [Main]
+import A
 
 local my_var : i32 = 32
 

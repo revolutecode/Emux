@@ -14,6 +14,7 @@ global Start() i32 {
 
 
 [Main]
+import Case_float_cast
 
 global Start() i32 {
     local acc : i32 = 0

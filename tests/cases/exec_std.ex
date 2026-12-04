@@ -2,6 +2,7 @@
 
 // case: std_edge (exit 42)
 [Case_std_edge]
+import std
 
 global Start() i32 {
     // itoa e abs com INT64_MIN.
@@ -113,6 +114,11 @@ global Start() i32 {
 
 
 [Main]
+import Case_std_edge
+import Case_std_types
+import Case_string_literal
+import Case_string_param
+import Case_string_shared
 
 global Start() i32 {
     local acc : i32 = 0

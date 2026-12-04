@@ -402,6 +402,23 @@ global Start() i32 {
 
 
 [Main]
+import Case_struct_aggregate
+import Case_struct_aggregate_natural
+import Case_struct_aggregate_nested_copy
+import Case_struct_align
+import Case_struct_basic
+import Case_struct_byval
+import Case_struct_byval_mutate
+import Case_struct_byval_natural
+import Case_struct_local
+import Case_struct_natural
+import Case_struct_replacement_assign
+import Case_struct_replacement_basic
+import Case_struct_replacement_func
+import Case_struct_replacement_ptr
+import Case_struct_restrict_nominal
+import Case_struct_unrestrict
+import Case_struct_unrestrict_arg
 
 global Start() i32 {
     local acc : i32 = 0

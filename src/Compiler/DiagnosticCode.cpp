@@ -76,6 +76,7 @@ std::string_view DiagnosticCodeToString(DiagnosticCode code)
         case DiagnosticCode::E0228_InvalidAddressOf: return "E0228";
         case DiagnosticCode::E0229_InvalidDereference: return "E0229";
         case DiagnosticCode::E0230_StructRestrictionViolation: return "E0230";
+        case DiagnosticCode::E0231_ModuleNotImported: return "E0231";
 
         // Backend, Generator, Project & Dependency
         case DiagnosticCode::E0400_CodegenError: return "E0400";
@@ -85,7 +86,6 @@ std::string_view DiagnosticCodeToString(DiagnosticCode code)
         case DiagnosticCode::E0404_AssemblyFailed: return "E0404";
         case DiagnosticCode::E0405_LinkFailed: return "E0405";
         case DiagnosticCode::E0406_DependencyNotFound: return "E0406";
-        case DiagnosticCode::E0407_CircularDependency: return "E0407";
         case DiagnosticCode::E0408_InvalidProjectConfig: return "E0408";
 
         // Warnings
@@ -177,6 +177,7 @@ DiagnosticCode DiagnosticCodeFromString(std::string_view str)
         {"E0228", DiagnosticCode::E0228_InvalidAddressOf},
         {"E0229", DiagnosticCode::E0229_InvalidDereference},
         {"E0230", DiagnosticCode::E0230_StructRestrictionViolation},
+        {"E0231", DiagnosticCode::E0231_ModuleNotImported},
 
         {"E0400", DiagnosticCode::E0400_CodegenError},
         {"E0401", DiagnosticCode::E0401_UnsupportedArchitecture},
@@ -185,7 +186,6 @@ DiagnosticCode DiagnosticCodeFromString(std::string_view str)
         {"E0404", DiagnosticCode::E0404_AssemblyFailed},
         {"E0405", DiagnosticCode::E0405_LinkFailed},
         {"E0406", DiagnosticCode::E0406_DependencyNotFound},
-        {"E0407", DiagnosticCode::E0407_CircularDependency},
         {"E0408", DiagnosticCode::E0408_InvalidProjectConfig},
 
         {"W0001", DiagnosticCode::W0001_UnusedVariable},
@@ -270,6 +270,7 @@ std::string_view DiagnosticCodeToDescription(DiagnosticCode code)
         case DiagnosticCode::E0228_InvalidAddressOf: return "Nao e possivel obter endereco de rvalue";
         case DiagnosticCode::E0229_InvalidDereference: return "Desreferenciacao de ponteiro invalida";
         case DiagnosticCode::E0230_StructRestrictionViolation: return "Violacao de restricao de tipo struct nominal";
+        case DiagnosticCode::E0231_ModuleNotImported: return "Modulo nao importado";
 
         case DiagnosticCode::E0400_CodegenError: return "Erro na geracao de codigo";
         case DiagnosticCode::E0401_UnsupportedArchitecture: return "Arquitetura nao suportada";
@@ -278,7 +279,6 @@ std::string_view DiagnosticCodeToDescription(DiagnosticCode code)
         case DiagnosticCode::E0404_AssemblyFailed: return "Montagem com NASM falhou";
         case DiagnosticCode::E0405_LinkFailed: return "Link de executavel falhou";
         case DiagnosticCode::E0406_DependencyNotFound: return "Dependencia de projeto nao encontrada";
-        case DiagnosticCode::E0407_CircularDependency: return "Dependencia circular de projetos";
         case DiagnosticCode::E0408_InvalidProjectConfig: return "Configuracao de projeto invalida";
 
         case DiagnosticCode::W0001_UnusedVariable: return "Variavel declarada mas nao utilizada";

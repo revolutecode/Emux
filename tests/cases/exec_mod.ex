@@ -87,6 +87,14 @@ global Start() i32 {
 
 
 [Main]
+import Case_mod_const
+import Case_mod_i128
+import Case_mod_i32
+import Case_mod_i64
+import Case_mod_signed
+import Case_mod_u128
+import Case_mod_u3
+import Case_mod_u65
 
 global Start() i32 {
     local acc : i32 = 0

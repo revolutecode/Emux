@@ -94,6 +94,10 @@ global Start() u8 {
 
 
 [Main]
+import Case_enum_anon
+import Case_enum_basic
+import Case_enum_step
+import Case_enum_unrestrict
 
 global Start() i32 {
     local acc : i32 = 0

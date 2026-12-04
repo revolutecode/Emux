@@ -67,6 +67,12 @@ global Start() i32 {
 
 
 [Main]
+import Case_subbyte_i24
+import Case_subbyte_i40
+import Case_subbyte_i7
+import Case_subbyte_u1
+import Case_subbyte_u24
+import Case_subbyte_u33
 
 global Start() i32 {
     local acc : i32 = 0

@@ -8,6 +8,7 @@ global Start() i32 {
 
 
 [Main]
+import Case_export_symbol
 
 global Start() i32 {
     local acc : i32 = 0

@@ -1998,3 +1998,17 @@ Validacao:
 - cmake --preset release e cmake --build --preset fast.
 - build/release/emux.exe --test tests/suite.json: 74/74.
 - tests/smoke.sh build/release/emux.exe: verde.
+
+## 2026-12-04 — Ideia 10 (fase 2): Enforcement de visibilidade (E0231/E0221), amizade dirigida e ciclos permitidos
+
+Contexto: na fase 1 da ideia 10, os símbolos públicos ainda eram distribuídos globalmente sem exigir `import` explícito e ciclos de import eram rejeitados com `E0407`.
+
+Decisões:
+- **Obrigatoriedade de `import` (`E0231`)**: símbolos públicos de um módulo só são distribuídos aos módulos que o importam explicitamente; aceder a um símbolo público de outro módulo sem `import` produz `E0231` (`UnimportedModuleSymbol`).
+- **Amizade dirigida (`friend Nome`) e ligação externa**: aceder a um `local` de outro módulo sem ser amigo produz `E0221`. Quando há `friend`, os `local` necessários são promovidos para ligação externa no lowering (`Lowering::Lower`) para que a referência resolva no link entre objetos de módulos distintos.
+- **Ciclos de import permitidos**: removida a rejeição de ciclos (`E0407` no grafo); a resolução semântica opera sobre o projeto inteiro, permitindo `A` importar `B` e `B` importar `A` sem forward declarations.
+- **Migração**: `std/io.ex`, `std/file.ex`, `std/mem.ex`, todos os casos da suíte e `tests/multifile/stl*` → `std*` atualizados para `import` explícito; adicionados `modules_circular` e `modules_friend`.
+
+Validação:
+- `cmake --build --preset fast`
+- `build/release/emux.exe --test tests/suite.json --generator asmjit --linker builtin`: 76/76.

@@ -259,16 +259,16 @@
       "exit": 5
     },
     {
-      "name": "project_stl",
-      "path": "multifile/stl/project.json",
+      "name": "project_std",
+      "path": "multifile/std/project.json",
       "exit": 42,
       "targets": [
         "pe"
       ]
     },
     {
-      "name": "project_stl_io",
-      "path": "multifile/stl_io/project.json",
+      "name": "project_std_io",
+      "path": "multifile/std_io/project.json",
       "exit": 69,
       "targets": [
         "pe"
@@ -307,6 +307,16 @@
     {
       "name": "project_modules_split",
       "path": "multifile/modules_split/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_modules_circular",
+      "path": "multifile/modules_circular/project.json",
+      "exit": 3
+    },
+    {
+      "name": "project_modules_friend",
+      "path": "multifile/modules_friend/project.json",
       "exit": 42
     },
     {
@@ -442,8 +452,7 @@
         "E0213",
         "E0224",
         "E0403",
-        "E0406",
-        "E0407"
+        "E0406"
       ],
       "messages": [
         "Function 'Case_macro_fn_recursion::Case_macro_fn_recursion_F' not defined.",
@@ -488,7 +497,6 @@
         "Modulo by zero in a constant expression.",
         "Frame da funcao 'Case_frame_limit_error::Start' excede o limite de 262144 bytes (local 'Case_frame_limit_error::big' soma 300000 bytes). Reduza o tamanho dos locais.",
         "Module 'Case_import_missing_error' imports unknown module 'NoSuchModule'.",
-        "Circular module import: Case_import_cycle_a -> Case_import_cycle_b -> Case_import_cycle_a.",
         "Module 'Case_friend_missing_error' declares unknown friend module 'NoSuchFriend'.",
         "Function 'Case_duplicate_export_error::Dup' already defined.",
         "Multiple entry modules found ([Main], [main]); the entry module may use only one spelling."

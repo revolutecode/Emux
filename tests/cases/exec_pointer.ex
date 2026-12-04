@@ -123,6 +123,14 @@ global Start() i32 {
 
 
 [Main]
+import Case_address_of_param
+import Case_pointer
+import Case_pointer_add
+import Case_pointer_compound
+import Case_pointer_distance
+import Case_pointer_increment
+import Case_pointer_index
+import Case_pointer_scale
 
 global Start() i32 {
     local acc : i32 = 0

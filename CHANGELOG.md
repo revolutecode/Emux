@@ -10,6 +10,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 ## [Unreleased]
 
 ### Adicionado
+- **Visibilidade entre módulos, amizade dirigida e ciclos (fase 2 da ideia 10)**: `import` passa a ser obrigatório para aceder a símbolos públicos de outro módulo (`E0231` quando falta o `import`), enquanto `local` exige `friend` explícito do módulo proprietário (`E0221` sem amizade). A amizade é dirigida e promove apenas os `local` necessários para ligação externa. Ciclos de import entre módulos (`A` importa `B` e `B` importa `A`) passam a ser permitidos. STD (`std/io.ex`, `std/file.ex`, `std/mem.ex`) e todos os testes/exemplos migrados (`76/76`, incluindo `project_modules_circular` e `project_modules_friend`; `tests/multifile/stl*` renomeados para `std*`).
 - **Módulos reais a partir das secções (fase 1 da ideia 10)**: `[Nome]` passa a ser a identidade de um módulo lógico. Reabrir `[Nome]` em ficheiros diferentes acumula declarações no mesmo módulo e a compilação produz **um objeto por módulo**. Novo `SectionNode` como nó de primeira classe (dono das declarações, `import` e `friend`), sintaxe `import Nome` e `friend Nome` dentro da secção, e validação do grafo de módulos: imports/amigos inexistentes (`E0406`) e ciclos de import (`E0407`). A identidade de módulos e símbolos passa a ser case-sensitive (`[Math]` ≠ `[math]`, `Math::Soma` ≠ `Math::soma`); `[Main]` continua a ser a entrada em qualquer grafia, preservando a grafia escrita nos símbolos. Documentação em `docs/Modules.md`.
 
 ### Alterado

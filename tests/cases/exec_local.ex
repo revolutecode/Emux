@@ -135,6 +135,15 @@ global Start() i32 {
 
 
 [Main]
+import Case_local_basic
+import Case_local_buffer
+import Case_local_buffer_arg
+import Case_local_buffer_copy
+import Case_local_buffer_zero
+import Case_local_frame_attrs
+import Case_local_init_expr
+import Case_local_ptr
+import Case_local_recursion
 
 global Start() i32 {
     local acc : i32 = 0

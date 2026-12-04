@@ -131,6 +131,16 @@ global Start() i32 {
 
 
 [Main]
+import Case_const_fold
+import Case_const_reassign
+import Case_const_scalar
+import Case_copy_memory
+import Case_global_init_scalar
+import Case_prepared_types
+import Case_semicolons
+import Case_underscore_start
+import Case_using_types
+import Case_using_unrestrict_param
 
 global Start() i32 {
     local acc : i32 = 0

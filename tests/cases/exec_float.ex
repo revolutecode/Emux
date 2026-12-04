@@ -114,6 +114,14 @@ global Start() i32 {
 
 
 [Main]
+import Case_float_bits
+import Case_float_cast
+import Case_float_half
+import Case_float_inf
+import Case_float_ops
+import Case_float_param
+import Case_float_subbyte
+import Case_float_wide
 
 global Start() i32 {
     local acc : i32 = 0

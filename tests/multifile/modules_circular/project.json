@@ -1,0 +1,12 @@
+{
+    "project": {
+        "name": "multi_modules_circular",
+        "type": "executable",
+        "include": ["."],
+        "sources": ["b.ex", "main.ex", "a.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/multifile_modules_circular"
+    }
+}

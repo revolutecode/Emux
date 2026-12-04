@@ -293,6 +293,7 @@ void Lowering::Lower(Module& module, std::uint32_t pointerBits)
 
     m_Context->Begin(module.Ir, pointerBits);
     m_Context->globalTypes = &module.Semantic.Variables;
+    m_Semantic = &module.Semantic;
 
     // A assinatura de cada funcao fica visivel ao lowering das chamadas para
     // que a conversao de argumentos seja IR explicita e nao uma invencao do
@@ -513,7 +514,8 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
     g.Name = LoweringContext::ReplaceDoublePoints(node.Name.Text);
     g.Ty = node.EvaluatedType;
     g.IsConst = node.Attrs.Has(AttrId::Const);
-    g.IsExported = node.IsExported;
+    g.IsExported = node.IsExported ||
+        (m_Semantic && m_Semantic->FriendLinkableSymbols.contains(node.Name.Text));
 
     const Node* init = node.Children.empty() || !node.Children[0]
         ? nullptr
@@ -599,7 +601,8 @@ void Lowering::LowerFunction(const FunctionNode& node)
     func->ReturnType = ExpressionLowering::IsStructValue(node.EvaluatedType)
         ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
         : node.EvaluatedType;
-    func->IsExported = node.IsExported;
+    func->IsExported = node.IsExported ||
+        (m_Semantic && m_Semantic->FriendLinkableSymbols.contains(node.Name.Text));
     func->NoInline = node.Attrs.Has(AttrId::NoInline);
     func->AlwaysInline = node.Attrs.Has(AttrId::AlwaysInline);
     func->IsNoFrame = node.Attrs.Has(AttrId::NoFrame);

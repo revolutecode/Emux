@@ -27,6 +27,7 @@ global clamp_pos(i32 v) i32 {
 }
 
 [Main]
+import Case_exir_opt
 
 global Start() i32 {
     local x : i32 = 10

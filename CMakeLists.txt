@@ -102,8 +102,8 @@ add_custom_target(emux-std ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/std"
         "$<TARGET_FILE_DIR:emux>/std"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/std"
+    # Remove a pasta 'stl' de builds antigos: a STD deixou de ter esse alias.
+    COMMAND ${CMAKE_COMMAND} -E remove_directory
         "$<TARGET_FILE_DIR:emux>/stl"
     COMMENT "Copying STD next to emux.exe"
     VERBATIM

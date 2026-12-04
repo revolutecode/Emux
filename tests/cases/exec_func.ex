@@ -108,6 +108,13 @@ global Start() i32 {
 
 
 [Main]
+import Case_abi_local
+import Case_abi_mixed
+import Case_attr_group
+import Case_call_with_arg
+import Case_native_abi
+import Case_native_fastcall
+import Case_native_import
 
 global Start() i32 {
     local acc : i32 = 0

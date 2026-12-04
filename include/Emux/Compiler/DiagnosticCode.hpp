@@ -76,6 +76,7 @@ enum class DiagnosticCode : std::uint32_t
     E0228_InvalidAddressOf,
     E0229_InvalidDereference,
     E0230_StructRestrictionViolation,
+    E0231_ModuleNotImported,
 
     // Backend, Generator, Project & Dependency (0400 - 0499)
     E0400_CodegenError,
@@ -85,7 +86,6 @@ enum class DiagnosticCode : std::uint32_t
     E0404_AssemblyFailed,
     E0405_LinkFailed,
     E0406_DependencyNotFound,
-    E0407_CircularDependency,
     E0408_InvalidProjectConfig,
 
     // Warnings (W0001 - W0999)

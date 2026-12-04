@@ -210,6 +210,21 @@ global Start() u8 {
 
 
 [Main]
+import Case_casts
+import Case_comparison_int
+import Case_comparison_signed
+import Case_compound_assign
+import Case_deref_compound
+import Case_hex
+import Case_index_compound
+import Case_integer_increment
+import Case_lnot
+import Case_null_pointer
+import Case_shift64_left
+import Case_shift64_right
+import Case_signed_literal_fit
+import Case_signed_widen
+import Case_truncate
 
 global Start() i32 {
     local acc : i32 = 0

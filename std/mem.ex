@@ -8,6 +8,8 @@
 
 [std]
 
+import windows
+
 // Aloca bloco no heap do processo inicializado com zeros (HEAP_ZERO_MEMORY = 0x08)
 global alloc(usize bytes) u8* {
     return windows::HeapAlloc(windows::GetProcessHeap(), 8, bytes)

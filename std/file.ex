@@ -9,6 +9,8 @@
 
 [std]
 
+import windows
+
 using FILE = usize
 
 // Acesso pedido ao CreateFileA.

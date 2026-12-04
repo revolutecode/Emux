@@ -27,6 +27,7 @@ class IfNode;
 class WhileNode;
 class ForNode;
 struct Type;
+struct SemanticContext;
 
 // Converte a AST tipada e as tabelas semanticas de um Module na Exir::Ir
 // pronta para otimizacao e geracao de codigo. A IR e escrita diretamente em
@@ -63,6 +64,7 @@ private:
 
 private:
     std::unique_ptr<LoweringContext> m_Context;
+    const SemanticContext* m_Semantic = nullptr;
 };
 
 } // namespace Emux

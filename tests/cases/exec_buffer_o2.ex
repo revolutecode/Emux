@@ -56,6 +56,11 @@ global Start() i32 {
 
 
 [Main]
+import Case_buffer_cast_read
+import Case_buffer_data_init
+import Case_buffer_pointer
+import Case_buffer_slice
+import Case_buffer_slice_write
 
 global Start() i32 {
     local acc : i32 = 0

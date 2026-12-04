@@ -119,6 +119,10 @@ global Start() i32 {
 
 
 [Main]
+import Case_logical_bitwise
+import Case_logical_loops
+import Case_logical_shortcircuit
+import Case_logical_values
 
 global Start() i32 {
     local acc : i32 = 0

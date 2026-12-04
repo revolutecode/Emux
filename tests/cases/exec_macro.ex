@@ -68,6 +68,12 @@ global Start() i32 {
 
 
 [Main]
+import Case_macro_fn_basic
+import Case_macro_fn_chain
+import Case_macro_fn_multiline
+import Case_macro_fn_nested
+import Case_macro_obj_paren
+import Case_preprocessor_neq
 
 global Start() i32 {
     local acc : i32 = 0

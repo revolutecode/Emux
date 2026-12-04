@@ -82,7 +82,7 @@ limites em execução.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
-10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: pendente]
+10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: em curso]
    - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração
      sintática. Reabrir [Nome] em vários ficheiros acumula declarações no mesmo
      módulo; um ficheiro pode continuar a ter várias secções. [Main] continua o
@@ -156,6 +156,12 @@ limites em execução.
    - Documentação: README, docs/SyntaxAndFlow.md, docs/TypesAndMemory.md (se os
      tipos forem afetados), docs/Decisions.md e novo docs/Modules.md, com
      exemplos de programa multi-ficheiro com módulos.
+   - Progresso: fases 1 e 2 concluídas (`SectionNode`, `[[dllimport]]`,
+     agregação multi-ficheiro por módulo, `import`/`friend`, ciclos permitidos,
+     enforcement `E0231`/`E0221`, amizade dirigida, STD e suite 76/76 migradas
+     e documentadas em `docs/Modules.md`). Falta: `AttrList` imutável + parser
+     de atributos separado, cache incremental por interface vs corpo e
+     validação final de biblioteca estática.
 
 11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: aprovada]
    - Em vez de manter o runtime numérico em C (`runtime/emux_rt.c`) compilado

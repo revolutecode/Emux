@@ -110,6 +110,12 @@ global Start() i32 {
 
 
 [Main]
+import Case_fixed_ops
+import Case_fixed_param
+import Case_fixed_subbyte
+import Case_fixed_uppercase
+import Case_fixed_wide
+import Case_fixed_wide40
 
 global Start() i32 {
     local acc : i32 = 0

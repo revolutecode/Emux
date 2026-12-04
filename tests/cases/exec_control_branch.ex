@@ -61,6 +61,9 @@ global Start() i32 {
 
 
 [Main]
+import Case_elif_chain
+import Case_if_else
+import Case_if_elseif
 
 global Start() i32 {
     local acc : i32 = 0

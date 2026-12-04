@@ -73,6 +73,11 @@ global Start() i32 {
 
 
 [Main]
+import Case_struct_to_buffer
+import Case_struct_to_buffer_assign
+import Case_struct_to_buffer_copy
+import Case_struct_to_buffer_member
+import Case_struct_to_buffer_return
 
 global Start() i32 {
     local acc : i32 = 0

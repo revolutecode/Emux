@@ -63,6 +63,12 @@ global Start() i32 {
 
 
 [Main]
+import Case_decimal_cast
+import Case_decimal_fixed_add
+import Case_decimal_fixed_assignment
+import Case_decimal_fixed_func
+import Case_decimal_float_assignment
+import Case_decimal_float_func
 
 global Start() i32 {
     local acc : i32 = 0

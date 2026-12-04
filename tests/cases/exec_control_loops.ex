@@ -234,6 +234,17 @@ global Start() i32 {
 
 
 [Main]
+import Case_break_continue_mixed
+import Case_break_dead_code
+import Case_break_for
+import Case_break_while
+import Case_continue_for
+import Case_continue_while
+import Case_for_loop
+import Case_infinite_for_break
+import Case_nested_break
+import Case_nested_continue
+import Case_while_loop
 
 global Start() i32 {
     local acc : i32 = 0

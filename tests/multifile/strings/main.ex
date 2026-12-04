@@ -1,4 +1,5 @@
 [Main]
+import Text
 
 global text : u8*
 global other : u8*

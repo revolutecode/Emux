@@ -1,11 +1,11 @@
 {
     "project": {
-        "name": "multi_stl",
+        "name": "multi_std_io",
         "type": "executable",
         "sources": ["main.ex"]
     },
     "build": {
         "arch": "64",
-        "output": "../../out/multifile_stl"
+        "output": "../../out/multifile_std_io"
     }
 }

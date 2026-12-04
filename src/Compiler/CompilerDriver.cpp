@@ -742,7 +742,6 @@ std::vector<fs::path> CompilerDriver::DefaultIncludeDirectories(
     const fs::path exeDir = ExecutableDirectory(executablePath);
     AppendIncludePath(includes, exeDir);
     AppendIncludePath(includes, exeDir / "std");
-    AppendIncludePath(includes, exeDir / "stl");
     return includes;
 }
 

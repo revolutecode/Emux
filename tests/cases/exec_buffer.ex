@@ -233,6 +233,26 @@ global Start() i32 {
 
 
 [Main]
+import Case_buffer_block
+import Case_buffer_cast_read
+import Case_buffer_cast_slice_read
+import Case_buffer_const
+import Case_buffer_const_zero
+import Case_buffer_convert_pointer
+import Case_buffer_copy
+import Case_buffer_data_init
+import Case_buffer_deref_store
+import Case_buffer_index
+import Case_buffer_index_write
+import Case_buffer_param
+import Case_buffer_pointer
+import Case_buffer_restrict_cast
+import Case_buffer_restrict_index
+import Case_buffer_return
+import Case_buffer_slice
+import Case_buffer_slice_chain
+import Case_buffer_slice_compound
+import Case_buffer_slice_write
 
 global Start() i32 {
     local acc : i32 = 0

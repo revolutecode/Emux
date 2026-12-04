@@ -1,4 +1,5 @@
 [Main]
+import Types
 
 global Start() i32 {
     local p : Types::Pair = { 10, 20 }

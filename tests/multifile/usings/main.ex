@@ -1,4 +1,5 @@
 [Main]
+import Types
 
 global count : Types::Counter
 

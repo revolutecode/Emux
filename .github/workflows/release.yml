@@ -56,7 +56,6 @@ jobs:
           cp build/release/emux.exe "dist/$name/"
           cp -r build/release/libs "dist/$name/libs"
           cp -r std "dist/$name/std"
-          cp -r std "dist/$name/stl"
           for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
               cp "$MINGW_PREFIX/bin/$dll" "dist/$name/"
           done

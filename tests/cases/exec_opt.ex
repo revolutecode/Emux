@@ -62,6 +62,9 @@ global Start() i32 {
 
 
 [Main]
+import Case_opt_dead_code
+import Case_opt_inline_basic
+import Case_opt_useless_elim
 
 global Start() i32 {
     local acc : i32 = 0

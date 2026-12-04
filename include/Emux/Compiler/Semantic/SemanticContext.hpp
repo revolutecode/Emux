@@ -55,6 +55,33 @@ struct SemanticContext
     // ('Main', 'main', 'MAIN'). Vazio enquanto a analise do projeto nao corre.
     std::string EntryModule;
 
+    // Identidade e dependencias do modulo dono deste contexto. No
+    // projectInterface ficam vazias; sao preenchidas por modulo em
+    // InitModuleSemantics.
+    std::string ModuleName;
+    std::unordered_set<std::string> ImportedModules;
+    // Modulos que este modulo declarou como amigos ('friend Nome').
+    std::unordered_set<std::string> FriendDeclarations;
+    // Modulos que declararam este modulo como amigo: dao acesso aos seus local.
+    std::unordered_set<std::string> FriendModules;
+
+    // Simbolos publicos e privados do projeto inteiro. Permitem distinguir
+    // "nao importado" de "privado sem amizade" quando o simbolo nao chega a
+    // este modulo. As tabelas privadas sao tambem a fonte usada para conceder
+    // acesso aos modulos amigos.
+    std::unordered_set<std::string> PublicFunctions;
+    std::unordered_set<std::string> PublicVariables;
+    std::unordered_set<std::string> PublicTypes;
+    std::unordered_set<std::string> PrivateTypes;
+    std::unordered_map<std::string, FunctionSignature> PrivateFunctions;
+    std::unordered_map<std::string, Type> PrivateVariables;
+    std::unordered_map<std::string, StructInfo> PrivateStructs;
+    std::unordered_map<std::string, Type> PrivateResolvedTypes;
+    // Simbolos privados que precisam de ligacao externa porque algum modulo
+    // amigo os pode referenciar. A visibilidade continua restrita; so o
+    // simbolo no objeto deixa de ser local ao modulo.
+    std::unordered_set<std::string> FriendLinkableSymbols;
+
     std::unordered_map<std::string, Scope> Scopes;
     std::unordered_map<std::string, Type> Variables;
     // Variaveis declaradas [[const]]: imutaveis depois da inicializacao.

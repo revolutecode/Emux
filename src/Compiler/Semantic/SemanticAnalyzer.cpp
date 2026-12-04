@@ -166,11 +166,37 @@ std::string ScopePrefixOf(const std::string& scoped)
     return scoped.substr(0, separator);
 }
 
+// "Math::Soma" -> "Math". A identidade do modulo e sempre o primeiro
+// componente, mesmo para simbolos de funcao com escopo mais fundo.
+std::string ModuleOfSymbol(std::string_view symbol)
+{
+    const auto separator = symbol.find("::");
+    if (separator == std::string_view::npos)
+    {
+        return {};
+    }
+
+    return std::string(symbol.substr(0, separator));
+}
+
+// Dependencias declaradas por cada modulo. Ciclos sao permitidos: os imports
+// sao resolvidos em varias passagens sobre o projeto inteiro, pelo que A pode
+// importar B enquanto B importa A sem forward declarations.
+struct ModuleDependencyGraph
+{
+    std::unordered_map<std::string, std::unordered_set<std::string>> Imports;
+    std::unordered_map<std::string, std::unordered_set<std::string>> Friends;
+};
+
 // Valida o grafo de modulos a partir das seccoes presentes nos ASTs: imports e
-// amigos tem de existir e os imports nao podem formar ciclos. Corre tanto no
-// pipeline normal (modulos ja agregados) como no runner de diagnostico (um
-// modulo por ficheiro), por isso le as seccoes diretamente da AST.
-void ValidateModuleGraph(const std::vector<Module>& modules, Diagnostics& diagnostics)
+// amigos tem de existir. Corre tanto no pipeline normal (modulos ja agregados)
+// como no runner de diagnostico (um modulo por ficheiro), por isso le as
+// seccoes diretamente da AST.
+void ValidateModuleGraph(
+    const std::vector<Module>& modules,
+    ModuleDependencyGraph& graph,
+    Diagnostics& diagnostics
+)
 {
     struct Info
     {
@@ -200,14 +226,12 @@ void ValidateModuleGraph(const std::vector<Module>& modules, Diagnostics& diagno
 
     if (info.empty()) return;
 
-    std::unordered_map<std::string, std::vector<std::string>> edges;
     for (const auto& [name, entry] : info)
     {
-        std::unordered_set<std::string> seenImports;
         for (const Token& import : entry.Imports)
         {
             // Importar o mesmo modulo duas vezes e valido: a aresta e unica.
-            if (!seenImports.insert(import.Text).second) continue;
+            if (!graph.Imports[name].insert(import.Text).second) continue;
 
             if (!info.contains(import.Text))
             {
@@ -217,16 +241,12 @@ void ValidateModuleGraph(const std::vector<Module>& modules, Diagnostics& diagno
                     import.Location,
                     "Module '" + name + "' imports unknown module '" + import.Text + "'."
                 );
-                continue;
             }
-
-            edges[name].push_back(import.Text);
         }
 
-        std::unordered_set<std::string> seenFriends;
         for (const Token& friendName : entry.Friends)
         {
-            if (!seenFriends.insert(friendName.Text).second) continue;
+            if (!graph.Friends[name].insert(friendName.Text).second) continue;
             if (!info.contains(friendName.Text))
             {
                 diagnostics.Add(
@@ -238,55 +258,6 @@ void ValidateModuleGraph(const std::vector<Module>& modules, Diagnostics& diagno
                 );
             }
         }
-    }
-
-    // Ciclos no grafo de imports, com o caminho completo no diagnostico.
-    std::unordered_map<std::string, int> color;
-    std::vector<std::string> stack;
-    std::unordered_set<std::string> reportedCycles;
-
-    std::function<void(const std::string&)> visit = [&](const std::string& name)
-    {
-        color[name] = 1;
-        stack.push_back(name);
-
-        for (const std::string& dependency : edges[name])
-        {
-            if (color[dependency] == 1)
-            {
-                std::string cycle;
-                auto it = std::find(stack.begin(), stack.end(), dependency);
-                for (; it != stack.end(); ++it)
-                {
-                    if (!cycle.empty()) cycle += " -> ";
-                    cycle += *it;
-                }
-                cycle += " -> " + dependency;
-
-                if (reportedCycles.insert(cycle).second)
-                {
-                    diagnostics.Add(
-                        DiagnosticCode::E0407_CircularDependency,
-                        DiagnosticLevel::Error,
-                        SourceLocation{},
-                        "Circular module import: " + cycle + "."
-                    );
-                }
-            }
-            else if (color[dependency] == 0)
-            {
-                visit(dependency);
-            }
-        }
-
-        stack.pop_back();
-        color[name] = 2;
-    };
-
-    for (const auto& [name, entry] : info)
-    {
-        (void)entry;
-        if (color[name] == 0) visit(name);
     }
 }
 
@@ -2683,11 +2654,23 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
 
         if (!element.has_value())
         {
-            m_Diagnostics.Add(
-                DiagnosticCode::E0201_UndefinedSymbol,
-                variable.Name.Location,
-                "Variable '" + name + "' not defined."
-            );
+            DiagnosticCode code = DiagnosticCode::E0201_UndefinedSymbol;
+            std::string message = "Variable '" + name + "' not defined.";
+
+            if (m_Semantic.PrivateVariables.contains(name))
+            {
+                code = DiagnosticCode::E0221_PrivateSymbolAccess;
+                message = "Variable '" + name + "' is local to module '" +
+                    ModuleOfSymbol(name) + "' and is not accessible here.";
+            }
+            else if (m_Semantic.PublicVariables.contains(name))
+            {
+                code = DiagnosticCode::E0231_ModuleNotImported;
+                message = "Variable '" + name + "' belongs to module '" +
+                    ModuleOfSymbol(name) + "', which is not imported.";
+            }
+
+            m_Diagnostics.Add(code, variable.Name.Location, message);
             variable.EvaluatedType = Type::MakeInvalid();
             return variable.EvaluatedType;
         }
@@ -4887,13 +4870,25 @@ void ValidateModuleCalls(
 
         if (it == semantic.Functions.end())
         {
+            DiagnosticCode code = DiagnosticCode::E0201_UndefinedSymbol;
+            std::string message = "Function '" + name + "' not defined.";
+
+            if (semantic.PrivateFunctions.contains(name))
+            {
+                code = DiagnosticCode::E0221_PrivateSymbolAccess;
+                message = "Function '" + name + "' is local to module '" +
+                    ModuleOfSymbol(name) + "' and is not accessible here.";
+            }
+            else if (semantic.PublicFunctions.contains(name))
+            {
+                code = DiagnosticCode::E0231_ModuleNotImported;
+                message = "Function '" + name + "' belongs to module '" +
+                    ModuleOfSymbol(name) + "', which is not imported.";
+            }
+
             for (const FunctionCallSignature& signature : signatures)
             {
-                diagnostics.Add(
-                    DiagnosticCode::E0201_UndefinedSymbol,
-                    signature.Location,
-                    "Function '" + name + "' not defined."
-                );
+                diagnostics.Add(code, signature.Location, message);
             }
             continue;
         }
@@ -5155,14 +5150,49 @@ void ValidateSemantic(
 namespace
 {
 
-void InitModuleSemantics(std::vector<Module>& modules, std::uint32_t ptrBits)
+void InitModuleSemantics(
+    std::vector<Module>& modules,
+    const ModuleDependencyGraph& graph,
+    std::uint32_t ptrBits
+)
 {
+    std::unordered_map<std::string, Module*> byName;
     for (Module& module : modules)
     {
+        byName.emplace(module.Name, &module);
+        module.Semantic.ModuleName = module.Name;
+
+        if (const auto imports = graph.Imports.find(module.Name);
+            imports != graph.Imports.end())
+        {
+            module.Semantic.ImportedModules = imports->second;
+        }
+
+        if (const auto friends = graph.Friends.find(module.Name);
+            friends != graph.Friends.end())
+        {
+            module.Semantic.FriendDeclarations = friends->second;
+        }
+
         RegisterBuiltinTypes(module.Semantic, ptrBits);
         for (const auto& [name, scope] : module.Frontend.Scopes)
         {
             module.Semantic.Scopes.emplace(name, scope);
+        }
+    }
+
+    // 'friend B' em A concede a B acesso aos 'local' de A. A inversao da
+    // relacao e feita aqui para que a distribuicao de simbolos privados saiba
+    // quem sao os destinatarios.
+    for (Module& module : modules)
+    {
+        for (const std::string& friendName : module.Semantic.FriendDeclarations)
+        {
+            const auto target = byName.find(friendName);
+            if (target != byName.end())
+            {
+                target->second->Semantic.FriendModules.insert(module.Name);
+            }
         }
     }
 }
@@ -5199,20 +5229,197 @@ void CollectTypesAndScopes(
     }
 }
 
+bool SymbolVisibleTo(const Module& module, std::string_view symbol)
+{
+    const std::string owner = ModuleOfSymbol(symbol);
+    return owner.empty() ||
+        owner == module.Name ||
+        module.Semantic.ImportedModules.contains(owner);
+}
+
 void DistributeTypesAndScopes(std::vector<Module>& modules, const SemanticContext& projectInterface)
 {
     for (Module& module : modules)
     {
         for (const auto& [name, alias] : projectInterface.TypeAliases)
-            module.Semantic.TypeAliases.emplace(name, alias);
+        {
+            if (SymbolVisibleTo(module, name))
+                module.Semantic.TypeAliases.emplace(name, alias);
+        }
         for (const auto& [name, elem] : projectInterface.EnumElements)
-            module.Semantic.EnumElements.emplace(name, elem);
+        {
+            if (SymbolVisibleTo(module, name))
+                module.Semantic.EnumElements.emplace(name, elem);
+        }
         for (const auto& [name, resolved] : projectInterface.ResolvedTypes)
-            module.Semantic.ResolvedTypes.emplace(name, resolved);
+        {
+            if (SymbolVisibleTo(module, name))
+                module.Semantic.ResolvedTypes.emplace(name, resolved);
+        }
         for (const auto& [name, info] : projectInterface.Structs)
-            module.Semantic.Structs.emplace(name, info);
+        {
+            if (SymbolVisibleTo(module, name))
+                module.Semantic.Structs.emplace(name, info);
+        }
+
+        // Os escopos continuam globais: sao metadados de modulo usados para
+        // detetar a entrada e nao simbolos que o utilizador possa referenciar.
         for (const auto& [name, scope] : projectInterface.Scopes)
             module.Semantic.Scopes.emplace(name, scope);
+    }
+}
+
+void ConfigureTypeVisibility(std::vector<Module>& modules)
+{
+    std::unordered_set<std::string> publicTypes;
+    std::unordered_map<std::string, StructInfo> privateStructs;
+    std::unordered_map<std::string, Type> privateResolvedTypes;
+    std::unordered_set<std::string> privateTypes;
+
+    for (const Module& module : modules)
+    {
+        for (const auto& [name, alias] : module.Semantic.TypeAliases)
+        {
+            (void)alias;
+            publicTypes.insert(name);
+        }
+
+        for (const auto& [name, info] : module.Semantic.Structs)
+        {
+            if (info.IsExported)
+            {
+                publicTypes.insert(name);
+            }
+            else
+            {
+                privateStructs.emplace(name, info);
+                privateTypes.insert(name);
+            }
+        }
+
+        for (const auto& [name, type] : module.Semantic.ResolvedTypes)
+        {
+            const auto structure = module.Semantic.Structs.find(name);
+            if (structure == module.Semantic.Structs.end() || structure->second.IsExported)
+            {
+                publicTypes.insert(name);
+            }
+            else
+            {
+                privateResolvedTypes.emplace(name, type);
+                privateTypes.insert(name);
+            }
+        }
+    }
+
+    for (Module& module : modules)
+    {
+        module.Semantic.PublicTypes = publicTypes;
+        module.Semantic.PrivateTypes = privateTypes;
+        module.Semantic.PrivateStructs = privateStructs;
+        module.Semantic.PrivateResolvedTypes = privateResolvedTypes;
+
+        // Amizade: copia os tipos privados dos modulos que concederam acesso.
+        for (const std::string& friendName : module.Semantic.FriendModules)
+        {
+            for (const auto& [name, info] : privateStructs)
+            {
+                if (ModuleOfSymbol(name) == friendName)
+                    module.Semantic.Structs.emplace(name, info);
+            }
+            for (const auto& [name, type] : privateResolvedTypes)
+            {
+                if (ModuleOfSymbol(name) == friendName)
+                    module.Semantic.ResolvedTypes.emplace(name, type);
+            }
+        }
+    }
+}
+
+void ConfigureValueVisibility(std::vector<Module>& modules)
+{
+    std::unordered_set<std::string> publicFunctions;
+    std::unordered_set<std::string> publicVariables;
+    std::unordered_map<std::string, FunctionSignature> privateFunctions;
+    std::unordered_map<std::string, Type> privateVariables;
+    std::unordered_set<std::string> privateConstVariables;
+    std::unordered_set<std::string> privateRestrictedBuffers;
+
+    for (const Module& module : modules)
+    {
+        for (const auto& [name, signature] : module.Semantic.Functions)
+        {
+            if (signature.IsExported) publicFunctions.insert(name);
+            else privateFunctions.emplace(name, signature);
+        }
+
+        for (const auto& [name, type] : module.Semantic.Variables)
+        {
+            // Elementos de enum sao constantes publicas, nao variaveis
+            // privadas: nao entram na classificacao de visibilidade.
+            if (module.Semantic.EnumElements.contains(name)) continue;
+
+            if (module.Semantic.ExportedVariables.contains(name))
+            {
+                publicVariables.insert(name);
+            }
+            else
+            {
+                privateVariables.emplace(name, type);
+                if (module.Semantic.ConstVariables.contains(name))
+                    privateConstVariables.insert(name);
+                if (module.Semantic.RestrictedBuffers.contains(name))
+                    privateRestrictedBuffers.insert(name);
+            }
+        }
+    }
+
+    for (Module& module : modules)
+    {
+        module.Semantic.PublicFunctions = publicFunctions;
+        module.Semantic.PublicVariables = publicVariables;
+        module.Semantic.PrivateFunctions = privateFunctions;
+        module.Semantic.PrivateVariables = privateVariables;
+
+        for (const std::string& friendName : module.Semantic.FriendModules)
+        {
+            for (const auto& [name, signature] : privateFunctions)
+            {
+                if (ModuleOfSymbol(name) == friendName)
+                    module.Semantic.Functions.emplace(name, signature);
+            }
+
+            for (const auto& [name, type] : privateVariables)
+            {
+                if (ModuleOfSymbol(name) != friendName) continue;
+
+                module.Semantic.Variables.emplace(name, type);
+                if (privateConstVariables.contains(name))
+                    module.Semantic.ConstVariables.insert(name);
+                if (privateRestrictedBuffers.contains(name))
+                    module.Semantic.RestrictedBuffers.insert(name);
+            }
+        }
+
+        // Quem declara amigos tem de deixar os seus 'local' ligaveis no
+        // objeto. A analise semantica continua a recusar o acesso a quem nao
+        // seja amigo; isto so evita que o linker nao encontre o simbolo.
+        if (!module.Semantic.FriendDeclarations.empty())
+        {
+            for (const auto& [name, signature] : privateFunctions)
+            {
+                (void)signature;
+                if (ModuleOfSymbol(name) == module.Name)
+                    module.Semantic.FriendLinkableSymbols.insert(name);
+            }
+
+            for (const auto& [name, type] : privateVariables)
+            {
+                (void)type;
+                if (ModuleOfSymbol(name) == module.Name)
+                    module.Semantic.FriendLinkableSymbols.insert(name);
+            }
+        }
     }
 }
 
@@ -5268,17 +5475,27 @@ void DistributeExportsToModules(std::vector<Module>& modules, const SemanticCont
     for (Module& module : modules)
     {
         for (const auto& [name, sig] : projectInterface.Functions)
-            module.Semantic.Functions.emplace(name, sig);
+        {
+            if (SymbolVisibleTo(module, name))
+                module.Semantic.Functions.emplace(name, sig);
+        }
+
         for (const auto& [name, type] : projectInterface.Variables)
         {
+            if (!SymbolVisibleTo(module, name)) continue;
+
             if (module.Semantic.Variables.emplace(name, type).second)
             {
                 if (projectInterface.ConstVariables.contains(name)) module.Semantic.ConstVariables.insert(name);
                 if (projectInterface.RestrictedBuffers.contains(name)) module.Semantic.RestrictedBuffers.insert(name);
             }
         }
+
         for (const auto& [name, info] : projectInterface.Imports)
-            module.Semantic.Imports.emplace(name, info);
+        {
+            if (SymbolVisibleTo(module, name))
+                module.Semantic.Imports.emplace(name, info);
+        }
     }
 }
 
@@ -5291,8 +5508,9 @@ bool SemanticAnalyzer::Analyze(
     std::uint32_t pointerBits
 )
 {
-    ValidateModuleGraph(modules, diagnostics);
-    InitModuleSemantics(modules, pointerBits);
+    ModuleDependencyGraph graph;
+    ValidateModuleGraph(modules, graph, diagnostics);
+    InitModuleSemantics(modules, graph, pointerBits);
 
     std::vector<std::unique_ptr<SemanticAnalyzer>> analyzers;
     analyzers.reserve(modules.size());
@@ -5308,8 +5526,10 @@ bool SemanticAnalyzer::Analyze(
 
     CollectTypesAndScopes(modules, projectInterface, diagnostics);
     DistributeTypesAndScopes(modules, projectInterface);
+    ConfigureTypeVisibility(modules);
 
     for (auto& a : analyzers) a->RegisterDeclarations();
+    ConfigureValueVisibility(modules);
 
     std::unordered_map<std::string, std::string> symbolOwner;
     for (const Module& module : modules)

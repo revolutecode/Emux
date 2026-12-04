@@ -189,10 +189,10 @@ fi
 
 # Localizacao da STD
 emux_dir="$(cd "$(dirname "$emux")" && pwd)"
-if [ -f "$emux_dir/std/std.ex" ] || [ -f "$emux_dir/stl/std.ex" ]; then
-    echo "ok   std (junto ao emux.exe)"
+if [ -f "$emux_dir/std/std.ex" ] && [ ! -e "$emux_dir/stl" ]; then
+    echo "ok   std (junto ao emux.exe, sem pasta stl legada)"
 else
-    echo "FAIL std: $emux_dir/std/std.ex ausente - a STD deve ficar ao lado do emux.exe"
+    echo "FAIL std: $emux_dir/std/std.ex ausente ou pasta stl legada ainda presente"
     fail=1
 fi
 

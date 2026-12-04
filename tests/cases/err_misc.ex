@@ -423,15 +423,6 @@ global Start() i32 {
 
 import NoSuchModule
 
-// case: import_cycle_error
-[Case_import_cycle_a]
-
-import Case_import_cycle_b
-
-[Case_import_cycle_b]
-
-import Case_import_cycle_a
-
 // case: friend_missing_error
 [Case_friend_missing_error]
 

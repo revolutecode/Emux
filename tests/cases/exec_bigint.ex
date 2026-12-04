@@ -68,6 +68,14 @@ global Start() i32 {
 
 
 [Main]
+import Case_bigint_assign_trunc
+import Case_bigint_bitwise
+import Case_bigint_cast
+import Case_bigint_div
+import Case_bigint_fits
+import Case_bigint_negshift
+import Case_bigint_shift
+import Case_bigint_u64max
 
 global Start() i32 {
     local acc : i32 = 0

@@ -32,6 +32,9 @@ global Start() i32 {
 
 
 [Main]
+import Case_section_attr_func
+import Case_section_attr_inline
+import Case_section_attr_multi
 
 global Start() i32 {
     local acc : i32 = 0

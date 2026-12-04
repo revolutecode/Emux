@@ -9,6 +9,8 @@
 
 [std]
 
+import windows
+
 [[const]] global Newline : B3 = "\r\n"
 
 // Escreve uma string terminada em NUL no stdout.

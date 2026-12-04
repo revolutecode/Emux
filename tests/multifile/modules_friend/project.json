@@ -1,0 +1,12 @@
+{
+    "project": {
+        "name": "multi_modules_friend",
+        "type": "executable",
+        "include": ["."],
+        "sources": ["owner.ex", "main.ex", "helper.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/multifile_modules_friend"
+    }
+}
