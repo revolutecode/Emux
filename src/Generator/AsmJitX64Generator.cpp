@@ -965,6 +965,49 @@ void EmitWideCompare(Emitter& e, const Exir::Instruction& inst, StackSlots& slot
     EMUX_ASM(e.Asm->mov(Sized(SlotMem(slots, inst.DstId), 8), x86::rax));
 }
 
+void EmitFloatCompare(
+    Emitter& e,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    Type valueType = inst.Operands[0].Ty.Representation();
+    const x86::Mem dstMem = Sized(SlotMem(slots, inst.DstId), 8);
+
+    EmitOperandAddress(e, inst.Operands[0], slots, x86::rcx, 0);
+    EmitOperandAddress(e, inst.Operands[1], slots, x86::rdx, 1);
+    EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(valueType)))));
+    EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_f_cmp")));
+
+    Label nanLabel = e.Asm->new_label();
+    Label doneLabel = e.Asm->new_label();
+
+    // cmp eax, 127; je nanLabel  (NaN: eq=false, ne=true, lt/gt/le/ge=false)
+    EMUX_ASM(e.Asm->cmp(x86::eax, imm(127)));
+    EMUX_ASM(e.Asm->je(nanLabel));
+
+    // Comparacao normal: cmp eax, 0; setcc al
+    EMUX_ASM(e.Asm->cmp(x86::eax, imm(0)));
+    EmitSetcc(e, inst.Op, true, x86::al);
+    EMUX_ASM(e.Asm->jmp(doneLabel));
+
+    // nanLabel:
+    EMUX_ASM(e.Asm->bind(nanLabel));
+    if (inst.Op == Exir::OpCode::CmpNe)
+    {
+        EMUX_ASM(e.Asm->mov(x86::al, imm(1)));
+    }
+    else
+    {
+        EMUX_ASM(e.Asm->mov(x86::al, imm(0)));
+    }
+
+    // doneLabel:
+    EMUX_ASM(e.Asm->bind(doneLabel));
+    EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+    EMUX_ASM(e.Asm->mov(dstMem, x86::rax));
+}
+
 void EmitWideUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
     const std::uint32_t bytes = StorageBytes(inst.ResultTy);
@@ -1368,9 +1411,8 @@ void EmitCompare(
 
     if (valueType.IsFloat())
     {
-        throw std::runtime_error(
-            "asmjit x64: float comparison on '" + valueType.Representation().ToString() +
-            "'; the __emux_f_cmp runtime routine is missing.");
+        EmitFloatCompare(e, inst, slots);
+        return;
     }
 
     if (IsRegion(valueType))

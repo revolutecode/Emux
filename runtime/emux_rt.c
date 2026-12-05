@@ -511,8 +511,22 @@ static void rt_wide_overflow(const uint8_t* a, const uint8_t* b, uint32_t n)
 
 int __emux_wcmp(const void* a_ptr, const void* b_ptr, uint32_t bytes, uint32_t sign)
 {
-    (void)sign;
-    return rt_cmp((const uint8_t*)a_ptr, (const uint8_t*)b_ptr, bytes);
+    const uint8_t* a = (const uint8_t*)a_ptr;
+    const uint8_t* b = (const uint8_t*)b_ptr;
+
+    if (sign)
+    {
+        /* Inteiro wide signed (complemento de dois). Compara o bit de sinal
+         * (bit mais significativo do byte mais significativo); se igual,
+         * a ordem unsigned preserva a ordem signed. */
+        uint8_t sa = a[bytes - 1] & 0x80u;
+        uint8_t sb = b[bytes - 1] & 0x80u;
+        if (sa != sb)
+        {
+            return sa ? -1 : 1; /* a negativo e menor */
+        }
+    }
+    return rt_cmp(a, b, bytes);
 }
 
 void __emux_wcopy(void* d_ptr, const void* s_ptr, uint32_t n)
@@ -718,6 +732,112 @@ static int rt_f_decode(
     rt_bit_set(significand, fmt->precision - 1, 1);
     *exponent = (int64_t)field - (int64_t)fmt->bias;
     return RT_FINITE;
+}
+
+/* Retorna -1 (a<b), 0 (a==b), 1 (a>b), ou 127 se algum operando for NaN. */
+static int rt_f_cmp(
+    const uint8_t* a,
+    const uint8_t* b,
+    uint32_t bits,
+    uint32_t exponent_bits
+)
+{
+    if (!a || !b) return 0;
+    if (bits < 16 || bits > 256 || exponent_bits < 3 || exponent_bits > 16 ||
+        bits < exponent_bits + 2)
+    {
+        return 0;
+    }
+    rt_fmt fmt;
+    fmt.bytes = (bits + 7) / 8;
+    fmt.bits = bits;
+    fmt.exponent_bits = exponent_bits;
+    fmt.precision = bits - exponent_bits;
+    fmt.bias = (uint32_t)(((uint64_t)1 << (exponent_bits - 1)) - 1);
+    fmt.exponent_max = ((uint64_t)1 << exponent_bits) - 1;
+
+    uint32_t sign_a, sign_b;
+    int64_t exp_a, exp_b;
+    uint8_t sig_a[16], sig_b[16];
+    rt_zero(sig_a, 16);
+    rt_zero(sig_b, 16);
+
+    int class_a = rt_f_decode(a, &fmt, &sign_a, &exp_a, sig_a, 16);
+    int class_b = rt_f_decode(b, &fmt, &sign_b, &exp_b, sig_b, 16);
+
+    /* Qualquer NaN -> codigo especial. */
+    if (class_a == RT_NAN || class_b == RT_NAN)
+    {
+        return 127;
+    }
+
+    /* -Zero == +Zero. */
+    if (class_a == RT_ZERO && class_b == RT_ZERO)
+    {
+        return 0;
+    }
+
+    /* Infinito negativo e o menor, infinito positivo o maior. */
+    if (class_a == RT_INF && class_b == RT_INF)
+    {
+        return sign_a == sign_b ? 0 : (sign_a ? -1 : 1);
+    }
+    if (class_a == RT_INF)
+    {
+        return sign_a ? -1 : 1; /* +inf e o maior, -inf o menor */
+    }
+    if (class_b == RT_INF)
+    {
+        return sign_b ? 1 : -1;
+    }
+
+    /* Zero vs finito: zero com sinal negativo e menor que positivo,
+     * zero positivo e maior que negativo. */
+    if (class_a == RT_ZERO)
+    {
+        if (class_b == RT_FINITE)
+        {
+            return sign_b ? 1 : -1; /* 0 > negativo, 0 < positivo */
+        }
+    }
+    if (class_b == RT_ZERO)
+    {
+        if (class_a == RT_FINITE)
+        {
+            return sign_a ? -1 : 1; /* negativo < 0, positivo > 0 */
+        }
+    }
+
+    /* Ambos finitos: comparar por sinal primeiro. */
+    if (sign_a != sign_b)
+    {
+        return sign_a ? -1 : 1; /* negativo < positivo */
+    }
+
+    /* Mesmo sinal: comparar expoentes. */
+    if (exp_a != exp_b)
+    {
+        return exp_a < exp_b ? (sign_a ? 1 : -1) : (sign_a ? -1 : 1);
+    }
+
+    /* Mesmo expoente: comparar mantissas (magnitude). Para negativos,
+     * maior magnitude = menor valor. */
+    for (uint32_t i = fmt.precision / 8; i-- > 0;)
+    {
+        if (sig_a[i] != sig_b[i])
+        {
+            int cmp = sig_a[i] < sig_b[i] ? -1 : 1;
+            return sign_a ? -cmp : cmp;
+        }
+    }
+    return 0;
+}
+
+int __emux_f_cmp(const void* a_ptr, const void* b_ptr, uint64_t spec)
+{
+    uint32_t bits = (uint32_t)(spec & 0xFFFFFu);
+    uint32_t exponent_bits = (uint32_t)((spec >> 20) & 0x3Fu);
+    return rt_f_cmp((const uint8_t*)a_ptr, (const uint8_t*)b_ptr, bits, exponent_bits);
 }
 
 static void rt_f_write_zero(uint8_t* dst, const rt_fmt* fmt, uint32_t sign)

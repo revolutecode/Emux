@@ -4525,6 +4525,12 @@ Type SemanticAnalyzer::AnalyzeBinary(
             // sinal da diferenca de capacidades. Ver Ideias.txt.
             const bool bufferPair = leftType.IsBuffer() && rightType.IsBuffer();
 
+            // Float com float, ou ponto fixo com ponto fixo (mesma escala).
+            const bool floatPair = leftType.IsFloat() && rightType.IsFloat();
+            const bool fixedPair =
+                leftType.IsFixed() && rightType.IsFixed() &&
+                leftType.Scale == rightType.Scale;
+
             // Null pointer: ponteiro vs inteiro constante 0 (ou vice-versa).
             // O literal 0 e tipado como f64 por omissao, por isso aceitamos
             // qualquer tipo numerico e verificamos o valor zero.
@@ -4534,7 +4540,8 @@ Type SemanticAnalyzer::AnalyzeBinary(
                 (rightType.IsPointer() && leftType.IsNumeric() &&
                  IsNullPointerConstant(*node.Children[0]));
 
-            if (!integerPair && !pointerPair && !bufferPair && !nullPtrPair)
+            if (!integerPair && !pointerPair && !bufferPair &&
+                !floatPair && !fixedPair && !nullPtrPair)
             {
                 m_Diagnostics.Add(
                     DiagnosticCode::E0205_InvalidBinaryOperandTypes,
@@ -4547,27 +4554,20 @@ Type SemanticAnalyzer::AnalyzeBinary(
                 return node.EvaluatedType;
             }
 
-            if (integerPair)
+            if (fixedPair && leftType.Scale != rightType.Scale)
             {
-                if (IsWideInteger(leftType) || IsWideInteger(rightType))
-                {
-                    // Wide so e seguro quando ambos unsigned: o runtime
-                    // compara bytes como unsigned (rt_cmp / __emux_wcmp
-                    // ignoram o sinal). Wide signed e rejeitado com mensagem
-                    // clara ate o runtime suportar.
-                    if (leftType.IsSigned() || rightType.IsSigned())
-                    {
-                        m_Diagnostics.Add(
-                            DiagnosticLevel::Error,
-                            node.GetLocation(),
-                            "Comparison of wide signed integers (>64 bits) is not supported yet; use unsigned."
-                        );
-                        node.EvaluatedType = Type::MakeInvalid();
-                        return node.EvaluatedType;
-                    }
-                    // Wide unsigned: permitido.
-                }
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Comparison of fixed-point values requires the same scale on both sides."
+                );
+                node.EvaluatedType = Type::MakeInvalid();
+                return node.EvaluatedType;
             }
+
+            // Wide integers (signed ou unsigned) sao comparados com
+            // __emux_wcmp, que agora respeita o parâmetro de sinal.
+            // Float e fixed sao comparados com __emux_f_cmp.
 
             node.EvaluatedType = Type::MakeUnsigned(8);
             return node.EvaluatedType;

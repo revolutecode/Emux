@@ -28,6 +28,7 @@ private:
 
     void EmitWideBinary(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitWideCompare(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitFloatCompare(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitWideUnary(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     // Copia uma regiao larga. Em 'load' a origem e o conteudo de um ponteiro;
     // nos demais casos e o proprio valor.

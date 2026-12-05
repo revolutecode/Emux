@@ -105,7 +105,7 @@
     {
       "name": "exec_mixed_compare",
       "path": "cases/exec_mixed_compare.ex",
-      "exit": 6,
+      "exit": 15,
       "targets": [
         "pe"
       ]

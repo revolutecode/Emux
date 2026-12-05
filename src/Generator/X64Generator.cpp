@@ -1364,10 +1364,8 @@ void X64Generator::EmitCompare(
 
     if (valueType.IsFloat())
     {
-        throw std::runtime_error(
-            "Backend x64: comparacao de float '" + valueType.Representation().ToString() +
-            "'; falta a rotina __emux_f_cmp no runtime."
-        );
+        EmitFloatCompare(out, inst, slots);
+        return;
     }
 
     if (IsRegion(valueType))
@@ -1406,6 +1404,45 @@ void X64Generator::EmitWideCompare(
     out << "    " << ComparisonSetcc(inst.Op, true) << " al\n";
     out << "    movzx eax, al\n";
     out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+}
+
+void X64Generator::EmitFloatCompare(
+    std::ostringstream& out,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    Type valueType = inst.Operands[0].Ty.Representation();
+    const std::string dstMem = SlotMemory(slots, inst.DstId, 8);
+
+    EmitOperandAddress(out, inst.Operands[0], slots, "rcx", 0);
+    EmitOperandAddress(out, inst.Operands[1], slots, "rdx", 1);
+    out << "    mov r9d, " << FloatSpec(valueType) << "\n";
+
+    AddExtern("__emux_f_cmp");
+    out << "    call __emux_f_cmp\n";
+
+    // O runtime devolve -1/0/1, ou 127 se algum operando for NaN.
+    // IEEE 754: com NaN, eq=false, ne=true, lt/gt/le/ge=false.
+    const std::string nanLabel = ".fcmp_nan_" + std::to_string(inst.DstId);
+    const std::string doneLabel = ".fcmp_done_" + std::to_string(inst.DstId);
+    out << "    cmp eax, 127\n";
+    out << "    je " << nanLabel << "\n";
+    out << "    cmp eax, 0\n";
+    out << "    " << ComparisonSetcc(inst.Op, true) << " al\n";
+    out << "    jmp " << doneLabel << "\n";
+    out << nanLabel << ":\n";
+    if (inst.Op == Exir::OpCode::CmpNe)
+    {
+        out << "    mov al, 1\n";
+    }
+    else
+    {
+        out << "    mov al, 0\n";
+    }
+    out << doneLabel << ":\n";
+    out << "    movzx eax, al\n";
+    out << "    mov qword " << dstMem << ", rax\n";
 }
 
 // ---------------------------------------------------------------------------

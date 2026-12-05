@@ -1,6 +1,5 @@
 // case: mixed_compare
-// Comparacoes mistas: ponteiro vs inteiro nulo (null check) e inteiros wide
-// unsigned (>64 bits).
+// Comparacoes mistas completas: null pointer, wide signed/unsigned, float, fixed.
 
 [Main]
 
@@ -9,23 +8,29 @@ global p : u8*
 global q : u8*
 global x : u128
 global y : u128
+global xs : i128
+global ys : i128
+global fa : f32
+global fb : f32
+global ga : q32.16
+global gb : q32.16
 
 global Start() i32 {
     local total : i32 = 0
 
-    // Null pointer checks: ponteiro vs inteiro constante 0
-    p = 0             // null pointer constant atribuida a ponteiro
+    // ---- Null pointer checks ----
+    p = 0
     total = total + (p == 0)     // 1
     total = total + (0 == p)     // 1
     total = total + (p != 0)     // 0
 
-    q = static_cast<u8*>(buf)    // ponteiro nao nulo (buffer decai para ponteiro)
+    q = static_cast<u8*>(buf)
     total = total + (q == 0)     // 0
     total = total + (q != 0)     // 1
     total = total + (0 == q)     // 0
     total = total + (0 != q)     // 1
 
-    // Wide unsigned comparisons (>64 bits)
+    // ---- Wide unsigned (>64 bits) ----
     x = 100
     y = 200
     total = total + (x < y)      // 1
@@ -33,6 +38,41 @@ global Start() i32 {
     total = total + (x == y)     // 0
     total = total + (x <= y)     // 1
     total = total + (x >= y)     // 0
+
+    // ---- Wide signed (>64 bits) ----
+    xs = -200
+    ys = -100
+    total = total + (xs < ys)    // 1
+    total = total + (xs > ys)    // 0
+    total = total + (xs == ys)   // 0
+    total = total + (xs <= ys)   // 1
+    total = total + (xs >= ys)   // 0
+
+    // ---- Float ----
+    fa = 1.5
+    fb = 2.5
+    total = total + (fa < fb)    // 1
+    total = total + (fa > fb)    // 0
+    total = total + (fa == fb)   // 0
+    total = total + (fa <= fb)   // 1
+    total = total + (fa >= fb)   // 0
+
+    fb = 1.5
+    total = total + (fa == fb)   // 1
+    total = total + (fa != fb)   // 0
+
+    // ---- Fixed (q32.16) ----
+    ga = 1.25
+    gb = 2.5
+    total = total + (ga < gb)    // 1
+    total = total + (ga > gb)    // 0
+    total = total + (ga == gb)   // 0
+    total = total + (ga <= gb)   // 1
+    total = total + (ga >= gb)   // 0
+
+    gb = 1.25
+    total = total + (ga == gb)   // 1
+    total = total + (ga != gb)   // 0
 
     return total
 }
