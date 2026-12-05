@@ -19,7 +19,14 @@ namespace Emux
 
 struct StackSlots
 {
+    enum class FrameMode
+    {
+        FramePointer,   // [rbp/ebp - N] (comportamento atual)
+        StackPointer    // [rsp/esp + frameSize + offset] (sem frame pointer)
+    };
+
     int Used = 0;
+    FrameMode Mode = FrameMode::FramePointer;
     std::unordered_map<std::uint32_t, int> LocalOffsets; // Mapeia por Local Slot ID
     std::unordered_map<std::uint32_t, int> TempOffsets;  // Mapeia por Temp ID
 
@@ -86,6 +93,26 @@ struct StackSlots
             return GetLocal(val.Id);
         }
         return GetTemp(val.Id);
+    }
+
+    // Operando de memória para um deslocamento negativo (local/temp).
+    // `frameSize` é o tamanho total da frame (incluindo shadow space).
+    // Em StackPointer, o deslocamento é relativo a rsp: [rsp + frameSize + offset].
+    std::string MemAt(int offset, int frameSize) const
+    {
+        if (Mode == FrameMode::StackPointer)
+        {
+            const int rspOffset = frameSize + offset;
+            if (rspOffset == 0) return "[rsp]";
+            return rspOffset < 0
+                ? "[rsp - " + std::to_string(-rspOffset) + "]"
+                : "[rsp + " + std::to_string(rspOffset) + "]";
+        }
+
+        if (offset == 0) return "[rbp]";
+        return offset < 0
+            ? "[rbp - " + std::to_string(-offset) + "]"
+            : "[rbp + " + std::to_string(offset) + "]";
     }
 };
 

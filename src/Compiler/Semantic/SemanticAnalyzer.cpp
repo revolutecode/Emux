@@ -2188,18 +2188,6 @@ void SemanticAnalyzer::AnalyzeDeclaration(
         );
     }
 
-    // Uma funcao [[noframe]] nao reserva frame para o corpo, logo nao tem
-    // locais. Os argumentos ficam em slots da ABI e isso nao conta.
-    if (isLocal && m_CurrentFunctionNoFrame)
-    {
-        m_Diagnostics.Add(
-            DiagnosticLevel::Error,
-            variable.Name.Location,
-            "Function '" + m_CurrentFunctionName +
-            "' is [[noframe]]; it cannot declare local '" + name + "'."
-        );
-    }
-
     if (variable.Attrs.Has(AttrId::Export))
     {
         if (isLocal)

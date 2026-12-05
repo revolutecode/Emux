@@ -24,6 +24,8 @@ namespace
 
 using namespace asmjit;
 
+int g_FrameSize = 0;   // Tamanho total da frame, usado em StackPointer mode
+
 #define EMUX_ASM(expr)                                                              \
     do                                                                              \
     {                                                                               \
@@ -212,12 +214,23 @@ x86::Gp SubReg(const x86::Gp& reg, std::uint32_t bits)
 
 x86::Mem StackMem(StackSlots& slots, std::uint32_t id, std::uint32_t bytes)
 {
-    return x86::ptr(x86::rbp, slots.AllocateTemp(id, static_cast<int>(bytes)));
+    const int offset = slots.AllocateTemp(id, static_cast<int>(bytes));
+    if (slots.Mode == StackSlots::FrameMode::StackPointer)
+    {
+        return x86::ptr(x86::rsp, g_FrameSize + offset);
+    }
+    return x86::ptr(x86::rbp, offset);
 }
 
 x86::Mem ScratchMem(StackSlots& slots, std::size_t index)
 {
-    return x86::ptr(x86::rbp, slots.AllocateTemp(0xF0000000u + static_cast<std::uint32_t>(index), 8));
+    const int offset = slots.AllocateTemp(
+        0xF0000000u + static_cast<std::uint32_t>(index), 8);
+    if (slots.Mode == StackSlots::FrameMode::StackPointer)
+    {
+        return x86::ptr(x86::rsp, g_FrameSize + offset);
+    }
+    return x86::ptr(x86::rbp, offset);
 }
 
 void EmitImmediate(Emitter& e, std::uint64_t value, const x86::Gp& reg)
@@ -377,6 +390,21 @@ void StoreSlot(Emitter& e, StackSlots& slots, std::uint32_t id, const x86::Gp& r
     EMUX_ASM(e.Asm->mov(Sized(StackMem(slots, id, 8), 8), reg.r64()));
 }
 
+// Endereco de um LocalSlot: rsp-relative em modo frameless, rbp-relative caso contrario.
+x86::Mem LocalMem(StackSlots& slots, std::uint32_t id)
+{
+    const int offset = slots.GetLocal(id);
+    if (slots.Mode == StackSlots::FrameMode::StackPointer)
+    {
+        return x86::ptr(x86::rsp, g_FrameSize + offset);
+    }
+    return x86::ptr(x86::rbp, offset);
+}
+
+// DEBUG: verifica se g_FrameSize esta definido
+#define EMUX_CHECK_FRAMESIZE() \
+    if (g_FrameSize == 0) EMUX_ASM(e.Asm->ud2());
+
 void EmitOperand(
     Emitter& e,
     const Exir::Value& value,
@@ -401,7 +429,7 @@ void EmitOperand(
             return;
 
         case Exir::ValueKind::LocalSlot:
-            LoadTyped(e, x86::ptr(x86::rbp, slots.GetLocal(value.Id)), type, reg);
+            LoadTyped(e, LocalMem(slots, value.Id), type, reg);
             return;
 
         default:
@@ -433,7 +461,7 @@ void EmitPointer(
             return;
 
         case Exir::ValueKind::LocalSlot:
-            EMUX_ASM(e.Asm->mov(reg.r64(), Sized(x86::ptr(x86::rbp, slots.GetLocal(value.Id)), 8)));
+            EMUX_ASM(e.Asm->mov(reg.r64(), Sized(LocalMem(slots, value.Id), 8)));
             return;
 
         case Exir::ValueKind::BlockRef:
@@ -496,14 +524,23 @@ void EmitNormalizeSlot(Emitter& e, StackSlots& slots, std::uint32_t dstId, const
 
 x86::Mem SlotMem(StackSlots& slots, std::uint32_t id)
 {
-    return x86::ptr(x86::rbp, slots.GetTemp(id));
+    const int offset = slots.GetTemp(id);
+    if (slots.Mode == StackSlots::FrameMode::StackPointer)
+    {
+        return x86::ptr(x86::rsp, g_FrameSize + offset);
+    }
+    return x86::ptr(x86::rbp, offset);
 }
 
-x86::Mem SlotMemAt(StackSlots& slots, std::uint32_t id, std::uint32_t extra)
+x86::Mem SlotMemAt(
+    StackSlots& slots, std::uint32_t id, std::uint32_t extra)
 {
-    return x86::ptr(
-        x86::rbp,
-        slots.GetTemp(id) + static_cast<std::int32_t>(extra));
+    const int offset = slots.GetTemp(id) + static_cast<std::int32_t>(extra);
+    if (slots.Mode == StackSlots::FrameMode::StackPointer)
+    {
+        return x86::ptr(x86::rsp, g_FrameSize + offset);
+    }
+    return x86::ptr(x86::rbp, offset);
 }
 
 // Endereco do valor no sitio onde ele vive: globais, slots ou um temporario
@@ -528,7 +565,7 @@ void EmitOperandAddress(
             return;
 
         case Exir::ValueKind::LocalSlot:
-            EMUX_ASM(e.Asm->lea(reg, x86::ptr(x86::rbp, slots.GetLocal(value.Id))));
+            EMUX_ASM(e.Asm->lea(reg, LocalMem(slots, value.Id)));
             return;
 
         case Exir::ValueKind::Constant:
@@ -1683,7 +1720,7 @@ void EmitInstruction(
             }
             else if (base.Kind == Exir::ValueKind::LocalSlot)
             {
-                EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(x86::rbp, slots.GetLocal(base.Id))));
+                EMUX_ASM(e.Asm->lea(x86::rax, LocalMem(slots, base.Id)));
             }
             else if (base.Kind == Exir::ValueKind::Temp)
             {
@@ -1882,10 +1919,17 @@ void EmitTerminator(
     StackSlots& slots
 )
 {
-    auto epilogue = [&e]()
+    auto epilogue = [&e, &slots]()
     {
-        EMUX_ASM(e.Asm->mov(x86::rsp, x86::rbp));
-        EMUX_ASM(e.Asm->pop(x86::rbp));
+        if (slots.Mode == StackSlots::FrameMode::StackPointer)
+        {
+            EMUX_ASM(e.Asm->add(x86::rsp, imm(g_FrameSize)));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->mov(x86::rsp, x86::rbp));
+            EMUX_ASM(e.Asm->pop(x86::rbp));
+        }
         EMUX_ASM(e.Asm->ret());
     };
 
@@ -2002,12 +2046,35 @@ void EmitFunction(
         static_cast<std::uint32_t>(e.Text->buffer_size());
     functionOffsets.emplace(function.Name, functionOffset);
 
+    // Modo frameless quando [[noframe]] esta ativo.
+    // No AsmJit x64, frameless com parametros ainda nao e seguro (sobreescrita
+    // da area abaixo do endereco de retorno), entao usamos frame pointer nesse
+    // caso e deixamos frameless para funcoes sem parametros.
+    const bool frameless = function.IsNoFrame && function.Parameters.empty();
+    slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
+
+    // Tamanho total da frame: locais + shadow space (32) para calls internas.
+    // Em frameless, nao ha push rbp, entao o frameSize deve ser 8 mod 16 para
+    // manter rsp alinhado a 16 (apos call, rsp esta em 8 mod 16).
     const std::uint32_t frameSize =
         (static_cast<std::uint32_t>(slots.Used) + 32 + 15) & ~15u;
+    g_FrameSize = static_cast<int>(frameSize);
+    if (frameless && g_FrameSize % 16 == 0)
+    {
+        // Sem push rbp para desalinhar rsp em 8: compensar com 8 bytes.
+        g_FrameSize += 8;
+    }
 
-    EMUX_ASM(e.Asm->push(x86::rbp));
-    EMUX_ASM(e.Asm->mov(x86::rbp, x86::rsp));
-    EMUX_ASM(e.Asm->sub(x86::rsp, imm(frameSize)));
+    if (frameless)
+    {
+        EMUX_ASM(e.Asm->sub(x86::rsp, imm(g_FrameSize)));
+    }
+    else
+    {
+        EMUX_ASM(e.Asm->push(x86::rbp));
+        EMUX_ASM(e.Asm->mov(x86::rbp, x86::rsp));
+        EMUX_ASM(e.Asm->sub(x86::rsp, imm(frameSize)));
+    }
 
     if (function.Parameters.size() > function.Locals.size())
     {
@@ -2018,7 +2085,10 @@ void EmitFunction(
     for (std::size_t i = 0; i < function.Parameters.size(); ++i)
     {
         const x86::Mem mem = Sized(
-            x86::ptr(x86::rbp, slots.GetLocal(function.Locals[i].Id)), 8);
+            frameless
+                ? x86::ptr(x86::rsp, g_FrameSize + slots.GetLocal(function.Locals[i].Id))
+                : x86::ptr(x86::rbp, slots.GetLocal(function.Locals[i].Id)),
+            8);
 
         if (i < 4)
         {
@@ -2027,7 +2097,9 @@ void EmitFunction(
         }
 
         EMUX_ASM(e.Asm->mov(x86::rax,
-            Sized(x86::ptr(x86::rbp, static_cast<std::int32_t>(48 + 8 * (i - 4))), 8)));
+            Sized(frameless
+                ? x86::ptr(x86::rsp, g_FrameSize + 48 + 8 * (i - 4))
+                : x86::ptr(x86::rbp, static_cast<std::int32_t>(48 + 8 * (i - 4))), 8)));
         EMUX_ASM(e.Asm->mov(mem, x86::rax));
     }
 

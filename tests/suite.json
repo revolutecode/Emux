@@ -111,6 +111,14 @@
       ]
     },
     {
+      "name": "exec_noframe",
+      "path": "cases/exec_noframe.ex",
+      "exit": 38,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
       "name": "exec_array",
       "path": "cases/exec_array.ex",
       "exit": 87,
@@ -517,7 +525,6 @@
         "Initializer is not exactly representable in const variable 'Case_const_fit_error::small' of type 'u8'.",
         "Variable 'Case_global_init_pointer_error::p' of type 'u8*' cannot take an initializer; only integer, float, fixed-point or buffer types do.",
         "Cannot assign to immutable variable 'Case_section_attr_const_error::x' declared [[const]].",
-        "Function 'Case_local_noframe_error::Add' is [[noframe]]; it cannot declare local 'Case_local_noframe_error::r'.",
         "[[frame]] guarantees a stable stack slot; it only applies to a 'local' declared inside a function.",
         "[[noframe]] is a function attribute; it cannot be applied to a 'local'.",
         "Index 7 is out of bounds for a buffer of 4 bytes.",

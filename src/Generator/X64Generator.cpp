@@ -166,9 +166,18 @@ std::string RegName(std::string_view reg64, std::uint32_t bits)
     return std::string(reg64);
 }
 
-// [rbp] quando o deslocamento e zero: "[rbp + 0]" nao e um operando valido.
-std::string MemAt(int offset)
+// [rbp] ou [rsp] quando o deslocamento e zero: "[rbp + 0]" nao e valido.
+std::string MemAt(int offset, int frameSize, StackSlots::FrameMode mode)
 {
+    if (mode == StackSlots::FrameMode::StackPointer)
+    {
+        const int rspOffset = frameSize + offset;
+        if (rspOffset == 0) return "[rsp]";
+        return rspOffset < 0
+            ? "[rsp - " + std::to_string(-rspOffset) + "]"
+            : "[rsp + " + std::to_string(rspOffset) + "]";
+    }
+
     if (offset == 0)
     {
         return "[rbp]";
@@ -179,14 +188,14 @@ std::string MemAt(int offset)
         : "[rbp + " + std::to_string(offset) + "]";
 }
 
-std::string MemAt(StackSlots& slots, std::uint32_t id, std::uint32_t bytes)
+std::string MemAt(StackSlots& slots, std::uint32_t id, std::uint32_t bytes, int frameSize)
 {
-    return MemAt(slots.AllocateTemp(id, static_cast<int>(bytes)));
+    return MemAt(slots.AllocateTemp(id, static_cast<int>(bytes)), frameSize, slots.Mode);
 }
 
-std::string ScratchMemory(StackSlots& slots, std::size_t index)
+std::string ScratchMemory(StackSlots& slots, std::size_t index, int frameSize)
 {
-    return MemAt(slots, kScratchIdBase + static_cast<std::uint32_t>(index), 8);
+    return MemAt(slots, kScratchIdBase + static_cast<std::uint32_t>(index), 8, frameSize);
 }
 
 std::string AddOffset(const std::string& mem, std::uint32_t extra)
@@ -348,12 +357,12 @@ X64Generator::X64Generator()
 
 std::string X64Generator::SlotMemory(StackSlots& slots, std::uint32_t id, std::uint32_t bytes)
 {
-    return MemAt(slots, id, bytes);
+    return MemAt(slots, id, bytes, m_FrameSize);
 }
 
 std::string X64Generator::ScratchMemory(StackSlots& slots, std::size_t index)
 {
-    return ::Emux::ScratchMemory(slots, index);
+    return ::Emux::ScratchMemory(slots, index, m_FrameSize);
 }
 
 std::string X64Generator::NewLabel(std::string_view prefix)
@@ -381,11 +390,11 @@ void X64Generator::EmitOperand(
             return;
 
         case Exir::ValueKind::Temp:
-            EmitSlotLoad(out, MemAt(slots.GetTemp(value.Id)), type, reg);
+            EmitSlotLoad(out, MemAt(slots.GetTemp(value.Id), m_FrameSize, slots.Mode), type, reg);
             return;
 
         case Exir::ValueKind::LocalSlot:
-            EmitTypedLoad(out, MemAt(slots.GetLocal(value.Id)), type, reg);
+            EmitTypedLoad(out, MemAt(slots.GetLocal(value.Id), m_FrameSize, slots.Mode), type, reg);
             return;
 
         default:
@@ -415,11 +424,11 @@ void X64Generator::EmitPointer(
             return;
 
         case Exir::ValueKind::Temp:
-            out << "    mov " << reg << ", qword " << MemAt(slots.GetTemp(value.Id)) << "\n";
+            out << "    mov " << reg << ", qword " << MemAt(slots.GetTemp(value.Id), m_FrameSize, slots.Mode) << "\n";
             return;
 
         case Exir::ValueKind::LocalSlot:
-            out << "    mov " << reg << ", qword " << MemAt(slots.GetLocal(value.Id)) << "\n";
+            out << "    mov " << reg << ", qword " << MemAt(slots.GetLocal(value.Id), m_FrameSize, slots.Mode) << "\n";
             return;
 
         case Exir::ValueKind::BlockRef:
@@ -447,11 +456,11 @@ void X64Generator::EmitOperandAddress(
             return;
 
         case Exir::ValueKind::Temp:
-            out << "    lea " << reg << ", " << MemAt(slots.GetTemp(value.Id)) << "\n";
+            out << "    lea " << reg << ", " << MemAt(slots.GetTemp(value.Id), m_FrameSize, slots.Mode) << "\n";
             return;
 
         case Exir::ValueKind::LocalSlot:
-            out << "    lea " << reg << ", " << MemAt(slots.GetLocal(value.Id)) << "\n";
+            out << "    lea " << reg << ", " << MemAt(slots.GetLocal(value.Id), m_FrameSize, slots.Mode) << "\n";
             return;
 
         case Exir::ValueKind::Constant:
@@ -539,6 +548,34 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     // tenham os seus slots disponiveis antes da emissao.
     PreAllocateTemps(slots, function);
 
+    // Modo frameless quando [[noframe]] esta ativo.
+    const bool frameless = function.IsNoFrame;
+    slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
+
+    // Tamanho total da frame: locais + shadow space (32) para calls internas.
+    // Em frameless, nao ha push rbp, então o frameSize deve ser 8 mod 16 para
+    // manter rsp alinhado a 16 (apos call, rsp esta em 8 mod 16).
+    const std::uint32_t frameSize =
+        (static_cast<std::uint32_t>(slots.Used) + 32 + 15) & ~15u;
+    m_FrameSize = static_cast<int>(frameSize);
+    if (frameless && m_FrameSize % 16 == 0)
+    {
+        // Sem push rbp para desalinhar rsp em 8: compensar com 8 bytes.
+        m_FrameSize += 8;
+    }
+
+    text << function.Name << ":\n";
+    if (frameless)
+    {
+        text << "    sub rsp, " << m_FrameSize << "\n";
+    }
+    else
+    {
+        text << "    push rbp\n";
+        text << "    mov rbp, rsp\n";
+        text << "    sub rsp, " << m_FrameSize << "\n";
+    }
+
     std::ostringstream body;
     for (const std::unique_ptr<Exir::BasicBlock>& block : function.Blocks)
     {
@@ -556,16 +593,6 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
         EmitTerminator(body, block->Terminator, slots);
     }
 
-    // Os 32 bytes de shadow space do Win64 vao no fundo da frame, que fica
-    // assim no minimo alinhada a 16.
-    const std::uint32_t frameSize =
-        (static_cast<std::uint32_t>(slots.Used) + 32 + 15) & ~15u;
-
-    text << function.Name << ":\n";
-    text << "    push rbp\n";
-    text << "    mov rbp, rsp\n";
-    text << "    sub rsp, " << frameSize << "\n";
-
     if (function.Parameters.size() > function.Locals.size())
     {
         throw std::runtime_error("Backend x64: parametros sem slot local reservado.");
@@ -576,7 +603,7 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     static const char* const paramRegs[4] = { "rcx", "rdx", "r8", "r9" };
     for (std::size_t i = 0; i < function.Parameters.size(); ++i)
     {
-        const std::string mem = MemAt(slots.GetLocal(function.Locals[i].Id));
+        const std::string mem = MemAt(slots.GetLocal(function.Locals[i].Id), m_FrameSize, slots.Mode);
 
         if (i < 4)
         {
@@ -584,7 +611,7 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
             continue;
         }
 
-        text << "    mov rax, [rbp + " << (48 + 8 * (i - 4)) << "]\n";
+        text << "    mov rax, " << (frameless ? "[rsp + " : "[rbp + ") << (48 + 8 * (i - 4)) << (frameless ? "]" : "]") << "\n";
         text << "    mov qword " << mem << ", rax\n";
     }
 
@@ -615,11 +642,11 @@ void X64Generator::EmitInstruction(
             }
             else if (base.Kind == Exir::ValueKind::LocalSlot)
             {
-                out << "    lea rax, " << MemAt(slots.GetLocal(base.Id)) << "\n";
+                out << "    lea rax, " << MemAt(slots.GetLocal(base.Id), m_FrameSize, slots.Mode) << "\n";
             }
             else if (base.Kind == Exir::ValueKind::Temp)
             {
-                out << "    lea rax, " << MemAt(slots.GetTemp(base.Id)) << "\n";
+                out << "    lea rax, " << MemAt(slots.GetTemp(base.Id), m_FrameSize, slots.Mode) << "\n";
             }
             else
             {
@@ -1887,9 +1914,16 @@ void X64Generator::EmitTerminator(
     StackSlots& slots
 )
 {
-    auto epilogue = [&out]() {
-        out << "    mov rsp, rbp\n";
-        out << "    pop rbp\n";
+    auto epilogue = [this, &out, &slots]() {
+        if (slots.Mode == StackSlots::FrameMode::StackPointer)
+        {
+            out << "    add rsp, " << m_FrameSize << "\n";
+        }
+        else
+        {
+            out << "    mov rsp, rbp\n";
+            out << "    pop rbp\n";
+        }
         out << "    ret\n";
     };
 

@@ -99,6 +99,7 @@ private:
     std::string NewLabel(std::string_view prefix);
 
     std::size_t m_LabelCounter = 0;
+    int m_FrameSize = 0;   // Tamanho total da frame (incluindo shadow space), usado em StackPointer mode
 };
 
 } // namespace Emux
