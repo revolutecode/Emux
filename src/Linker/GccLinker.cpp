@@ -10,6 +10,17 @@ namespace Emux
 
 int GccLinker::Link(const LinkRequest& request)
 {
+    if (request.CreateArchive)
+    {
+        std::string command = "ar rcs \"" + request.Output.string() + "\"";
+        for (const std::filesystem::path& object : request.Objects)
+        {
+            command += " \"" + object.string() + "\"";
+        }
+        command += " > \"" + request.LogPath.string() + "\" 2>&1";
+        return std::system(command.c_str());
+    }
+
     std::string command = "gcc ";
     if (request.Arch == Architecture::X86)
     {

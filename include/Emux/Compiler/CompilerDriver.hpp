@@ -28,7 +28,6 @@ struct BuildLayout
     std::filesystem::path LinkDir;
     std::string ArchName;
     std::string CompilerKey;
-    std::string InterfaceHash;
 };
 
 struct CompilerDriverOptions

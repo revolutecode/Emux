@@ -39,6 +39,8 @@ struct Module
     // Chaves de cache.
     std::string SourceHash;
     std::string DependenciesHash;
+    std::string InterfaceHash;
+    std::string FriendInterfaceHash;
     std::string CacheKey;
 
     // Caminhos dos artefactos de build.

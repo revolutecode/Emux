@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Emux/Compiler/AttrSet.hpp"
+#include "Emux/Compiler/AttrList.hpp"
+#include "Emux/Compiler/Parser/AttrParser.hpp"
 #include "Emux/Compiler/Scope.hpp"
 #include <memory>
 #include <string>
@@ -138,11 +139,14 @@ private:
     
     std::optional<std::string> HelperScopedName();
     
-    void OpenGlobalScope(const Token& nameTok, const AttrSet& attrs);      // Chamar sempre que o Parser cria um node de declaração.
+    void OpenGlobalScope(const Token& nameTok, const AttrList& attrs);      // Chamar sempre que o Parser cria um node de declaração.
     void StampAttrs(Node& n) {
-        n.Attrs.Merge(m_Pending);       // locais: consumidos aqui
-        n.Attrs.Merge(m_CurrentScope.Attrs);  // globais do escopo ativo
-        m_Pending = {};
+        AttrListBuilder stamped;
+        stamped.Merge(n.Attrs);
+        stamped.Merge(m_Pending.Build());
+        stamped.Merge(m_CurrentScope.Attrs);
+        n.Attrs = stamped.Build();
+        m_Pending.Clear();
     }  
         
 private:
@@ -158,7 +162,7 @@ private:
 
     size_t m_Position = 0;
     Scope m_CurrentScope;
-    AttrSet m_Pending;
+    AttrListBuilder m_Pending;
     int m_ParenDepth = 0;
 };
 

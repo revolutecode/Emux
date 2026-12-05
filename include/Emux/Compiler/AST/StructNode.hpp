@@ -4,7 +4,7 @@
 #include <vector>
 
 #include <Emux/Compiler/AST/Node.hpp>
-#include <Emux/Compiler/AttrSet.hpp>
+#include <Emux/Compiler/AttrList.hpp>
 #include <Emux/Compiler/Token.hpp>
 
 namespace Emux
@@ -17,7 +17,7 @@ struct StructFieldDecl
 {
     Token Name;
     Token Type;
-    AttrSet Attrs;
+    AttrList Attrs;
 };
 
 // [[packed]] struct Nome { x:u24, y:u8 }. Name e a chave canonica

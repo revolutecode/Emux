@@ -1,5 +1,5 @@
 #include "Emux/Compiler/AST/IRNode.hpp"
-#include "Emux/Compiler/AttrSet.hpp"
+#include "Emux/Compiler/AttrList.hpp"
 #include "Emux/Compiler/Diagnostic.hpp"
 #include "Emux/Compiler/Parser/OptionalToken.hpp"
 #include "Emux/Compiler/Token.hpp"
@@ -16,6 +16,7 @@
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
+#include <Emux/Compiler/AST/TernaryNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/IndexNode.hpp>
 #include <Emux/Compiler/AST/EnumNode.hpp>
@@ -232,9 +233,7 @@ void Parser::Synchronize()
 
 bool Parser::IsGroupAttrStart() const
 {
-    return Check(
-        TokenType::LeftBracket
-    );
+    return Check(TokenType::LeftBracket) && Peek(1).Type == TokenType::LeftBracket;
 }
 
 bool Parser::IsLiteral() const
@@ -312,8 +311,9 @@ void Parser::Parse()
         if(IsAtEnd())
             break;
 
+        SkipNewLines(); // Pula newlines antes de verificar atributos ou declaracoes
 
-        if(IsGroupAttrStart())
+        if(Check(TokenType::LeftBracket))
         {
             ParseGroupAttr();    
         }
@@ -429,193 +429,52 @@ static std::string ToLower(std::string s) {
 
 void Parser::ParseGroupAttr()
 {
-    if(!Consume(
-        TokenType::LeftBracket,
-        "Expected '[' in Group of Attributes or Scope"
-    ))
+    // Se nao estivermos em '[', nao ha o que fazer.
+    if (!Check(TokenType::LeftBracket))
     {
         Advance();
         Synchronize();
         return;
     }
 
-    // Se o próximo token for '[', estamos diante de uma lista de atributos.
-    // Formas aceites: [[a,b]], [[a][b]] e [[a],[b]]; a vírgula é opcional.
-    if (Check(TokenType::LeftBracket))
+    // Se o proximo token tambem for '[', temos '[[...]]' (grupo de atributos)
+    // ou '[[attr] Nome]' (atributos inline em secao). Delegar ao AttrParser.
+    if (Peek(1).Type == TokenType::LeftBracket)
     {
-        Consume(TokenType::LeftBracket, "Expected '[' in Attribute set");
+        AttrParser attrParser(m_Context.Tokens, m_Position, m_Context.Diagnostics);
 
-        AttrSet group;
-        bool closed = false;
-
-        while (!IsAtEnd() && !closed)
+        if (!attrParser.IsGroupAttrStart())
         {
-            SkipNewLines();
-
-            // ']' fecha o bloco atual. A seguir pode vir ',' e/ou '[' (mais
-            // atributos) ou o ']' externo que encerra a lista.
-            if (Check(TokenType::RightBracket))
-            {
-                Advance();
-
-                while (Match(TokenType::Comma)) { }
-                SkipNewLines();
-
-                if (Check(TokenType::LeftBracket))
-                {
-                    Advance(); // Abre o bloco seguinte.
-                    continue;
-                }
-
-                // Propriedades: forma inline de escopo com atributos,
-                // [[a] Nome] ou [[a],[b] Nome]. Depois de fechar um bloco de
-                // atributos, um identificador (em vez de ']' ou '[') e o nome
-                // do escopo; os atributos acumulados aplicam-se ao escopo e
-                // propagam-se as declaracoes (StampAttrs), tal como a forma
-                // [[a]] numa linha anterior ao [Nome].
-                if (Check(TokenType::Identifier))
-                {
-                    AttrSet scopeAttrs = m_Pending;
-                    scopeAttrs.Merge(group);
-                    m_Pending.Clear();
-                    OpenGlobalScope(Current(), scopeAttrs);
-                    Advance();
-                    if (!Consume(TokenType::RightBracket, "Expected ']' in Scope declaration"))
-                    {
-                        Advance();
-                        Synchronize();
-                    }
-                    return;
-                }
-
-                if (Consume(TokenType::RightBracket, "Expected ']' in Attribute set"))
-                {
-                    closed = true;
-                }
-                else
-                {
-                    Advance();
-                    Synchronize();
-                }
-                break;
-            }
-
-            if (Match(TokenType::Comma))
-            {
-                continue; // Separador opcional entre atributos.
-            }
-
-            std::optional<std::reference_wrapper<const Token>> nameTk;
-            if (Check(TokenType::Identifier) || IsKeyword(Current().Type))
-            {
-                nameTk = Current();
-                Advance();
-            }
-            else
-            {
-                m_Context.Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    Current().Location,
-                    "Expected Attribute name"
-                );
-                break;
-            }
-
-            const std::string attrName = ToLower(nameTk->get().Text);
-            auto it = kAttrTable.find(attrName);
-            if (it == kAttrTable.end())
-            {
-                // O antigo atributo de import nativo colidia com a keyword
-                // 'import'; foi renomeado para [[dllimport(...)]].
-                if (attrName == "import")
-                {
-                    m_Context.Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        nameTk->get().Location,
-                        "Attribute 'import' was renamed to 'dllimport'; use [[dllimport(\"...\")]] "
-                        "for native symbols, or the 'import Nome' keyword for Emux modules."
-                    );
-                }
-                // Visibilidade deixou de ser um atributo: 'local' e 'global'
-                // sao keywords e aplicam-se antes da declaracao.
-                else if (attrName == "local" || attrName == "global")
-                {
-                    m_Context.Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        nameTk->get().Location,
-                        "'[[" + attrName + "]]' is not an attribute; use the '" +
-                        attrName + "' keyword before the declaration."
-                    );
-                }
-                else
-                {
-                    m_Context.Diagnostics.Add(
-                        DiagnosticLevel::Warning,
-                        nameTk->get().Location,
-                        "Unknown Attribute '" + nameTk->get().Text + "'"
-                    );
-                }
-            }
-
-            // Valor opcional entre parênteses: [[dllimport("kernel32")]]
-            std::string attrValue;
-            if (Check(TokenType::LeftParen))
-            {
-                Advance();
-                SkipNewLines();
-
-                if (Check(TokenType::String) ||
-                    Check(TokenType::Identifier) ||
-                    Check(TokenType::Number))
-                {
-                    attrValue = Current().Text;
-                    Advance();
-                }
-                // Valor negativo, ex: [[step(-1)]]. O lexer não produz um único
-                // token para '-1', por isso o sinal é juntado aqui.
-                else if (Check(TokenType::Minus) && Peek(1).Type == TokenType::Number)
-                {
-                    Advance();
-                    attrValue = "-" + Current().Text;
-                    Advance();
-                }
-                else if (!Check(TokenType::RightParen))
-                {
-                    m_Context.Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        Current().Location,
-                        "Expected a value inside attribute '" + nameTk->get().Text + "'."
-                    );
-                }
-
-                SkipNewLines();
-                Consume(
-                    TokenType::RightParen,
-                    "Expected ')' after attribute value."
-                );
-            }
-
-            if (it != kAttrTable.end())
-            {
-                AttrId id = it->second;
-                if (group.Has(id))
-                {
-                    m_Context.Diagnostics.Add(
-                        DiagnosticLevel::Warning,
-                        nameTk->get().Location,
-                        "Duplicated Attribute '" + nameTk->get().Text + "'"
-                    );
-                }
-                group.Set(id, std::move(attrValue));
-            }
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected '[[' for attribute set"
+            );
+            return;
         }
 
-        m_Pending.Merge(group);
+        auto result = attrParser.ParseGroup();
+
+        // Atualizar a posicao do Parser para onde o AttrParser parou.
+        m_Position = attrParser.GetPosition();
+
+        // Se houver um nome de escopo inline (forma [[a] Nome]), abrir o escopo.
+        if (result.InlineScopeName.has_value())
+        {
+            OpenGlobalScope(*result.InlineScopeName, result.Attrs.Build());
+            return;
+        }
+
+        // Caso contrario, acumular os atributos no m_Pending para a proxima declaracao.
+        m_Pending.Merge(result.Attrs.Build());
         return;
     }
 
-    // Caso contrário, é a declaração de um escopo [NomeDoEscopo]
-    AttrSet scopeAttrs = m_Pending;
+    // Caso contrario: secao simples '[Nome]'.
+    // Consome o '['
+    Advance();
+
+    AttrList scopeAttrs = m_Pending.Build();
     m_Pending.Clear();
 
     if (Check(TokenType::Identifier))
@@ -851,8 +710,11 @@ void Parser::ParseUsing(
 
     // So os atributos explicitamente pendentes definem a restricao; os do
     // escopo (ex: [[nowarn]]) nao devem mudar o tipo de todos os usings.
-    usingNode->Attrs.Merge(m_Pending);
-    m_Pending.Clear();
+    AttrListBuilder usingAttrs;
+    usingAttrs.Merge(usingNode->Attrs);
+    usingAttrs.Merge(m_Pending.Build());
+    usingNode->Attrs = usingAttrs.Build();
+
     usingNode->Name = scopedToken;
 
     node.Children.push_back(std::move(usingNode));
@@ -1040,7 +902,7 @@ void Parser::ParseStruct(
     // (packed/align/unrestrict) sao capturados antes de ler os campos.
     const Token keyword = Current();
 
-    AttrSet structAttrs = m_Pending;
+    AttrList structAttrs = m_Pending.Build();
     m_Pending.Clear();
 
     Consume(TokenType::Struct, "Expected 'struct'.");
@@ -1112,11 +974,11 @@ void Parser::ParseStruct(
             break;
         }
 
-        AttrSet fieldAttrs;
+        AttrList fieldAttrs;
         if (Check(TokenType::LeftBracket) && Peek(1).Type == TokenType::LeftBracket)
         {
             ParseGroupAttr();
-            fieldAttrs.Merge(m_Pending);
+            fieldAttrs = m_Pending.Build();
             m_Pending.Clear();
             SkipNewLines();
         }
@@ -1173,7 +1035,10 @@ void Parser::ParseStruct(
     structNode->IsExported = exported;
     // So os atributos explicitos definem o layout/restricao da struct, como no
     // 'using'; os do escopo nao devem alterar o tipo de todas as structs.
-    structNode->Attrs.Merge(structAttrs);
+    AttrListBuilder structAttrsMerged;
+    structAttrsMerged.Merge(structNode->Attrs);
+    structAttrsMerged.Merge(structAttrs);
+    structNode->Attrs = structAttrsMerged.Build();
 
     node.Children.push_back(std::move(structNode));
 
@@ -1228,12 +1093,12 @@ void Parser::ParseFunction(
     while (!Check(TokenType::RightParen) && !IsAtEnd())
     {
         // Atributos do parâmetro: func f([[restrict]] Tipo valor)
-        AttrSet paramAttrs;
+        AttrList paramAttrs;
         while (Check(TokenType::LeftBracket) && Peek(1).Type == TokenType::LeftBracket)
         {
             ParseGroupAttr();
             SkipNewLines();
-            paramAttrs.Merge(m_Pending);
+            paramAttrs = m_Pending.Build();
             m_Pending.Clear();
         }
 
@@ -1851,6 +1716,48 @@ std::unique_ptr<Node> Parser::ParseExpression(int precedence)
             std::move(left),
             std::move(right),
             opToken.Location
+        );
+    }
+
+    // Operador ternario: cond ? trueVal : falseVal
+    // Tem precedencia menor que todos os operadores binarios e e associativo
+    // à direita.
+    if (Check(TokenType::Question))
+    {
+        Advance(); // Consome '?'
+
+        auto trueValue = ParseExpression(0);
+        if (!trueValue)
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected expression after '?' in ternary operator."
+            );
+            return left;
+        }
+
+        if (!Consume(TokenType::Colon, "Expected ':' in ternary operator"))
+        {
+            return left;
+        }
+
+        auto falseValue = ParseExpression(0);
+        if (!falseValue)
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected expression after ':' in ternary operator."
+            );
+            return left;
+        }
+
+        left = std::make_unique<TernaryNode>(
+            std::move(left),
+            std::move(trueValue),
+            std::move(falseValue),
+            Current().Location
         );
     }
 
@@ -2530,7 +2437,17 @@ void Parser::ParseReturn(Node& node)
     auto retNode = std::make_unique<ReturnNode>(Current().Location);
     StampAttrs(*retNode);
     Advance();
-    ParseExpression(*retNode);
+
+    // 'return' vazio e valido em funcoes void: nao ha expressao a parsear.
+    // Deteta-se quando o proximo token e terminador de bloco ou statement.
+    if (!Check(TokenType::Semicolon) &&
+        !Check(TokenType::RightBrace) &&
+        !Check(TokenType::NewLine) &&
+        !IsAtEnd())
+    {
+        ParseExpression(*retNode);
+    }
+
     EndStatement();
     node.Children.push_back(std::move(retNode));
 }
@@ -2620,7 +2537,8 @@ void Parser::ParseStatement(Node& node)
 
         case TokenType::Identifier:
             // 'func' e 'var' foram removidos: continuam a ser diagnosticados
-            // com uma mensagem clara em vez de caírem como expressões.
+            // com uma mensagem clara em vez de caírem numa mensagem de expressao
+            // sem contexto.
             if (Current().Text == "var" || Current().Text == "func")
             {
                 m_Context.Diagnostics.Add(
@@ -2727,13 +2645,27 @@ void Parser::ParseIf(Node& node)
     ifNode->Condition = ParseCondition("if");
 
     auto thenBlock = std::make_unique<BlockNode>(Current().Location);
-    if (!ParseBlock(*thenBlock))
+    if (Check(TokenType::LeftBrace))
     {
+        // Corpo entre chaves: '{ ... }'
+        if (!ParseBlock(*thenBlock))
+        {
+            node.Children.push_back(std::move(ifNode));
+            return;
+        }
         ifNode->Then = std::move(thenBlock);
-        node.Children.push_back(std::move(ifNode));
-        return;
     }
-    ifNode->Then = std::move(thenBlock);
+    else
+    {
+        // Corpo de uma linha sem chaves: ex. 'if (cond) return' ou 'if (cond) x = 1'.
+        Node holder(NodeType::Program, Current().Location);
+        ParseStatement(holder);
+        for (auto& child : holder.Children)
+        {
+            thenBlock->Statements.push_back(std::move(child));
+        }
+        ifNode->Then = std::move(thenBlock);
+    }
 
     SkipNewLines();
 
@@ -2861,8 +2793,7 @@ std::optional<std::string> Parser::HelperScopedName()
         Advance();
         Advance();
 
-        auto next = Consume(TokenType::Identifier, "Expected identifier");
-
+        auto next = Consume(TokenType::Identifier, "Expected identifier part");
         if (!next.has_value())
         {
             Advance();
@@ -2888,7 +2819,7 @@ std::optional<std::string> Parser::HelperScopedName()
     return result;
 }
 
-void Parser::OpenGlobalScope(const Token& nameTok, const AttrSet& attrs) {
+void Parser::OpenGlobalScope(const Token& nameTok, const AttrList& attrs) {
     std::string key = nameTok.Text;
 
     // Identidade exata da seccao dentro deste ficheiro: reabrir [Nome]
@@ -2914,7 +2845,10 @@ void Parser::OpenGlobalScope(const Token& nameTok, const AttrSet& attrs) {
     if (m_Scopes.count(key)) {
         // Reabertura de escopo existente: preserva e mescla atributos
         m_CurrentScope = m_Scopes[key];
-        m_CurrentScope.Attrs.Merge(attrs);
+        AttrListBuilder mergedScope;
+        mergedScope.Merge(m_CurrentScope.Attrs);
+        mergedScope.Merge(attrs);
+        m_CurrentScope.Attrs = mergedScope.Build();
         m_Scopes[key] = m_CurrentScope;
     }
     else {

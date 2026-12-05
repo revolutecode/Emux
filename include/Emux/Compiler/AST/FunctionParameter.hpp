@@ -1,5 +1,5 @@
 #pragma once
-#include <Emux/Compiler/AttrSet.hpp>
+#include <Emux/Compiler/AttrList.hpp>
 #include <Emux/Compiler/Token.hpp>
 #include <Emux/Compiler/Type/Type.hpp>
 
@@ -12,7 +12,7 @@ struct FunctionParameter
     Token Type;        // O tipo (int, float, etc)
     Token Name;        // O nome do parâmetro
     Token Value;       // O nome do parâmetro
-    AttrSet Attrs;     // Atributos do parâmetro ([[restrict]], [[unrestrict]])
+    AttrList Attrs;     // Atributos do parâmetro ([[restrict]], [[unrestrict]])
     Emux::Type EvaluatedType; // Tipo resolvido pela análise semântica
 
     FunctionParameter(const Token& type, const Token& name)
@@ -20,7 +20,7 @@ struct FunctionParameter
     {
     }
 
-    FunctionParameter(const Token& type, const Token& name, const AttrSet& attrs)
+    FunctionParameter(const Token& type, const Token& name, AttrList attrs)
         : Type(type), Name(name), Attrs(attrs)
     {
     }

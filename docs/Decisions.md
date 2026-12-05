@@ -2012,3 +2012,28 @@ Decisões:
 Validação:
 - `cmake --build --preset fast`
 - `build/release/emux.exe --test tests/suite.json --generator asmjit --linker builtin`: 76/76.
+
+## 2026-12-04 — Ideia 10 (fase 3): Cache incremental por interface de módulo
+
+Contexto: `ComputeInterfaceHash` calculava um único hash global de todas as assinaturas do projeto, invalidando todos os módulos sempre que qualquer interface mudava.
+
+Decisões:
+- **Hash por módulo (`Module::InterfaceHash` e `Module::FriendInterfaceHash`)**: cada módulo calcula o seu hash de interface pública (funções, variáveis, aliases, imports, structs, enums e `FriendDeclarations`) e o seu hash de interface privada para amigos.
+- **Dependência seletiva em `PopulateModuleCacheMetadata`**: a chave de cache de cada módulo depende apenas da sua própria interface, dos módulos listados em `ImportedModules` (`InterfaceHash`) e dos módulos em `FriendModules` (`FriendInterfaceHash`).
+
+Validação:
+- Teste multi-ficheiro incremental (`Main` → `A` → `B`, mais `C` independente): mudança no corpo de `B` recompilou 1/4 módulos (`A`, `C`, `Main` reutilizados); mudança na interface pública de `B` recompilou 2/4 (`B` e `A`, mantendo `C` e `Main` em cache).
+- `build/release/emux.exe --test tests/suite.json --generator asmjit --linker builtin`: 76/76.
+
+## 2026-12-05 — Ideia 10 (fase final): `AttrList` imutável, `AttrParser` e bibliotecas estáticas
+
+Contexto: faltavam fechar a evolução do `AttrSet` e validar projetos `type: "library"`. O `AttrList` perdia valores (`[[align(N)]]`, `[[step(X)]]`, `[[export("...")]]`) porque todas as `SourceLocation` nascam com `Line = 1` e o merge recusava copiar valores; a suite falhava em `exec_struct_core`, `exec_enum`, `err_enum` e `err_misc` (`E0403`). Bibliotecas falhavam com `E0405` por exigirem `Start`.
+
+Decisões:
+- **`AttrList`/`AttrListBuilder` imutáveis**: `AttrList` é somente-leitura após a construção; o parser dedicado `AttrParser` (separado do `Parser` comum) produz valores tipados (`String`/`Int`/`Float`/`Bool`). O merge usa `Line = 0` como sentinela de localização não definida.
+- **Validação por alvo**: `AttrList::ValidateFor(AttrTarget, ...)` cobre `section`, `function`, `variable`, `type`, `struct`, `field` e `parameter`.
+- **Bibliotecas estáticas**: `type: "library"` dispensa a função de entrada (novo parâmetro `requireEntryPoint` em `SemanticAnalyzer::Analyze`) e gera `<base>.a` apenas com os objetos dos módulos — sem stub `emux_entry` e sem runtime numérico, evitando símbolos `__emux_*` duplicados. Novo tipo de teste `build` no `TestRunner` valida o artefacto, sem o executar.
+
+Validação:
+- `cmake --build build --parallel 4`
+- `build/emux.exe --test tests/suite.json`: 77/77, incluindo `project_static_library`.

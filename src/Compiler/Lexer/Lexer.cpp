@@ -45,6 +45,8 @@ void Lexer::Tokenize()
 
 char Lexer::Current() const
 {
+    if (m_Position >= m_Source.Size())
+        return '\0';
     return m_Source[m_Position];
 }
 
@@ -125,9 +127,9 @@ Token Lexer::ScanToken()
         return ScanString();
     }
 
-    // Ignorar espaços
+    // Ignorar espaços e carriage return (Windows \r\n)
     char c = Current();
-    if(c == ' ' || c == '\t')
+    if(c == ' ' || c == '\t' || c == '\r')
     {
         Advance();
 
@@ -618,6 +620,16 @@ Token Lexer::ScanToken()
             {
                 TokenType::Dot,
                 ".",
+                location
+            };
+
+        case '?':
+            Advance();
+
+            return
+            {
+                TokenType::Question,
+                "?",
                 location
             };
     }

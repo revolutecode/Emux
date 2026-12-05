@@ -398,6 +398,14 @@ std::vector<TestItem> TestRunner::DiscoverTests()
                             else
                                 dir.expectedTrap = ExpectedTrap::TrapUD2;
                         }
+                        else if (item.value("build", false) ||
+                                 (item.contains("kind") && item.at("kind").is_string() &&
+                                  item.at("kind").get<std::string>() == "build"))
+                        {
+                            // Projeto sem executavel (ex.: biblioteca estatica):
+                            // valida apenas a compilacao e a geracao do artefacto.
+                            dir.kind = ExpectationKind::Build;
+                        }
                         else
                         {
                             dir.kind = ExpectationKind::ExitCode;
@@ -715,6 +723,129 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
     return result;
 }
 
+TestResult TestRunner::RunBuildTest(const TestItem& item, Emux::Architecture arch, unsigned opt)
+{
+    TestResult result;
+    result.name = item.name;
+
+    auto start = std::chrono::high_resolution_clock::now();
+
+    fs::path outDir = "tests/out";
+    fs::create_directories(outDir);
+
+    static std::atomic<uint64_t> s_BuildCounter{0};
+    uint64_t id = ++s_BuildCounter;
+    fs::path outPath = outDir / ("_b_" + std::to_string(id) + "_" + item.name);
+
+    CompilerDriverOptions driverOpts;
+    driverOpts.arch = arch;
+    driverOpts.optLevel = opt;
+    driverOpts.linker = m_Options.linker;
+    driverOpts.generator = m_Options.generator;
+    driverOpts.target = m_Options.target;
+    driverOpts.output = outPath;
+    driverOpts.executablePath = m_Options.emuxPath;
+    driverOpts.runtimeCacheDir = outDir / ".runtime";
+    driverOpts.forceRebuild = true;
+    driverOpts.quiet = true;
+
+    CompilerDriver driver(driverOpts);
+    Diagnostics compileDiags;
+    bool compileSuccess = false;
+
+    if (item.path.filename() == "project.json" || item.path.extension() == ".json")
+    {
+        auto loaded = Config::Load(item.path);
+        if (!loaded)
+        {
+            result.passed = false;
+            result.message = "Could not load project config: " + item.path.string();
+            auto end = std::chrono::high_resolution_clock::now();
+            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return result;
+        }
+        Config::Project project = *loaded;
+        project.arch = arch;
+        project.opt = opt;
+        project.linker = m_Options.linker;
+        project.generator = m_Options.generator;
+        project.target = m_Options.target;
+        project.output = outPath;
+
+        std::unordered_set<std::string> visited;
+        visited.insert(fs::absolute(item.path).lexically_normal().string());
+        std::string depError;
+        if (!CompilerDriver::ResolveProjectDependencies(project, visited, depError))
+        {
+            result.passed = false;
+            result.message = "Project dependency error: " + depError;
+            auto end = std::chrono::high_resolution_clock::now();
+            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return result;
+        }
+
+        compileSuccess = driver.CompileProject(project, compileDiags);
+
+        // Bibliotecas produzem <base>.a; executaveis PE produzem <base>.exe;
+        // executaveis ELF usam o caminho de saida tal como pedido.
+        fs::path artifact = outPath;
+        artifact.replace_extension();
+        if (project.type == "library")
+        {
+            artifact += ".a";
+        }
+        else if (project.target != TargetFormat::Elf)
+        {
+            artifact += ".exe";
+        }
+        const std::string artifactName = artifact.filename().string();
+
+        std::error_code ec;
+        const bool artifactExists = fs::exists(artifact, ec);
+        fs::path cacheBase = artifact;
+        cacheBase.replace_extension();
+        fs::remove(artifact, ec);
+        fs::remove_all(cacheBase.string() + ".emux", ec);
+        fs::remove(cacheBase.string() + ".exir", ec);
+
+        if (!compileSuccess || compileDiags.HasErrors())
+        {
+            result.passed = false;
+            std::string err;
+            for (const auto& diag : compileDiags.All())
+            {
+                if (diag.level == DiagnosticLevel::Error || diag.level == DiagnosticLevel::Fatal)
+                {
+                    err = diag.message;
+                    break;
+                }
+            }
+            if (err.empty()) err = "Compilation failed";
+            result.message = "Build failed: " + err;
+        }
+        else if (!artifactExists)
+        {
+            result.passed = false;
+            result.message = "Build succeeded but artifact '" + artifactName + "' was not produced";
+        }
+        else
+        {
+            result.passed = true;
+            result.message = "Built " + artifactName;
+        }
+    }
+    else
+    {
+        compileSuccess = driver.CompileFile(item.path, outPath, compileDiags);
+        result.passed = compileSuccess && !compileDiags.HasErrors();
+        result.message = result.passed ? "Build succeeded" : "Build failed";
+    }
+
+    auto end = std::chrono::high_resolution_clock::now();
+    result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
+    return result;
+}
+
 TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt)
 {
     TestResult result;
@@ -921,6 +1052,12 @@ TestResult TestRunner::RunSingleTest(const TestItem& item)
 
     Emux::Architecture arch = item.directive.archs.empty() ? Emux::Architecture::X86_64 : item.directive.archs.front();
     unsigned opt = item.directive.optLevels.empty() ? 0 : item.directive.optLevels.front();
+
+    if (item.directive.kind == ExpectationKind::Build)
+    {
+        return RunBuildTest(item, arch, opt);
+    }
+
     return RunExecutionTest(item, arch, opt);
 }
 

@@ -340,6 +340,11 @@
       "exit": 49
     },
     {
+      "name": "project_static_library",
+      "path": "projects/math_lib/project.json",
+      "build": true
+    },
+    {
       "name": "err_lexer",
       "path": "cases/err_lexer.ex",
       "errors": [

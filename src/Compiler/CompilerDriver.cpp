@@ -304,7 +304,10 @@ bool AggregateModules(
                 auto [it, inserted] = group.Scopes.emplace(name, scope->second);
                 if (!inserted)
                 {
-                    it->second.Attrs.Merge(scope->second.Attrs);
+                    AttrListBuilder merged;
+                    merged.Merge(it->second.Attrs);
+                    merged.Merge(scope->second.Attrs);
+                    it->second.Attrs = merged.Build();
                 }
             }
         }
@@ -389,12 +392,11 @@ std::string ComputeCompilerKey(const Config::Project& project, const fs::path& e
     return hasher.Hex();
 }
 
-std::string ComputeInterfaceHash(const SemanticContext& projectInterface)
+void ComputeModuleInterfaces(std::vector<Module>& modules, const SemanticContext& projectInterface)
 {
-    std::vector<std::string> entries;
-    for (const auto& [name, sig] : projectInterface.Functions)
+    auto appendFunctionSig = [](std::vector<std::string>& out, const std::string& tag, const std::string& name, const FunctionSignature& sig)
     {
-        std::string entry = "F:" + name + "->" + sig.ReturnType.ToString() + "(";
+        std::string entry = tag + name + "->" + sig.ReturnType.ToString() + "(";
         for (std::size_t i = 0; i < sig.ParameterTypes.size(); ++i)
         {
             entry += sig.ParameterTypes[i].ToString();
@@ -402,23 +404,106 @@ std::string ComputeInterfaceHash(const SemanticContext& projectInterface)
             entry += restricted ? ":restrict," : ":unrestrict,";
         }
         entry += "):" + std::string(AbiName(sig.CallingConvention));
-        entries.push_back(std::move(entry));
-    }
-    for (const auto& [name, type] : projectInterface.Variables)
-        entries.push_back("V:" + name + ":" + type.ToString());
-    for (const auto& [name, def] : projectInterface.TypeAliases)
-        entries.push_back("T:" + name + ':' + def.Target + ':' + (def.Unrestricted ? "unrestrict" : "restrict"));
-    for (const auto& [name, info] : projectInterface.Imports)
-        entries.push_back("I:" + name + ':' + info.Symbol + ':' + info.Library + ':' +
-            std::string(AbiName(info.CallingConvention)) + ':' + std::to_string(info.StackSize));
+        out.push_back(std::move(entry));
+    };
 
-    std::sort(entries.begin(), entries.end());
-    Hash::Hasher hasher;
-    for (const std::string& entry : entries) hasher.AddDelimited(entry);
-    return hasher.Hex();
+    auto appendStruct = [](std::vector<std::string>& out, const std::string& tag, const std::string& name, const StructInfo& st)
+    {
+        std::string entry = tag + name + ":" + std::to_string(st.SizeBytes) + ":" +
+            std::to_string(st.Align) + ":" + (st.Packed ? "P" : "N") + ":" +
+            (st.Unrestricted ? "U" : "R") + ":" + st.BaseName + "{";
+        for (const StructField& f : st.Fields)
+        {
+            entry += f.Name + "@" + std::to_string(f.OffsetBytes) + ":" + f.Ty.ToString() + ",";
+        }
+        entry += "}";
+        out.push_back(std::move(entry));
+    };
+
+    for (Module& mod : modules)
+    {
+        const std::string prefix = mod.Name + "::";
+        auto belongs = [&prefix](const std::string& key)
+        {
+            return key.rfind(prefix, 0) == 0;
+        };
+
+        std::vector<std::string> pubEntries;
+        for (const auto& [name, sig] : projectInterface.Functions)
+        {
+            if (belongs(name)) appendFunctionSig(pubEntries, "F:", name, sig);
+        }
+        for (const auto& [name, type] : projectInterface.Variables)
+        {
+            if (!belongs(name)) continue;
+            std::string flags;
+            if (projectInterface.ConstVariables.contains(name)) flags += "C";
+            if (projectInterface.RestrictedBuffers.contains(name)) flags += "R";
+            pubEntries.push_back("V:" + name + ":" + type.ToString() + ":" + flags);
+        }
+        for (const auto& [name, def] : projectInterface.TypeAliases)
+        {
+            if (belongs(name))
+                pubEntries.push_back("T:" + name + ':' + def.Target + ':' + (def.Unrestricted ? "unrestrict" : "restrict"));
+        }
+        for (const auto& [name, info] : projectInterface.Imports)
+        {
+            if (belongs(name))
+                pubEntries.push_back("I:" + name + ':' + info.Symbol + ':' + info.Library + ':' +
+                    std::string(AbiName(info.CallingConvention)) + ':' + std::to_string(info.StackSize));
+        }
+        for (const auto& [name, st] : projectInterface.Structs)
+        {
+            if (belongs(name)) appendStruct(pubEntries, "S:", name, st);
+        }
+        for (const auto& [name, elem] : projectInterface.EnumElements)
+        {
+            if (elem.Owner == mod.Name || belongs(elem.Owner) || belongs(name))
+            {
+                pubEntries.push_back("E:" + name + ":" + elem.Type.ToString() + ":" +
+                    (elem.Value ? elem.Value->ToString() : std::string("str")));
+            }
+        }
+        for (const std::string& friendName : mod.Semantic.FriendDeclarations)
+        {
+            pubEntries.push_back("FR:" + friendName);
+        }
+
+        std::sort(pubEntries.begin(), pubEntries.end());
+        Hash::Hasher pubHasher;
+        for (const std::string& entry : pubEntries) pubHasher.AddDelimited(entry);
+        mod.InterfaceHash = pubHasher.Hex();
+
+        std::vector<std::string> friendEntries = std::move(pubEntries);
+        for (const auto& [name, sig] : projectInterface.PrivateFunctions)
+        {
+            if (belongs(name)) appendFunctionSig(friendEntries, "PF:", name, sig);
+        }
+        for (const auto& [name, type] : projectInterface.PrivateVariables)
+        {
+            if (belongs(name)) friendEntries.push_back("PV:" + name + ":" + type.ToString());
+        }
+        for (const auto& [name, st] : projectInterface.PrivateStructs)
+        {
+            if (belongs(name)) appendStruct(friendEntries, "PS:", name, st);
+        }
+        for (const auto& [name, ty] : projectInterface.PrivateResolvedTypes)
+        {
+            if (belongs(name)) friendEntries.push_back("PT:" + name + ":" + ty.ToString());
+        }
+
+        std::sort(friendEntries.begin(), friendEntries.end());
+        Hash::Hasher friendHasher;
+        for (const std::string& entry : friendEntries) friendHasher.AddDelimited(entry);
+        mod.FriendInterfaceHash = friendHasher.Hex();
+    }
 }
 
-void PopulateModuleCacheMetadata(Module& module, const BuildLayout& layout)
+void PopulateModuleCacheMetadata(
+    Module& module,
+    const BuildLayout& layout,
+    const std::unordered_map<std::string, const Module*>& modulesByName
+)
 {
     std::vector<std::string> deps(module.Frontend.IncludedFiles.begin(), module.Frontend.IncludedFiles.end());
     std::sort(deps.begin(), deps.end());
@@ -431,11 +516,29 @@ void PopulateModuleCacheMetadata(Module& module, const BuildLayout& layout)
     }
     module.DependenciesHash = depsHasher.Hex();
 
+    std::vector<std::string> imported(module.Semantic.ImportedModules.begin(), module.Semantic.ImportedModules.end());
+    std::sort(imported.begin(), imported.end());
+
+    std::vector<std::string> friends(module.Semantic.FriendModules.begin(), module.Semantic.FriendModules.end());
+    std::sort(friends.begin(), friends.end());
+
     Hash::Hasher keyHasher;
     keyHasher.AddDelimited(layout.CompilerKey);
     keyHasher.AddDelimited(module.SourceHash);
     keyHasher.AddDelimited(module.DependenciesHash);
-    keyHasher.AddDelimited(layout.InterfaceHash);
+    keyHasher.AddDelimited(module.InterfaceHash);
+    for (const std::string& depName : imported)
+    {
+        keyHasher.AddDelimited("imp:" + depName);
+        if (const auto it = modulesByName.find(depName); it != modulesByName.end())
+            keyHasher.AddDelimited(it->second->InterfaceHash);
+    }
+    for (const std::string& ownerName : friends)
+    {
+        keyHasher.AddDelimited("fr:" + ownerName);
+        if (const auto it = modulesByName.find(ownerName); it != modulesByName.end())
+            keyHasher.AddDelimited(it->second->FriendInterfaceHash);
+    }
     keyHasher.AddDelimited(module.Key);
     module.CacheKey = keyHasher.Hex();
 
@@ -641,82 +744,91 @@ bool CollectLinkObjects(
             ? ObjectFormat::Elf
             : ObjectFormat::Coff;
 
-    if (project.linker == LinkerKind::Builtin && project.arch == Architecture::X86_64)
-    {
-        if (project.target == TargetFormat::Elf)
-        {
-            ElfWriter writer;
-            ElfSection text;
-            text.Name = ".text";
-            text.Data = {
-                0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
-                0x89, 0xC7,                         // mov edi, eax
-                0xB8, 0x3C, 0x00, 0x00, 0x00,       // mov eax, 60 (SYS_exit)
-                0x0F, 0x05                          // syscall
-            };
-            text.Relocations.push_back(ElfRelocation{ 1, entry, ElfRelocationType::PcRelative32 });
-            writer.AddSection(std::move(text));
-            writer.AddSymbol(ElfSymbol{ "emux_entry", 1, 0, true, true });
-            writer.AddUndefinedSymbol(entry);
+    // Bibliotecas estáticas não têm stub de entrada nem runtime embutido: o
+    // arquivo deve conter apenas os objetos dos módulos. O consumidor fornece
+    // a entrada e liga o runtime, evitando símbolos __emux_* duplicados.
+    const bool isLibrary = project.type == "library";
 
-            std::string err;
-            if (!writer.Write(entryObj, err))
+    if (!isLibrary)
+    {
+        if (project.linker == LinkerKind::Builtin && project.arch == Architecture::X86_64)
+        {
+            if (project.target == TargetFormat::Elf)
             {
-                diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin ELF entry stub: " + err);
-                return false;
+                ElfWriter writer;
+                ElfSection text;
+                text.Name = ".text";
+                text.Data = {
+                    0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+                    0x89, 0xC7,                         // mov edi, eax
+                    0xB8, 0x3C, 0x00, 0x00, 0x00,       // mov eax, 60 (SYS_exit)
+                    0x0F, 0x05                          // syscall
+                };
+                text.Relocations.push_back(ElfRelocation{ 1, entry, ElfRelocationType::PcRelative32 });
+                writer.AddSection(std::move(text));
+                writer.AddSymbol(ElfSymbol{ "emux_entry", 1, 0, true, true });
+                writer.AddUndefinedSymbol(entry);
+
+                std::string err;
+                if (!writer.Write(entryObj, err))
+                {
+                    diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin ELF entry stub: " + err);
+                    return false;
+                }
+            }
+            else
+            {
+                CoffWriter writer;
+                CoffSection text;
+                text.Name = ".text";
+                text.Characteristics = 0x60500020u;
+                text.Data = {
+                    0x48, 0x83, 0xEC, 0x28,             // sub rsp, 40
+                    0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+                    0x89, 0xC1,                         // mov ecx, eax
+                    0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
+                };
+                text.Relocations.push_back(CoffRelocation{ 5, entry, CoffRelocationType::Relative32 });
+                text.Relocations.push_back(CoffRelocation{ 12, "ExitProcess", CoffRelocationType::Relative32 });
+                writer.AddSection(std::move(text));
+                writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
+                writer.AddUndefinedSymbol(entry);
+                writer.AddUndefinedSymbol("ExitProcess");
+
+                std::string err;
+                if (!writer.Write(entryObj, err))
+                {
+                    diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
+                    return false;
+                }
             }
         }
-        else
+        else if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
+            NasmToolchain::Assemble(entryAsm, entryObj, project.arch, objectFormat, linkLog) != 0)
         {
-            CoffWriter writer;
-            CoffSection text;
-            text.Name = ".text";
-            text.Characteristics = 0x60500020u;
-            text.Data = {
-                0x48, 0x83, 0xEC, 0x28,             // sub rsp, 40
-                0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
-                0x89, 0xC1,                         // mov ecx, eax
-                0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
-            };
-            text.Relocations.push_back(CoffRelocation{ 5, entry, CoffRelocationType::Relative32 });
-            text.Relocations.push_back(CoffRelocation{ 12, "ExitProcess", CoffRelocationType::Relative32 });
-            writer.AddSection(std::move(text));
-            writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
-            writer.AddUndefinedSymbol(entry);
-            writer.AddUndefinedSymbol("ExitProcess");
-
-            std::string err;
-            if (!writer.Write(entryObj, err))
-            {
-                diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
-                return false;
-            }
-        }
-    }
-    else if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
-        NasmToolchain::Assemble(entryAsm, entryObj, project.arch, objectFormat, linkLog) != 0)
-    {
-        diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "NASM failed for the entry stub.");
-        PrintToolLog(linkLog);
-        return false;
-    }
-    objects.push_back(entryObj);
-
-    // O linker TinyCC compila o runtime em memoria; so o gcc precisa do
-    // objeto COFF preparado aqui.
-    if (project.arch == Architecture::X86_64 && project.linker == LinkerKind::Gcc)
-    {
-        const fs::path rtDir = runtimeCacheDir.empty() ? (layout.CacheRoot / "runtime") : runtimeCacheDir;
-        const fs::path rtLog = layout.LinkDir / "runtime.log";
-        fs::path rtObj;
-        if (!PrepareNumericRuntime(rtDir, rtObj, rtLog))
-        {
-            diagnostics.Add(DiagnosticCode::E0405_LinkFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not compile the numeric runtime with gcc.");
-            PrintToolLog(rtLog);
+            diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "NASM failed for the entry stub.");
+            PrintToolLog(linkLog);
             return false;
         }
-        objects.push_back(rtObj);
-    }
+        objects.push_back(entryObj);
+
+        // O linker TinyCC compila o runtime em memoria; so o gcc precisa do
+        // objeto COFF preparado aqui.
+        if (project.arch == Architecture::X86_64 && project.linker == LinkerKind::Gcc)
+        {
+            const fs::path rtDir = runtimeCacheDir.empty() ? (layout.CacheRoot / "runtime") : runtimeCacheDir;
+            const fs::path rtLog = layout.LinkDir / "runtime.log";
+            fs::path rtObj;
+            if (!PrepareNumericRuntime(rtDir, rtObj, rtLog))
+            {
+                diagnostics.Add(DiagnosticCode::E0405_LinkFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not compile the numeric runtime with gcc.");
+                PrintToolLog(rtLog);
+                return false;
+            }
+            objects.push_back(rtObj);
+        }
+
+    } // !isLibrary
 
     for (const Module& module : modules)
     {
@@ -803,6 +915,18 @@ bool CompilerDriver::PrepareProject(Config::Project& project, Diagnostics& diagn
         diagnostics.Add(DiagnosticCode::E0408_InvalidProjectConfig, DiagnosticLevel::Fatal, SourceLocation{}, "Output path is empty.");
         return false;
     }
+
+    std::string type = project.type;
+    std::transform(type.begin(), type.end(), type.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (type == "static-library" || type == "static_library" || type == "library") type = "library";
+    if (type != "executable" && type != "library")
+    {
+        diagnostics.Add(DiagnosticCode::E0408_InvalidProjectConfig, DiagnosticLevel::Fatal, SourceLocation{},
+            "Invalid project type '" + project.type + "'. Expected 'executable' or 'library'.");
+        return false;
+    }
+    project.type = type;
+
     return true;
 }
 
@@ -859,7 +983,13 @@ bool CompilerDriver::RunSemantic(
     SemanticContext& projectInterface
 )
 {
-    return SemanticAnalyzer::Analyze(modules, projectInterface, diagnostics, PointerBits(project.arch));
+    return SemanticAnalyzer::Analyze(
+        modules,
+        projectInterface,
+        diagnostics,
+        PointerBits(project.arch),
+        project.type != "library"
+    );
 }
 
 bool CompilerDriver::PrepareBuildLayout(
@@ -871,7 +1001,9 @@ bool CompilerDriver::PrepareBuildLayout(
 )
 {
     layout.Base = StripOutputExtension(project.output);
-    layout.ExePath = project.target == TargetFormat::Elf ? project.output : fs::path(layout.Base.string() + ".exe");
+    layout.ExePath = project.type == "library"
+        ? fs::path(layout.Base.string() + ".a")
+        : (project.target == TargetFormat::Elf ? project.output : fs::path(layout.Base.string() + ".exe"));
     layout.ArchName = ArchName(project.arch);
     layout.CacheRoot = layout.Base;
     layout.CacheRoot += ".emux";
@@ -892,11 +1024,15 @@ bool CompilerDriver::PrepareBuildLayout(
     }
 
     layout.CompilerKey = ComputeCompilerKey(project, m_Options.executablePath);
-    layout.InterfaceHash = ComputeInterfaceHash(projectInterface);
+    ComputeModuleInterfaces(modules, projectInterface);
+
+    std::unordered_map<std::string, const Module*> modulesByName;
+    modulesByName.reserve(modules.size());
+    for (const Module& m : modules) modulesByName.emplace(m.Name, &m);
 
     for (Module& module : modules)
     {
-        PopulateModuleCacheMetadata(module, layout);
+        PopulateModuleCacheMetadata(module, layout, modulesByName);
         if (m_Options.forceRebuild) continue;
 
         const auto cached = ReadObject(module.EmoPath);
@@ -973,13 +1109,22 @@ bool CompilerDriver::RunLink(
     Diagnostics& diagnostics
 )
 {
-    const auto entry = ResolveEntrySymbol(projectInterface, project.arch, diagnostics);
-    if (!entry) return false;
+    // Um projeto do tipo 'library' não tem função de entrada: o ponto 'Start'
+    // só é exigido para executáveis. Resolver a entrada antes de saber o tipo
+    // fazia uma biblioteca estática falhar com E0405.
+    const bool isLibrary = project.type == "library";
+
+    std::optional<std::string> entry;
+    if (!isLibrary)
+    {
+        entry = ResolveEntrySymbol(projectInterface, project.arch, diagnostics);
+        if (!entry) return false;
+    }
 
     WriteDebugExirSidecar(layout.Base, modules);
 
     const std::vector<std::string> libraries = CollectLinkLibraries(projectInterface);
-    const std::string linkKey = ComputeLinkKey(layout, project, *entry, libraries, modules);
+    const std::string linkKey = ComputeLinkKey(layout, project, isLibrary ? "" : *entry, libraries, modules);
     const fs::path stampPath = layout.CacheRoot / "link.stamp";
 
     const bool needLink = m_Options.forceRebuild || compiledCount > 0 ||
@@ -991,7 +1136,7 @@ bool CompilerDriver::RunLink(
     }
 
     std::vector<fs::path> objects;
-    if (!CollectLinkObjects(modules, project, layout, m_Options.runtimeCacheDir, *entry, objects, diagnostics))
+    if (!CollectLinkObjects(modules, project, layout, m_Options.runtimeCacheDir, isLibrary ? "" : *entry, objects, diagnostics))
         return false;
 
     if (!m_Options.quiet) Logger::Info("Linking " + layout.ExePath.string() + ".");
@@ -1013,6 +1158,7 @@ bool CompilerDriver::RunLink(
         (project.linker == LinkerKind::Tcc || project.linker == LinkerKind::Builtin) && project.arch == Architecture::X86_64 && project.target == TargetFormat::Pe;
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
+    request.CreateArchive = project.type == "library";
 
     std::unique_ptr<ILinker> linker;
     if (project.linker == LinkerKind::Tcc)

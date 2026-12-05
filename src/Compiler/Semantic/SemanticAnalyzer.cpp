@@ -1,4 +1,5 @@
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
+#include <Emux/Compiler/AttrList.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
@@ -51,18 +52,16 @@ std::uint32_t RoundUpTo(std::uint32_t value, std::uint32_t align)
 // invalido (o chamador diagnostica).
 std::uint32_t ParseAlignValue(std::string_view text)
 {
+    if (text.empty()) return 0;
     std::uint32_t value = 0;
-    const auto* begin = text.data();
-    const auto* end = text.data() + text.size();
-    const auto result = std::from_chars(begin, end, value);
-    if (result.ec != std::errc{} || result.ptr != end || value == 0 || value > 4096)
+    for (char c : text)
     {
-        return 0;
+        if (c < '0' || c > '9') return 0;
+        value = value * 10 + static_cast<std::uint32_t>(c - '0');
+        if (value > 4096) return 0;
     }
-    if ((value & (value - 1)) != 0)
-    {
-        return 0;
-    }
+    if (value == 0) return 0;
+    if ((value & (value - 1)) != 0) return 0;
     return value;
 }
 
@@ -96,14 +95,14 @@ bool IsValidSymbolName(std::string_view name)
     return true;
 }
 
-Abi AttributeAbi(const AttrSet& attrs)
+Abi AttributeAbi(const AttrList& attrs)
 {
     if (attrs.Has(AttrId::Stdcall)) return Abi::Stdcall;
     if (attrs.Has(AttrId::Fastcall)) return Abi::Fastcall;
     return Abi::Cdecl;
 }
 
-int AttributeAbiCount(const AttrSet& attrs)
+int AttributeAbiCount(const AttrList& attrs)
 {
     int count = 0;
     count += attrs.Has(AttrId::Stdcall) ? 1 : 0;
@@ -5505,7 +5504,8 @@ bool SemanticAnalyzer::Analyze(
     std::vector<Module>& modules,
     SemanticContext& projectInterface,
     Diagnostics& diagnostics,
-    std::uint32_t pointerBits
+    std::uint32_t pointerBits,
+    bool requireEntryPoint
 )
 {
     ModuleDependencyGraph graph;
@@ -5538,7 +5538,10 @@ bool SemanticAnalyzer::Analyze(
 
     for (auto& a : analyzers) a->AnalyzeBodies();
     for (const Module& module : modules) ValidateModuleCalls(module.Semantic, diagnostics);
-    ValidateProjectSemantic(projectInterface, diagnostics);
+    if (requireEntryPoint)
+    {
+        ValidateProjectSemantic(projectInterface, diagnostics);
+    }
 
     return !diagnostics.HasErrors();
 }

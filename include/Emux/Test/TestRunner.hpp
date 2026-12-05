@@ -18,7 +18,10 @@ enum class ExpectationKind
 {
     ExitCode,
     Diagnostic,
-    Trap
+    Trap,
+    // Compila o projeto e verifica que o artefacto existe (ex.: biblioteca
+    // estatica .a), sem o executar.
+    Build
 };
 
 enum class ExpectedTrap
@@ -87,6 +90,7 @@ private:
     std::vector<TestItem> ExpandMatrix(std::vector<TestItem> items);
     TestResult RunSingleTest(const TestItem& item);
     TestResult RunDiagnosticTest(const TestItem& item);
+    TestResult RunBuildTest(const TestItem& item, Emux::Architecture arch, unsigned opt);
     TestResult RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt);
 };
 

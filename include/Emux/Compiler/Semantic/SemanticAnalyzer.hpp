@@ -70,11 +70,14 @@ public:
 
     // Analisa toda a colecao de modulos em conjunto (tipos, simbolos exportados
     // e corpos), preenchendo projectInterface sem recriar analisadores por fase.
+    // requireEntryPoint=false e usado por projetos do tipo 'library', que nao
+    // tem funcao de entrada.
     static bool Analyze(
         std::vector<Module>& modules,
         SemanticContext& projectInterface,
         Diagnostics& diagnostics,
-        std::uint32_t pointerBits = 64
+        std::uint32_t pointerBits = 64,
+        bool requireEntryPoint = true
     );
 
 private:

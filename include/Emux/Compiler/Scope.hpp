@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Emux/Compiler/AttrSet.hpp"
+#include "Emux/Compiler/AttrList.hpp"
 #include "Emux/Compiler/Token.hpp"
 
 namespace Emux
@@ -9,7 +9,7 @@ namespace Emux
 struct Scope
 {
     Token Name;
-    AttrSet Attrs;    
+    AttrList Attrs;
 };
 
 }

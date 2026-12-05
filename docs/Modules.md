@@ -162,13 +162,20 @@ Já implementado nesta fase:
 - Enforcement de visibilidade: `import` obrigatório para símbolos públicos de
   outro módulo (`E0231`) e `friend` obrigatório para `local` (`E0221`).
 - Amizade dirigida com ligação externa dos `local` acessíveis aos amigos.
+- Cache incremental por interface de módulo: mudar só o corpo privado de um módulo recompila apenas esse módulo; mudar a interface pública invalida apenas os consumidores que o importam (e mudanças em `local` invalidam apenas os amigos declarados).
+- **`AttrList` imutável com parser dedicado**: o antigo `AttrSet` deu lugar a
+  `AttrList` (somente-leitura após a construção) e `AttrListBuilder`. Os valores
+  são tipados (`String`/`Int`/`Float`/`Bool`), há validação por alvo
+  (`section`, `function`, `variable`, `type`, `struct`, `field`, `parameter`) e
+  merge determinístico por localização. O parsing de `[[...]]` vive no
+  componente separado `AttrParser`, usado pelo `Parser`.
+- **Projetos `type: "library"`**: a compilação produz um arquivo estático
+  (`<base>.a`) apenas com os objetos dos módulos. Bibliotecas não exigem
+  função de entrada e não incluem o stub `emux_entry` nem o runtime numérico
+  (o consumidor fornece ambos), evitando símbolos `__emux_*` duplicados.
 
-Ainda por fazer (fases seguintes da ideia 10):
+Trabalho futuro (fora do âmbito inicial da ideia 10):
 
-- **AttrList**: evolução do `AttrSet` para validação por alvo, valores tipados,
-  normalização e imutabilidade após a construção; parser de atributos separado.
-- **Interface vs corpo na cache**: mudar só o corpo não invalida consumidores;
-  mudar a interface invalida dependentes.
 - **Representação explícita completa**: símbolos públicos/privados, externos
   necessários e interface hash por módulo.
 - **Projetos como módulos separados**: hoje as dependências são fundidas em

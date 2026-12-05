@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Emux/Compiler/AttrSet.hpp"
+#include "Emux/Compiler/AttrList.hpp"
 #include <Emux/Compiler/AST/NodeType.hpp>
 #include <Emux/Compiler/AST/NodePtr.hpp>
 #include <Emux/Compiler/SourceLocation.hpp>
@@ -62,7 +62,7 @@ public:
 
     Token Name;
 
-    AttrSet Attrs;
+    AttrList Attrs;
 
     Type EvaluatedType;
 

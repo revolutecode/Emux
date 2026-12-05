@@ -36,7 +36,9 @@ enum class NodeType
     For,
     Break,
     Continue,
-    IR
+    IR,
+    // Operador ternario: cond ? a : b
+    Ternary
 };
 
 }

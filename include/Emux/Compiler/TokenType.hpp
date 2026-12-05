@@ -48,6 +48,7 @@ enum class TokenType
     RightBrace, // }
 
     Colon, // :
+    Question, // ?
     Comma, // ,
     Dot, // . (acesso a campo: base.campo)
     Pointer, // ->
