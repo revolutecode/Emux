@@ -2,6 +2,7 @@
 #include "Emux/Lowering/ExpressionLowering.hpp"
 #include "Emux/Core/Parallel.hpp"
 #include "Emux/Compiler/AST/AssignmentNode.hpp"
+#include "Emux/Compiler/AST/CastNode.hpp"
 #include "Emux/Compiler/AST/ControlFlowNodes.hpp"
 #include "Emux/Compiler/AST/DeclarationNode.hpp"
 #include "Emux/Compiler/AST/EnumNode.hpp"
@@ -846,6 +847,31 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
         if (!elemType.IsValid())
         {
             elemType = Type::MakeUnsigned(8);
+        }
+        coerceValue = true;
+    }
+    // Atribuicao através de um cast: static_cast<T>(buf + K) = v
+    // ou static_cast<T*>(buf + K) = v. O endereco e o do operando do cast
+    // (o buffer decai para o endereco do primeiro byte).
+    else if (targetKind == NodeType::Cast)
+    {
+        auto& cast = static_cast<const CastNode&>(*node.Target);
+        addr = ExpressionLowering::GetValue(*cast.Children[0], *m_Context).Val;
+
+        if (cast.EvaluatedType.IsPointer())
+        {
+            if (auto pointee = cast.EvaluatedType.Pointee(); pointee && !pointee->IsVoid())
+            {
+                elemType = *pointee;
+            }
+            else
+            {
+                elemType = Type::MakeUnsigned(8);
+            }
+        }
+        else
+        {
+            elemType = cast.EvaluatedType;
         }
         coerceValue = true;
     }

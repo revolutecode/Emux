@@ -32,6 +32,11 @@ struct Type
     std::uint32_t Scale = 0;
     // Subtipo de um ponteiro (pointee) ou tipo base de um using.
     std::shared_ptr<Type> SubType = nullptr;
+    // Tipo de elemento quando Buffer e um array tipado (T[N]); nulo para
+    // blocos cru bN/BN (memoria bruta, elemento u8).
+    std::shared_ptr<Type> ElementType = nullptr;
+    // Numero de elementos quando Buffer e um array tipado; 0 para blocos cru.
+    std::uint32_t ElementCount = 0;
     // Nome canonico do using (ex: "main::byte"); vazio em tipos anonimos.
     std::string Name;
 
@@ -80,6 +85,20 @@ struct Type
         return Type(TypeKind::Buffer, bits);
     }
 
+    static Type MakeArray(const Type& element, std::uint32_t count)
+    {
+        const std::uint32_t elementBits = element.GetByteSize() * 8;
+        Type t(TypeKind::Buffer, elementBits * count);
+        t.ElementType = std::make_shared<Type>(element);
+        t.ElementCount = count;
+        return t;
+    }
+
+    static bool IsArrayBuffer(const Type& t)
+    {
+        return t.IsBuffer() && t.ElementType != nullptr;
+    }
+
     static Type MakePointer(const Type& pointee, std::uint32_t ptrBits = 64)
     {
         return Type(TypeKind::Pointer, ptrBits, pointee);
@@ -114,6 +133,13 @@ struct Type
         if (Kind == TypeKind::Pointer && SubType)
         {
             return MakePointer(SubType->Representation(), Bits);
+        }
+
+        if (Kind == TypeKind::Buffer && ElementType)
+        {
+            Type t = *this;
+            t.ElementType = std::make_shared<Type>(ElementType->Representation());
+            return t;
         }
 
         return *this;
@@ -223,6 +249,10 @@ struct Type
             case TypeKind::Fixed:
                 return "q" + std::to_string(Bits) + "." + std::to_string(Scale);
             case TypeKind::Buffer:
+                if (ElementType)
+                {
+                    return "b" + std::to_string(Bits) + "<" + ElementType->ToString() + ">";
+                }
                 return "b" + std::to_string(Bits);
             case TypeKind::Pointer:
                 return (SubType ? SubType->ToString() : "void") + "*";
@@ -263,6 +293,14 @@ struct Type
         {
             if (SubType && other.SubType) return *SubType == *other.SubType;
             return SubType == other.SubType;
+        }
+        if (Kind == TypeKind::Buffer)
+        {
+            // Blocos cru (ElementType nulo) sao iguais entre si pelo Bits.
+            // Um array tipado de u8 e canonico a um bloco cru do mesmo tamanho.
+            if (!ElementType && !other.ElementType) return true;
+            if (!ElementType || !other.ElementType) return false;
+            return ElementCount == other.ElementCount && *ElementType == *other.ElementType;
         }
         return true;
     }

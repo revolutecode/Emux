@@ -1269,6 +1269,13 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                 Type::MakePointer(elemType, ctx.pointerBits),
                 ctx);
 
+            // Um elemento que e ele proprio uma regiao (array/struct) decai para
+            // o endereco, tal como um bloco em contexto de valor.
+            if (elemType.IsBuffer())
+            {
+                return ExprResult{ effectiveAddr.Val, false };
+            }
+
             const std::uint32_t valId = ctx.NewTempId();
             Exir::Instruction loadInst;
             loadInst.Op = Exir::OpCode::Load;
@@ -1348,6 +1355,15 @@ ExprResult GetAddress(Node& node, LoweringContext& ctx)
         ctx.Emit(std::move(addrInst));
 
         return ExprResult{ Exir::Value::MakeTemp(addrId, Type::MakePointer(ty, ctx.pointerBits)), false };
+    }
+
+    if (node.GetType() == NodeType::Cast)
+    {
+        // O endereco de um cast de buffer (para ponteiro ou tipo numerico) e o
+        // endereco do operando: um buffer decai para o endereco do primeiro
+        // byte em contexto de valor.
+        auto& cast = static_cast<CastNode&>(node);
+        return GetValue(*cast.Children[0], ctx);
     }
 
     if (node.GetType() == NodeType::MemberAccess)

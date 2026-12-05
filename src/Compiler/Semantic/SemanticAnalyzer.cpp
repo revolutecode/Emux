@@ -6,6 +6,7 @@
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/SectionNode.hpp>
+#include <Emux/Compiler/AST/SizeofNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
@@ -1095,7 +1096,50 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
 
     if (!base.has_value() || !base->IsValid())
     {
-        base = ResolveNamedType(text, scope);
+        // Sufixo de array sobre tipo nominal (ex.: Row[2]): separa o [N] e
+        // resolve o tipo base como usando/struct nominal.
+        std::uint32_t arrayCount = 0;
+        std::string_view baseText = text;
+        if (text.ends_with(']'))
+        {
+            const std::size_t bracket = text.find_last_of('[');
+            if (bracket != std::string_view::npos && bracket > 0)
+            {
+                std::string_view countText = text.substr(
+                    bracket + 1, text.size() - bracket - 2
+                );
+                if (!countText.empty())
+                {
+                    std::uint64_t count = 0;
+                    auto countResult = std::from_chars(
+                        countText.data(),
+                        countText.data() + countText.size(),
+                        count
+                    );
+                    if (countResult.ec == std::errc{} &&
+                        countResult.ptr == countText.data() + countText.size() &&
+                        count > 0 && count <= 1000000)
+                    {
+                        arrayCount = static_cast<std::uint32_t>(count);
+                        baseText = text.substr(0, bracket);
+                    }
+                }
+            }
+        }
+
+        if (arrayCount > 0)
+        {
+            auto named = ResolveNamedType(std::string(baseText), scope);
+            if (named.has_value() && named->IsValid())
+            {
+                base = Type::MakeArray(*named, arrayCount);
+            }
+        }
+
+        if (!base.has_value() || !base->IsValid())
+        {
+            base = ResolveNamedType(text, scope);
+        }
     }
 
     if (!base.has_value() || !base->IsValid())
@@ -1348,12 +1392,19 @@ void SemanticAnalyzer::ComputeStructLayout(
                     "[[align(N)]] on field '" + field.Name.Text +
                     "' requires a power-of-two byte count between 1 and 4096."
                 );
-                fieldAlign = packed ? 1 : NaturalFieldAlign(fieldType.Bits);
+                fieldAlign = packed ? 1 : NaturalFieldAlign(
+                    fieldType.ElementType ? fieldType.ElementType->Bits : fieldType.Bits
+                );
             }
         }
         else if (const StructInfo* nested = FindStruct(fieldType))
         {
             fieldAlign = packed ? 1 : nested->Align;
+        }
+        else if (fieldType.ElementType)
+        {
+            // Array T[N]: alinha pelo elemento, nao pelo tamanho total.
+            fieldAlign = packed ? 1 : NaturalFieldAlign(fieldType.ElementType->Bits);
         }
         else
         {
@@ -3373,6 +3424,14 @@ void SemanticAnalyzer::AnalyzeAssignment(
             return self(self, unary.Children.empty() ? nullptr : unary.Children[0].get());
         }
 
+        if (expr->GetType() == NodeType::Cast)
+        {
+            // Um cast de um buffer para ponteiro/tipo numerico nao transmite
+            // constness por si proprio, mas o endereco subjacente pode ser um
+            // bloco [[const]]; percorre o operando para detecta-lo.
+            return self(self, expr->Children.empty() ? nullptr : expr->Children[0].get());
+        }
+
         return {};
     };
 
@@ -3437,6 +3496,17 @@ void SemanticAnalyzer::AnalyzeAssignment(
         }
 
         targetType = AnalyzeExpression(*node.Target);
+
+        // Quando o alvo e um ponteiro lvalue (ex: static_cast<T*>(buf + K)),
+        // o valor escrito e do tipo do pointee, nao do ponteiro. Usa-se o
+        // pointee para a verificacao de compatibilidade abaixo.
+        if (targetType.IsPointer() && !isDereference)
+        {
+            if (auto pointee = targetType.Pointee(); pointee && !pointee->IsVoid())
+            {
+                targetType = *pointee;
+            }
+        }
 
     }
 
@@ -3963,9 +4033,35 @@ Type SemanticAnalyzer::AnalyzeIndex(
         return node.EvaluatedType;
     }
 
-    // Num bloco b o indice e um offset de byte (resultado u8).
+    // Num bloco b o indice e um offset de byte (resultado u8), a menos que
+    // seja um array tipado T[N]: ai o indice conta elementos e o resultado e
+    // o tipo do elemento.
     if (baseType.IsBuffer())
     {
+        if (baseType.ElementType)
+        {
+            const std::uint64_t count = baseType.ElementCount;
+
+            if (const auto index = EvaluateConstExpr(*node.Children[1]))
+            {
+                if (index->IsNegative() ||
+                    index->BitLength() > 63 ||
+                    index->ToUInt64() >= count)
+                {
+                    m_Diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        node.GetLocation(),
+                        "Index " + index->ToString() +
+                        " is out of bounds for an array of " +
+                        std::to_string(count) + " elements."
+                    );
+                }
+            }
+
+            node.EvaluatedType = *baseType.ElementType;
+            return node.EvaluatedType;
+        }
+
         const std::uint64_t capacity = baseType.GetByteSize();
 
         if (const auto index = EvaluateConstExpr(*node.Children[1]))
@@ -4416,8 +4512,11 @@ Type SemanticAnalyzer::AnalyzeBinary(
         case BinaryOperation::Le:
         case BinaryOperation::Ge:
         {
-            // Fase A: comparações entre inteiros, entre ponteiros ou entre
-            // blocos. O resultado é 0/1 em u8, a mesma convenção do '!'.
+            // Fase A: comparações entre inteiros, entre ponteiros, entre
+            // blocos, ponteiro vs inteiro nulo (null pointer check) e
+            // inteiros wide *unsigned* (o runtime compara bytes, logo so
+            // unsigned e seguro; wide signed exigiria __emux_wcmp com sinal,
+            // que ainda nao existe).
             const bool integerPair = leftType.IsInteger() && rightType.IsInteger();
             const bool pointerPair = leftType.IsPointer() && rightType.IsPointer();
 
@@ -4426,7 +4525,16 @@ Type SemanticAnalyzer::AnalyzeBinary(
             // sinal da diferenca de capacidades. Ver Ideias.txt.
             const bool bufferPair = leftType.IsBuffer() && rightType.IsBuffer();
 
-            if (!integerPair && !pointerPair && !bufferPair)
+            // Null pointer: ponteiro vs inteiro constante 0 (ou vice-versa).
+            // O literal 0 e tipado como f64 por omissao, por isso aceitamos
+            // qualquer tipo numerico e verificamos o valor zero.
+            const bool nullPtrPair =
+                (leftType.IsPointer() && rightType.IsNumeric() &&
+                 IsNullPointerConstant(*node.Children[1])) ||
+                (rightType.IsPointer() && leftType.IsNumeric() &&
+                 IsNullPointerConstant(*node.Children[0]));
+
+            if (!integerPair && !pointerPair && !bufferPair && !nullPtrPair)
             {
                 m_Diagnostics.Add(
                     DiagnosticCode::E0205_InvalidBinaryOperandTypes,
@@ -4439,15 +4547,26 @@ Type SemanticAnalyzer::AnalyzeBinary(
                 return node.EvaluatedType;
             }
 
-            if (integerPair && (IsWideInteger(leftType) || IsWideInteger(rightType)))
+            if (integerPair)
             {
-                m_Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    node.GetLocation(),
-                    "Comparison of wide integers (>64 bits) is not supported yet."
-                );
-                node.EvaluatedType = Type::MakeInvalid();
-                return node.EvaluatedType;
+                if (IsWideInteger(leftType) || IsWideInteger(rightType))
+                {
+                    // Wide so e seguro quando ambos unsigned: o runtime
+                    // compara bytes como unsigned (rt_cmp / __emux_wcmp
+                    // ignoram o sinal). Wide signed e rejeitado com mensagem
+                    // clara ate o runtime suportar.
+                    if (leftType.IsSigned() || rightType.IsSigned())
+                    {
+                        m_Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            node.GetLocation(),
+                            "Comparison of wide signed integers (>64 bits) is not supported yet; use unsigned."
+                        );
+                        node.EvaluatedType = Type::MakeInvalid();
+                        return node.EvaluatedType;
+                    }
+                    // Wide unsigned: permitido.
+                }
             }
 
             node.EvaluatedType = Type::MakeUnsigned(8);
@@ -4610,6 +4729,80 @@ Type SemanticAnalyzer::AnalyzeCast(
     return node.EvaluatedType;
 }
 
+Type SemanticAnalyzer::AnalyzeSizeof(
+    SizeofNode& node
+)
+{
+    Type operandType = Type::MakeInvalid();
+
+    if (!node.Children.empty() && node.Children[0])
+    {
+        // A expressao e analisada apenas pelo tipo: FoldedValue no proprio no
+        // impede o lowering de a avaliar ou de gerar qualquer acesso em runtime.
+        operandType = AnalyzeExpression(*node.Children[0]);
+    }
+    else
+    {
+        if (const auto resolved = ResolveType(node.Type.Text, m_CurrentScopePrefix))
+        {
+            operandType = *resolved;
+        }
+        else
+        {
+            // Um identificador isolado e ambiguo no parser (sizeof(x)): quando
+            // nao nomeia um tipo, pode nomear uma variavel local/global, um
+            // parametro ou um using built-in (ex: usize). Busca por sufixo para
+            // nao depender do prefixo de secao/funcao.
+            std::string simple = node.Type.Text;
+            std::string suffix = "::" + simple;
+
+            bool found = false;
+            for (const auto& [name, type] : m_Semantic.Variables)
+            {
+                if (name.size() >= suffix.size() &&
+                    name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+                {
+                    operandType = type;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Unknown type or variable '" + node.Type.Text + "' in sizeof."
+                );
+            }
+        }
+    }
+
+    if (!operandType.IsValid())
+    {
+        node.EvaluatedType = Type::MakeInvalid();
+        return node.EvaluatedType;
+    }
+
+    if (operandType.IsVoid())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            "sizeof cannot be applied to 'void'."
+        );
+        node.EvaluatedType = Type::MakeInvalid();
+        return node.EvaluatedType;
+    }
+
+    // sizeof tem semantica de usize: inteiro sem sinal com a largura de
+    // ponteiro do alvo. O valor e sempre uma constante de compilacao.
+    node.EvaluatedType = Type::MakeUnsigned(m_PointerBits);
+    node.FoldedValue = BigInt::FromUInt64(operandType.GetByteSize());
+    return node.EvaluatedType;
+}
+
 Type SemanticAnalyzer::AnalyzeExpression(
     Node& node
 )
@@ -4714,6 +4907,12 @@ Type SemanticAnalyzer::AnalyzeExpression(
         {
             CastNode& cast = static_cast<CastNode&>(node);
             return AnalyzeCast(cast);
+        }
+
+        case NodeType::Sizeof:
+        {
+            SizeofNode& size = static_cast<SizeofNode&>(node);
+            return AnalyzeSizeof(size);
         }
 
         case NodeType::Return:

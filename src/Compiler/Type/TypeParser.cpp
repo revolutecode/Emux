@@ -26,6 +26,44 @@ std::optional<Type> TypeParser::Parse(
         return std::nullopt;
     }
 
+    // Sufixos de array T[N][M]...: separa todos os sufixos antes de parsear
+    // o tipo base, depois envolve de fora para dentro.
+    std::uint32_t arrayCounts[16] = {};
+    std::size_t arrayDepth = 0;
+    std::string_view baseText = text;
+    while (baseText.ends_with(']') && arrayDepth < 16)
+    {
+        const std::size_t bracket = baseText.find_last_of('[');
+        if (bracket == std::string_view::npos || bracket == 0)
+        {
+            break;
+        }
+        std::string_view countText = baseText.substr(
+            bracket + 1, baseText.size() - bracket - 2
+        );
+        if (countText.empty())
+        {
+            break;
+        }
+        std::uint64_t count = 0;
+        auto countResult = std::from_chars(
+            countText.data(),
+            countText.data() + countText.size(),
+            count
+        );
+        if (countResult.ec != std::errc{} ||
+            countResult.ptr != countText.data() + countText.size() ||
+            count == 0 || count > 1000000)
+        {
+            break;
+        }
+        arrayCounts[arrayDepth++] = static_cast<std::uint32_t>(count);
+        baseText = baseText.substr(0, bracket);
+    }
+
+    // Trabalha a partir de agora com baseText (sem sufixos de array).
+    text = baseText;
+
     // Suporte a ponteiros: ex "u8*" ou "i32*"
     if (text.ends_with('*'))
     {
@@ -118,13 +156,13 @@ std::optional<Type> TypeParser::Parse(
         }
     }
 
-    auto result = std::from_chars(
+    auto amountResult = std::from_chars(
         number.data(),
         number.data() + number.size(),
         amount
     );
 
-    if (result.ec != std::errc{} || result.ptr != number.data() + number.size() || amount == 0)
+    if (amountResult.ec != std::errc{} || amountResult.ptr != number.data() + number.size() || amount == 0)
     {
         return std::nullopt;
     }
@@ -206,13 +244,25 @@ std::optional<Type> TypeParser::Parse(
 
     if (kind == TypeKind::Fixed)
     {
-        return Type::MakeFixed(
+        auto result = Type::MakeFixed(
             static_cast<std::uint32_t>(bits),
             static_cast<std::uint32_t>(scale)
         );
+        // Aplica sufixos de array do mais interno para o mais externo.
+        for (std::size_t i = arrayDepth; i-- > 0;)
+        {
+            result = Type::MakeArray(result, arrayCounts[i]);
+        }
+        return result;
     }
 
-    return Type(kind, static_cast<std::uint32_t>(bits));
+    auto result = Type(kind, static_cast<std::uint32_t>(bits));
+    // Aplica sufixos de array do mais interno para o mais externo.
+    for (std::size_t i = arrayDepth; i-- > 0;)
+    {
+        result = Type::MakeArray(result, arrayCounts[i]);
+    }
+    return result;
 }
 
 }

@@ -119,6 +119,7 @@ private:
     void ParseIncrement(Node& node);
     void ParseLiteral(Node& node);
     std::unique_ptr<Node> ParseCast();
+    std::unique_ptr<Node> ParseSizeof();
     void ParseIR(Node& node);
     void ParseReturn(Node& node);
 
@@ -164,6 +165,29 @@ private:
     Scope m_CurrentScope;
     AttrListBuilder m_Pending;
     int m_ParenDepth = 0;
+
+    // Pilha de escopos lexicais de nomes locais. Cada nivel mapeia um nome
+    // simples (ex: "x") para o seu nome mangled completo (ex: "Main::foo::x#3"),
+    // permitindo shadowing de blocos aninhados. O vetor esta vazio fora de um
+    // corpo de funcao/bloco.
+    std::vector<std::unordered_map<std::string, std::string>> m_LocalScopeStack;
+
+    // Contador monotonico para gerar nomes mangled unicos de locais.
+    std::uint32_t m_LocalCounter = 0;
+
+    // Empilha um novo escopo lexical (inicio de corpo de funcao ou bloco {}).
+    void PushLocalScope();
+    // Desempilha o escopo lexical mais interno.
+    void PopLocalScope();
+    // Gera um nome para uma declaracao local: simples quando nao ha shadowing,
+    // mangled com #N quando o nome ja existe num escopo visível.
+    std::string MangleLocalName(const std::string& simpleName);
+    // Devolve true se o nome simples ja existe num escopo visivel (sombra ou
+    // colide com um local anterior).
+    bool LocalNameExists(const std::string& simpleName) const;
+    // Resolve um nome simples para o seu nome completo, buscando do escopo mais
+    // interno para o mais externo. Devolve nullopt quando nao ha local visivel.
+    std::optional<std::string> ResolveLocalName(const std::string& simpleName) const;
 };
 
 }

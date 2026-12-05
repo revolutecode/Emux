@@ -13,6 +13,8 @@
 #include <Emux/Compiler/AST/FunctionCallNode.hpp>
 #include <Emux/Compiler/AST/AssignmentNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
+#include <Emux/Compiler/AST/SizeofNode.hpp>
+#include <Emux/Compiler/Type/TypeParser.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
@@ -187,6 +189,33 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
     {
         type.Text += '*';
         Advance();
+    }
+
+    // Sufixo de array: T[N] ou T[N][M]...
+    while (Check(TokenType::LeftBracket))
+    {
+        Advance(); // Consome '['
+        SkipNewLines();
+
+        auto countTok = Consume(
+            TokenType::Number,
+            "Expected array size in '[' ... ']'."
+        );
+        if (!countTok)
+        {
+            return std::nullopt;
+        }
+
+        type.Text += '[' + countTok->get().Text + ']';
+
+        SkipNewLines();
+        if (!Consume(
+            TokenType::RightBracket,
+            "Expected ']' after array size."
+        ))
+        {
+            return std::nullopt;
+        }
     }
 
     return type;
@@ -614,8 +643,32 @@ bool Parser::ParseDeclaration(
         return false;
     }
 
-    std::string scopedName = m_CurrentScope.Name.Text + "::" + name->get().Text;
-    
+    std::string scopedName;
+    if (declaration.Storage == StorageClass::Local)
+    {
+        // Se o nome ja existe num escopo visível, faz shadowing: gera um nome
+        // unico com #N para evitar colisao. Caso contrario mantem o nome
+        // simples (sem #N), preservando as mensagens de diagnostico atuais.
+        std::string localName = name->get().Text;
+        if (LocalNameExists(localName))
+        {
+            scopedName = MangleLocalName(localName);
+        }
+        else
+        {
+            scopedName = m_CurrentScope.Name.Text + "::" + localName;
+        }
+        // Registra no escopo lexical mais interno para resolucao de referencias.
+        if (!m_LocalScopeStack.empty())
+        {
+            m_LocalScopeStack.back()[localName] = scopedName;
+        }
+    }
+    else
+    {
+        scopedName = m_CurrentScope.Name.Text + "::" + name->get().Text;
+    }
+
     Token scopedToken{
         .Type = TokenType::Identifier,
         .Text = scopedName,
@@ -1214,7 +1267,11 @@ void Parser::ParseFunction(
 
     SkipNewLines();
     Advance(); // Consome "{"
-    
+
+    // Escopo lexical do corpo da funcao: locais declarados aqui sao visiveis
+    // ate o fim do corpo, e blocos internos podem fazer shadowing.
+    PushLocalScope();
+
     // Parse statements do corpo
     while (!Check(TokenType::RightBrace) && !IsAtEnd())
     {
@@ -1232,6 +1289,9 @@ void Parser::ParseFunction(
 
         ParseStatement(*funcNode);
     }
+
+    // Sai do escopo da funcao: locais deixam de ser visiveis.
+    PopLocalScope();
     
     if (!Check(TokenType::RightBrace))
     {
@@ -1445,6 +1505,13 @@ std::unique_ptr<Node> Parser::ParsePrimary()
         Peek(1).Type == TokenType::Less)
     {
         return ParseCast();
+    }
+
+    // 3b. sizeof(Type) / sizeof(expr): a forma de tipo e reconhecida aqui;
+    // a resolucao de um nome ambiguo fica para a analise semantica.
+    if (Check(TokenType::Sizeof))
+    {
+        return ParseSizeof();
     }
 
     // 4. Identificadores (Variáveis e Chamadas de Função)
@@ -2064,6 +2131,7 @@ void Parser::ParseExpressionAssignment(Node& node, std::unique_ptr<Node> expr)
         assignNode->Target->GetType() == NodeType::VariableCall ||
         assignNode->Target->GetType() == NodeType::Index ||
         assignNode->Target->GetType() == NodeType::MemberAccess ||
+        assignNode->Target->GetType() == NodeType::Cast ||
         (assignNode->Target->GetType() == NodeType::Unary &&
          static_cast<const UnaryNode&>(*assignNode->Target).Operation == UnaryOperation::Deref);
 
@@ -2073,7 +2141,7 @@ void Parser::ParseExpressionAssignment(Node& node, std::unique_ptr<Node> expr)
             DiagnosticLevel::Error,
             location,
             "The left-hand side of an assignment must be a variable, "
-            "an index or a dereference expression."
+            "an index, a member access, a dereference or a cast expression."
         );
         Synchronize();
         return;
@@ -2363,6 +2431,106 @@ std::unique_ptr<Node> Parser::ParseCast()
     );
 }
 
+std::unique_ptr<Node> Parser::ParseSizeof()
+{
+    const SourceLocation location = Current().Location;
+    Advance(); // Consome 'sizeof'.
+
+    if (!Consume(TokenType::LeftParen, "Expected '(' after 'sizeof'."))
+    {
+        Synchronize();
+        return nullptr;
+    }
+
+    ++m_ParenDepth;
+    SkipNewLines();
+
+    // Tentativa de forma sizeof(Type). So comeca por identificador: assim
+    // sizeof(*p), sizeof(1) e expressoes compostas caem no percurso normal.
+    // O ponto so e aceite no sufixo q<bits>.<scale>; noutros casos significa
+    // acesso a campo e portanto a expressao e reparsada desde o inicio.
+    const std::size_t start = m_Position;
+    std::string typeText;
+    bool typeShaped = Check(TokenType::Identifier);
+
+    if (typeShaped)
+    {
+        typeText = Current().Text;
+        Advance();
+
+        bool fixedScale = typeText.size() > 1 &&
+            (typeText.front() == 'q' || typeText.front() == 'Q') &&
+            std::all_of(typeText.begin() + 1, typeText.end(), [](unsigned char c)
+            {
+                return std::isdigit(c) != 0;
+            });
+
+        while (!IsAtEnd())
+        {
+            if (Check(TokenType::Identifier) || Check(TokenType::Mul) ||
+                Check(TokenType::Number) || Check(TokenType::Colon))
+            {
+                typeText += Current().Text;
+                Advance();
+                continue;
+            }
+
+            if (fixedScale && Check(TokenType::Dot) &&
+                Peek(1).Type == TokenType::Number)
+            {
+                typeText += Current().Text;
+                Advance();
+                typeText += Current().Text;
+                Advance();
+                fixedScale = false;
+                continue;
+            }
+
+            break;
+        }
+    }
+
+    if (typeShaped && Check(TokenType::RightParen))
+    {
+        // Um identificador isolado entre parenteses pode ser um tipo
+        // (sizeof(u8), sizeof(usize)) ou uma variavel (sizeof(x)). Deixamos a
+        // decisao para a semantica: cria-se sempre o no de tipo e, se
+        // ResolveType falhar, a semantica tenta resolver como variavel.
+        Token typeToken{
+            .Type = TokenType::Identifier,
+            .Text = std::move(typeText),
+            .Location = location
+        };
+        Advance(); // Consome ')'.
+        --m_ParenDepth;
+
+        auto node = std::make_unique<SizeofNode>(location);
+        node->Type = std::move(typeToken);
+        return node;
+    }
+
+    // Nao era um tipo isolado: reparsa como sizeof(expr), sem emitir
+    // diagnosticos durante a tentativa especulativa acima.
+    m_Position = start;
+    auto operand = ParseExpression(0);
+
+    if (!Consume(TokenType::RightParen, "Expected ')' after 'sizeof' operand."))
+    {
+        --m_ParenDepth;
+        Synchronize();
+        return nullptr;
+    }
+
+    --m_ParenDepth;
+    if (!operand)
+    {
+        Synchronize();
+        return nullptr;
+    }
+
+    return std::make_unique<SizeofNode>(location, std::move(operand));
+}
+
 void Parser::ParseIR(Node& node)
 {
     auto irTk = Consume(TokenType::Exir, "Expected 'exir'.");
@@ -2491,6 +2659,19 @@ void Parser::ParseStatement(Node& node)
             ParseIR(node);
             return;
 
+        case TokenType::LeftBrace:
+            // Bloco solto '{ ... }': abre um escopo lexical para locais.
+            {
+                auto block = std::make_unique<BlockNode>(Current().Location);
+                if (!ParseBlock(*block))
+                {
+                    // Falha na abertura/fechamento; nao adiciona nada.
+                    return;
+                }
+                node.Children.push_back(std::move(block));
+            }
+            return;
+
         case TokenType::Local:
             ParseLocal(node);
             return;
@@ -2603,6 +2784,10 @@ bool Parser::ParseBlock(BlockNode& block)
         return false;
     }
 
+    // Escopo lexical do bloco: locais declarados aqui sao visiveis ate o '}'
+    // e podem fazer shadowing de nomes em escopos externos.
+    PushLocalScope();
+
     while (!Check(TokenType::RightBrace) && !IsAtEnd())
     {
         while (true)
@@ -2627,6 +2812,9 @@ bool Parser::ParseBlock(BlockNode& block)
             block.Statements.push_back(std::move(child));
         }
     }
+
+    // Sai do escopo do bloco: locais deixam de ser visiveis apos o '}'.
+    PopLocalScope();
 
     if (!Consume(TokenType::RightBrace, "Expected '}' to close the block."))
     {
@@ -2806,6 +2994,21 @@ std::optional<std::string> Parser::HelperScopedName()
 
     // Um nome simples pertence ao escopo ativo; um nome qualificado já traz o
     // escopo (ou o enum) na primeira parte, ex: 'Main::Color::Red'.
+    // Antes do prefixo de secao, busca nos escopos lexicais de blocos/locais
+    // (do mais interno para o mais externo) para suportar shadowing.
+    if (parts.size() == 1 && !m_LocalScopeStack.empty())
+    {
+        const std::string& simple = parts.front();
+        for (auto it = m_LocalScopeStack.rbegin(); it != m_LocalScopeStack.rend(); ++it)
+        {
+            auto found = it->find(simple);
+            if (found != it->end())
+            {
+                return found->second;
+            }
+        }
+    }
+
     std::string result = parts.size() == 1
         ? m_CurrentScope.Name.Text + "::" + parts.front()
         : parts.front();
@@ -2817,6 +3020,54 @@ std::optional<std::string> Parser::HelperScopedName()
     }
 
     return result;
+}
+
+void Parser::PushLocalScope()
+{
+    m_LocalScopeStack.emplace_back();
+}
+
+void Parser::PopLocalScope()
+{
+    if (!m_LocalScopeStack.empty())
+    {
+        m_LocalScopeStack.pop_back();
+    }
+}
+
+std::string Parser::MangleLocalName(const std::string& simpleName)
+{
+    const std::string& section = m_CurrentScope.Name.Text;
+    std::string mangled = section + "::" + simpleName + "#" +
+        std::to_string(m_LocalCounter++);
+    return mangled;
+}
+
+bool Parser::LocalNameExists(const std::string& simpleName) const
+{
+    for (auto it = m_LocalScopeStack.rbegin(); it != m_LocalScopeStack.rend(); ++it)
+    {
+        if (it->contains(simpleName))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::string> Parser::ResolveLocalName(
+    const std::string& simpleName
+) const
+{
+    for (auto it = m_LocalScopeStack.rbegin(); it != m_LocalScopeStack.rend(); ++it)
+    {
+        auto found = it->find(simpleName);
+        if (found != it->end())
+        {
+            return found->second;
+        }
+    }
+    return std::nullopt;
 }
 
 void Parser::OpenGlobalScope(const Token& nameTok, const AttrList& attrs) {

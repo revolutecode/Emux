@@ -87,6 +87,38 @@
       ]
     },
     {
+      "name": "exec_sizeof",
+      "path": "cases/exec_sizeof.ex",
+      "exit": 364,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_cast_store",
+      "path": "cases/exec_cast_store.ex",
+      "exit": 7,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_mixed_compare",
+      "path": "cases/exec_mixed_compare.ex",
+      "exit": 6,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_array",
+      "path": "cases/exec_array.ex",
+      "exit": 87,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
       "name": "exec_fixed",
       "path": "cases/exec_fixed.ex",
       "exit": 80,
@@ -505,6 +537,18 @@
         "Module 'Case_friend_missing_error' declares unknown friend module 'NoSuchFriend'.",
         "Function 'Case_duplicate_export_error::Dup' already defined.",
         "Multiple entry modules found ([Main], [main]); the entry module may use only one spelling."
+      ]
+    },
+    {
+      "name": "err_sizeof",
+      "path": "cases/err_sizeof.ex",
+      "errors": [
+        "error"
+      ],
+      "messages": [
+        "sizeof cannot be applied to 'void'.",
+        "Unknown type or variable 'NoSuchType' in sizeof.",
+        "Unknown type or variable 'NoSuchVar' in sizeof."
       ]
     },
     {
