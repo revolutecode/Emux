@@ -548,8 +548,12 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     // tenham os seus slots disponiveis antes da emissao.
     PreAllocateTemps(slots, function);
 
-    // Modo frameless quando [[noframe]] esta ativo.
-    const bool frameless = function.IsNoFrame;
+    // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
+    // empilhados (5+): paramentros 5+ sao lidos acima do endereco de retorno,
+    // o que exige saber o rsp do chamador — nao suportado sem salvar rsp num
+    // registrador. Nesses casos usamos frame pointer.
+    const bool frameless = function.IsNoFrame &&
+        function.Parameters.size() <= 4;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
     // Tamanho total da frame: locais + shadow space (32) para calls internas.
@@ -611,7 +615,7 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
             continue;
         }
 
-        text << "    mov rax, " << (frameless ? "[rsp + " : "[rbp + ") << (48 + 8 * (i - 4)) << (frameless ? "]" : "]") << "\n";
+        text << "    mov rax, " << (frameless ? "[rsp + " : "[rbp + ") << (frameless ? 40 : 48) + 8 * (i - 4) << (frameless ? "]" : "]") << "\n";
         text << "    mov qword " << mem << ", rax\n";
     }
 
@@ -851,7 +855,7 @@ void X64Generator::EmitInstruction(
                 }
 
                 EmitOperand(out, argument, type, "rax", slots);
-                out << "    mov qword [rsp + " << (32 + 8 * (i - 4)) << "], rax\n";
+                out << "    mov qword [rsp + " << (m_FrameSize + 32 + 8 * (i - 4)) << "], rax\n";
             }
 
             out << "    call " << inst.Extra->Text << "\n";

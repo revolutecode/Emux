@@ -1,5 +1,6 @@
 // case: noframe_frameless
-// Funcao [[noframe]] com locais e parametros: deve usar prologo frameless rsp-relative.
+// Funcoes [[noframe]] com parametros em registradores (<=4): prologo frameless rsp-relative.
+// Funcoes com 5+ parametros (empilhados) usam frame pointer como fallback.
 
 [Main]
 

@@ -1923,7 +1923,9 @@ void EmitTerminator(
     {
         if (slots.Mode == StackSlots::FrameMode::StackPointer)
         {
-            EMUX_ASM(e.Asm->add(x86::rsp, imm(g_FrameSize)));
+            FILE* ef = fopen("asmjit_epilogue.txt", "a");
+            if (ef) { fprintf(ef, "EPILOGUE: mov rsp, r10\n"); fclose(ef); }
+            EMUX_ASM(e.Asm->mov(x86::rsp, x86::r10));
         }
         else
         {
@@ -2046,11 +2048,10 @@ void EmitFunction(
         static_cast<std::uint32_t>(e.Text->buffer_size());
     functionOffsets.emplace(function.Name, functionOffset);
 
-    // Modo frameless quando [[noframe]] esta ativo.
-    // No AsmJit x64, frameless com parametros ainda nao e seguro (sobreescrita
-    // da area abaixo do endereco de retorno), entao usamos frame pointer nesse
-    // caso e deixamos frameless para funcoes sem parametros.
-    const bool frameless = function.IsNoFrame && function.Parameters.empty();
+    // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
+    // empilhados (5+): veja comentario no X64Generator.
+    const bool frameless = function.IsNoFrame &&
+        function.Parameters.size() <= 4;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
     // Tamanho total da frame: locais + shadow space (32) para calls internas.
@@ -2065,8 +2066,14 @@ void EmitFunction(
         g_FrameSize += 8;
     }
 
+    FILE* af = fopen("asmjit_debug.txt", "a");
+    if (af) { fprintf(af, "AsmJit %s: frameless=%d Used=%u frameSize=%u g_FrameSize=%d numParams=%zu\n",
+        function.Name.c_str(), frameless, slots.Used, frameSize, g_FrameSize, function.Parameters.size()); fclose(af); }
+
     if (frameless)
     {
+        FILE* pf = fopen("asmjit_prologue.txt", "a");
+        if (pf) { fprintf(pf, "PROLOGUE %s: sub rsp, %d\n", function.Name.c_str(), g_FrameSize); fclose(pf); }
         EMUX_ASM(e.Asm->sub(x86::rsp, imm(g_FrameSize)));
     }
     else
@@ -2098,7 +2105,7 @@ void EmitFunction(
 
         EMUX_ASM(e.Asm->mov(x86::rax,
             Sized(frameless
-                ? x86::ptr(x86::rsp, g_FrameSize + 48 + 8 * (i - 4))
+                ? x86::ptr(x86::rsp, g_FrameSize + 40 + 8 * (i - 4))
                 : x86::ptr(x86::rbp, static_cast<std::int32_t>(48 + 8 * (i - 4))), 8)));
         EMUX_ASM(e.Asm->mov(mem, x86::rax));
     }
