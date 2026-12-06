@@ -100,7 +100,7 @@ global count : Counter
 global plain : Number
 global raw : u32
 
-global Echo(u32 value) u32 {
+global Echo(value : u32) u32 {
     return value
 }
 
@@ -120,7 +120,7 @@ using Offset = u32
 
 global offset : Offset
 
-global Echo([[unrestrict]] Counter value) Counter {
+global Echo([[unrestrict]] value : Counter) Counter {
     return value
 }
 

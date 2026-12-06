@@ -71,6 +71,17 @@ int TccLinker::Link(const LinkRequest& request)
         return 1;
     }
 
+    // Bibliotecas estáticas não são suportadas pelo TinyCC nesta fase: o
+    // TinyCC produz executáveis, não arquivos .a. Se o pedido é para criar
+    // arquivo, devolvemos um erro claro em vez de produzir um exe inválido.
+    if (request.CreateArchive)
+    {
+        log = "tcc linker does not support creating static libraries (.a). "
+              "Use --linker gcc for static libraries.";
+        WriteLog(request.LogPath, log);
+        return 1;
+    }
+
     TCCState* state = tcc_new();
     if (!state)
     {

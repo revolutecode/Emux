@@ -1,6 +1,6 @@
 [Main]
 
-global Somar(i32 x, i32 y) i32 {
+global Somar(x : i32, y : i32) i32 {
     return x + y
 }
 

@@ -91,7 +91,7 @@ global Start() i32 {
 // case: string_param (exit 42)
 [Case_string_param]
 
-global First(u8* data) u8 {
+global First(data : u8*) u8 {
     return *data
 }
 

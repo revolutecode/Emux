@@ -74,7 +74,7 @@ global Start() i32 {
 // case: float_param (exit 42)
 [Case_float_param]
 
-global Half(f32 v) f32 {
+global Half(v : f32) f32 {
     return v / 2
 }
 

@@ -2,7 +2,7 @@
 [Case_import_with_body]
 
 [[dllimport("kernel32")]]
-global Sleep(u32 milliseconds) void {
+global Sleep(milliseconds : u32) void {
     return 0
 }
 

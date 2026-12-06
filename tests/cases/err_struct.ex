@@ -53,7 +53,7 @@ struct Big {
     c : u32
 }
 
-global Use(Big b) i32 {
+global Use(b : Big) i32 {
     return b.a
 }
 
@@ -72,7 +72,7 @@ struct Pair {
 }
 
 [[dllimport("kernel32")]]
-global Native(Pair p) i32
+global Native(p : Pair) i32
 
 global Start() i32 {
     local p : Pair
@@ -87,7 +87,7 @@ global Start() i32 {
 
 // [[restrict]] rejeita uma struct apenas com o mesmo layout: exige o tipo
 // nominal exato, mesmo que B seja estruturalmente equivalente via [[unrestrict]].
-global Take([[restrict]] A a) i32 {
+global Take([[restrict]] a : A) i32 {
     return a.x + a.y
 }
 
@@ -103,7 +103,7 @@ global Start() i32 {
 
 // [[restrict]] exige identidade nominal: um literal agregado anonimo nao tem
 // nome de tipo, pelo que e rejeitado como argumento.
-global Sum([[restrict]] Pair p) i32 {
+global Sum([[restrict]] p : Pair) i32 {
     return p.a + p.b
 }
 

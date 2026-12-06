@@ -5,13 +5,13 @@
 [Main]
 
 [[noframe]]
-global Add(i32 a, i32 b) i32 {
+global Add(a : i32, b : i32) i32 {
     local r : i32 = a + b
     return r
 }
 
 [[noframe]]
-global Mul(i32 a, i32 b) i32 {
+global Mul(a : i32, b : i32) i32 {
     local r : i32 = a * b
     local s : i32 = r + 1
     return s

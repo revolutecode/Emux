@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -652,6 +653,60 @@ int BuiltinLinker::Link(const LinkRequest& request)
     {
         WriteLog(request.LogPath, "builtin linker currently supports x86_64 only.\n");
         return 1;
+    }
+
+    // Bibliotecas estáticas: escreve um arquivo ar (.a) simples contendo os
+    // objetos COFF. O formato ar e direto: magic global seguido de membros,
+    // cada um com cabecalho de 60 bytes mais o conteudo alinhado a 2 bytes.
+    if (request.CreateArchive)
+    {
+        std::ofstream out(request.Output, std::ios::binary | std::ios::trunc);
+        if (!out)
+        {
+            WriteLog(request.LogPath, "could not open output '" + request.Output.string() + "'.\n");
+            return 1;
+        }
+
+        const std::string magic = "!<arch>\n";
+        out.write(magic.data(), static_cast<std::streamsize>(magic.size()));
+
+        for (const std::filesystem::path& path : request.Objects)
+        {
+            std::ifstream in(path, std::ios::binary);
+            if (!in)
+            {
+                WriteLog(request.LogPath, "could not read object '" + path.string() + "'.\n");
+                return 1;
+            }
+            std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(in)),
+                                           std::istreambuf_iterator<char>());
+
+            std::string name = path.filename().string();
+            // Cabecalho de membro ar (60 bytes).
+            char hdr[60] = {};
+            std::memcpy(hdr, name.c_str(), std::min<std::size_t>(name.size(), 15));
+            // Timestamp, uid, gid, modo, tamanho: todos em ASCII, espacados.
+            std::snprintf(hdr + 16, 12, "%-11u", 0u);
+            std::snprintf(hdr + 28, 6, "%-5u", 0u);
+            std::snprintf(hdr + 34, 6, "%-5u", 0u);
+            std::snprintf(hdr + 40, 8, "%-7o ", 0644u);
+            std::snprintf(hdr + 48, 10, "%-10zu", data.size());
+            hdr[58] = '`';
+            hdr[59] = '\n';
+
+            out.write(hdr, 60);
+            out.write(reinterpret_cast<const char*>(data.data()),
+                      static_cast<std::streamsize>(data.size()));
+
+            // Alinhamento de 2 bytes.
+            if (data.size() % 2 != 0)
+            {
+                const char pad = '\n';
+                out.write(&pad, 1);
+            }
+        }
+
+        return 0;
     }
 
     if (request.Target == TargetFormat::Elf)

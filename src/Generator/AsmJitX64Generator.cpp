@@ -1923,8 +1923,6 @@ void EmitTerminator(
     {
         if (slots.Mode == StackSlots::FrameMode::StackPointer)
         {
-            FILE* ef = fopen("asmjit_epilogue.txt", "a");
-            if (ef) { fprintf(ef, "EPILOGUE: mov rsp, r10\n"); fclose(ef); }
             EMUX_ASM(e.Asm->mov(x86::rsp, x86::r10));
         }
         else
@@ -2066,14 +2064,8 @@ void EmitFunction(
         g_FrameSize += 8;
     }
 
-    FILE* af = fopen("asmjit_debug.txt", "a");
-    if (af) { fprintf(af, "AsmJit %s: frameless=%d Used=%u frameSize=%u g_FrameSize=%d numParams=%zu\n",
-        function.Name.c_str(), frameless, slots.Used, frameSize, g_FrameSize, function.Parameters.size()); fclose(af); }
-
     if (frameless)
     {
-        FILE* pf = fopen("asmjit_prologue.txt", "a");
-        if (pf) { fprintf(pf, "PROLOGUE %s: sub rsp, %d\n", function.Name.c_str(), g_FrameSize); fclose(pf); }
         EMUX_ASM(e.Asm->sub(x86::rsp, imm(g_FrameSize)));
     }
     else

@@ -8,7 +8,7 @@
 // Retorna o valor absoluto de x.
 // INT64_MIN nao tem representacao positiva em i64 (2^63 nao cabe): devolve-se
 // o proprio INT64_MIN, que e o padrao de bits correto para a magnitude 2^63.
-global abs(i64 x) i64 {
+global abs(x : i64) i64 {
     if (x < 0) {
         if (x == -9223372036854775807 - 1) {
             return x
@@ -19,7 +19,7 @@ global abs(i64 x) i64 {
 }
 
 // Retorna o menor entre a e b
-global min(i64 a, i64 b) i64 {
+global min(a : i64, b : i64) i64 {
     if (a < b) {
         return a
     }
@@ -27,7 +27,7 @@ global min(i64 a, i64 b) i64 {
 }
 
 // Retorna o maior entre a e b
-global max(i64 a, i64 b) i64 {
+global max(a : i64, b : i64) i64 {
     if (a > b) {
         return a
     }
@@ -35,7 +35,7 @@ global max(i64 a, i64 b) i64 {
 }
 
 // Limita o valor ao intervalo [low, high]
-global clamp(i64 x, i64 low, i64 high) i64 {
+global clamp(x : i64, low : i64, high : i64) i64 {
     if (x < low) {
         return low
     }
@@ -46,7 +46,7 @@ global clamp(i64 x, i64 low, i64 high) i64 {
 }
 
 // Retorna o sinal do numero (-1, 0 ou 1)
-global sign(i64 x) i32 {
+global sign(x : i64) i32 {
     if (x > 0) {
         return 1
     }
@@ -57,7 +57,7 @@ global sign(i64 x) i32 {
 }
 
 // Exponenciacao inteira rapida por quadrado
-global pow(i64 base, u32 exp) i64 {
+global pow(base : i64, exp : u32) i64 {
     local res : i64 = 1
     local b : i64 = base
     local e : u32 = exp
@@ -74,7 +74,7 @@ global pow(i64 base, u32 exp) i64 {
 }
 
 // Raiz quadrada inteira (metodo babilonico / Newton)
-global sqrt(u64 n) u64 {
+global sqrt(n : u64) u64 {
     if (n == 0) {
         return 0
     }
@@ -94,7 +94,7 @@ global sqrt(u64 n) u64 {
 }
 
 // Maximo divisor comum (Algoritmo de Euclides)
-global gcd(i64 a, i64 b) i64 {
+global gcd(a : i64, b : i64) i64 {
     local x : i64 = abs(a)
     local y : i64 = abs(b)
 
@@ -108,7 +108,7 @@ global gcd(i64 a, i64 b) i64 {
 }
 
 // Minimo multiplo comum
-global lcm(i64 a, i64 b) i64 {
+global lcm(a : i64, b : i64) i64 {
     if (a == 0 || b == 0) {
         return 0
     }
@@ -116,7 +116,7 @@ global lcm(i64 a, i64 b) i64 {
 }
 
 // Rotacao de bits para a esquerda (64-bit)
-global rol64(u64 val, u32 shift) u64 {
+global rol64(val : u64, shift : u32) u64 {
     local s : u32 = shift % 64
     if (s == 0) {
         return val
@@ -125,7 +125,7 @@ global rol64(u64 val, u32 shift) u64 {
 }
 
 // Rotacao de bits para a direita (64-bit)
-global ror64(u64 val, u32 shift) u64 {
+global ror64(val : u64, shift : u32) u64 {
     local s : u32 = shift % 64
     if (s == 0) {
         return val

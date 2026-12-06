@@ -1,6 +1,6 @@
 [Main]
 
-global Fatorial(i32 n) i32 {
+global Fatorial(n : i32) i32 {
     local res : i32 = 1
     local i : i32 = 1
 

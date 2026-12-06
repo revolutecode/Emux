@@ -26,11 +26,11 @@ global Start() i32 {
 // case: opt_inline_basic (exit 42)
 [Case_opt_inline_basic]
 
-local add(i32 a, i32 b) i32 {
+local add(a : i32, b : i32) i32 {
     return a + b
 }
 
-local square(i32 x) i32 {
+local square(x : i32) i32 {
     return x * x
 }
 
@@ -44,7 +44,7 @@ global Start() i32 {
 // case: opt_useless_elim (exit 42)
 [Case_opt_useless_elim]
 
-local pure_helper(i32 a, i32 b) i32 {
+local pure_helper(a : i32, b : i32) i32 {
     return a * b + 1
 }
 

@@ -11,12 +11,12 @@
 import windows
 
 // Aloca bloco no heap do processo inicializado com zeros (HEAP_ZERO_MEMORY = 0x08)
-global alloc(usize bytes) u8* {
+global alloc(bytes : usize) u8* {
     return windows::HeapAlloc(windows::GetProcessHeap(), 8, bytes)
 }
 
 // Libera memoria alocada no heap
-global free(u8* ptr) bool {
+global free(ptr : u8*) bool {
     if (ptr == null) {
         return 1
     }
@@ -26,7 +26,7 @@ global free(u8* ptr) bool {
 // Copia 'count' bytes da origem para o destino.
 // O caminho rapido usa palavras de 8 bytes (x86/x64 toleram acessos nao
 // alinhados); o resto e copiado byte a byte.
-global copy(u8* dst, u8* src, usize count) void {
+global copy(dst : u8*, src : u8*, count : usize) void {
     local i : usize = 0
     local words : usize = count / 8
 
@@ -47,13 +47,13 @@ global copy(u8* dst, u8* src, usize count) void {
     }
 }
 
-global mem_copy(u8* dst, u8* src, usize count) void {
+global mem_copy(dst : u8*, src : u8*, count : usize) void {
     copy(dst, src, count)
 }
 
 // Preenche 'count' bytes do destino com o valor 'val'.
 // O byte e replicado por toda a palavra de 8 bytes para o caminho rapido.
-global set(u8* dst, u8 val, usize count) void {
+global set(dst : u8*, val : u8, count : usize) void {
     local i : usize = 0
     local words : usize = count / 8
 
@@ -75,12 +75,12 @@ global set(u8* dst, u8 val, usize count) void {
     }
 }
 
-global mem_set(u8* dst, u8 val, usize count) void {
+global mem_set(dst : u8*, val : u8, count : usize) void {
     set(dst, val, count)
 }
 
 // Compara dois blocos de memoria; retorna 1 se forem identicos, 0 caso contrario
-global equal(u8* a, u8* b, usize count) bool {
+global equal(a : u8*, b : u8*, count : usize) bool {
     local words : usize = count / 8
 
     if (words > 0) {
@@ -105,7 +105,7 @@ global equal(u8* a, u8* b, usize count) bool {
     return 1
 }
 
-global mem_equal(u8* a, u8* b, usize count) bool {
+global mem_equal(a : u8*, b : u8*, count : usize) bool {
     return equal(a, b, count)
 }
 

@@ -31,126 +31,126 @@ using FILE = usize
 [[const]] global SeekEnd : u32 = 2
 
 // Abre um ficheiro existente para leitura.
-global open(u8* path) FILE {
+global open(path : u8*) FILE {
     return windows::CreateFileA(path, AccessRead, 1, 0, OpenExisting, 0x80, 0)
 }
 
 // Abre (ou cria) para leitura e escrita sem truncar.
-global open_read_write(u8* path) FILE {
+global open_read_write(path : u8*) FILE {
     return windows::CreateFileA(path, 0xC0000000, 1, 0, 4, 0x80, 0)
 }
 
 // Cria um ficheiro novo (trunca se existir) para escrita.
-global create(u8* path) FILE {
+global create(path : u8*) FILE {
     return windows::CreateFileA(path, 0x40000000, 0, 0, 2, 0x80, 0)
 }
 
 // Cria um ficheiro novo e falha se ja existir.
-global create_new(u8* path) FILE {
+global create_new(path : u8*) FILE {
     return windows::CreateFileA(path, 0x40000000, 0, 0, 1, 0x80, 0)
 }
 
 // Abre para escrita, criando se preciso, e acrescenta no fim.
-global append(u8* path) FILE {
+global append(path : u8*) FILE {
     return windows::CreateFileA(path, 0x00000004, 1, 0, 4, 0x80, 0)
 }
 
-global file_read(FILE handle, LPVOID buffer, u32 length) i32 {
+global file_read(handle : FILE, buffer : LPVOID, length : u32) i32 {
     local bytes_read : u32 = 0
     return windows::ReadFile(handle, buffer, length, &bytes_read, 0)
 }
 
-global file_write(FILE handle, LPCVOID buffer, DWORD length) i32 {
+global file_write(handle : FILE, buffer : LPCVOID, length : DWORD) i32 {
     local bytes_written : u32 = 0
     return windows::WriteFile(handle, buffer, length, &bytes_written, 0)
 }
 
 // Escreve uma string terminada em NUL.
-global write_text(FILE handle, u8* text) i32 {
+global write_text(handle : FILE, text : u8*) i32 {
     return windows::WriteFile(handle, text, windows::lstrlenA(text), 0, 0)
 }
 
-global close(FILE handle) i32 {
+global close(handle : FILE) i32 {
     return windows::CloseHandle(handle)
 }
 
-global flush(FILE handle) i32 {
+global flush(handle : FILE) i32 {
     return windows::FlushFileBuffers(handle)
 }
 
 // Tamanho do ficheiro em bytes (limite de 4 GiB; usa-se o DWORD baixo).
-global file_size(FILE handle) u32 {
+global file_size(handle : FILE) u32 {
     return windows::GetFileSize(handle, 0)
 }
 
-global size(FILE handle) u32 {
+global size(handle : FILE) u32 {
     return file_size(handle)
 }
 
-global seek(FILE handle, u32 offset, u32 origin) u32 {
+global seek(handle : FILE, offset : u32, origin : u32) u32 {
     return windows::SetFilePointer(handle, offset, 0, origin)
 }
 
-global seek_begin(FILE handle, u32 offset) u32 {
+global seek_begin(handle : FILE, offset : u32) u32 {
     return windows::SetFilePointer(handle, offset, 0, 0)
 }
 
-global seek_end(FILE handle, u32 offset) u32 {
+global seek_end(handle : FILE, offset : u32) u32 {
     return windows::SetFilePointer(handle, offset, 0, 2)
 }
 
 // Trunca no ponto corrente (combina com seek_begin/seek_end).
-global truncate(FILE handle) i32 {
+global truncate(handle : FILE) i32 {
     return windows::SetEndOfFile(handle)
 }
 
-global remove(u8* path) i32 {
+global remove(path : u8*) i32 {
     return windows::DeleteFileA(path)
 }
 
-global file_remove(u8* path) i32 {
+global file_remove(path : u8*) i32 {
     return remove(path)
 }
 
-global rename(u8* from, u8* to) i32 {
+global rename(from : u8*, to : u8*) i32 {
     return windows::MoveFileA(from, to)
 }
 
-global file_copy(u8* from, u8* to, i32 failIfExists) i32 {
+global file_copy(from : u8*, to : u8*, failIfExists : i32) i32 {
     return windows::CopyFileA(from, to, failIfExists)
 }
 
 // 0xFFFFFFFF (INVALID_FILE_ATTRIBUTES) indica caminho inexistente.
-global attributes(u8* path) u32 {
+global attributes(path : u8*) u32 {
     return windows::GetFileAttributesA(path)
 }
 
-global set_attributes(u8* path, u32 attributes) i32 {
+global set_attributes(path : u8*, attributes : u32) i32 {
     return windows::SetFileAttributesA(path, attributes)
 }
 
-global make_directory(u8* path) i32 {
+global make_directory(path : u8*) i32 {
     return windows::CreateDirectoryA(path, 0)
 }
 
-global remove_directory(u8* path) i32 {
+global remove_directory(path : u8*) i32 {
     return windows::RemoveDirectoryA(path)
 }
 
 // Utilitarios de alto nivel
 
 // Verifica se o ficheiro ou diretorio existe no disco
-global exists(u8* path) bool {
+global exists(path : u8*) bool {
     local attr : u32 = attributes(path)
     return attr != 0xFFFFFFFF
 }
 
-global file_exists(u8* path) bool {
+global file_exists(path : u8*) bool {
     return exists(path)
 }
 
 // Verifica se o caminho aponta para um diretorio existente (FILE_ATTRIBUTE_DIRECTORY = 0x10)
-global is_directory(u8* path) bool {
+global is_directory(path : u8*) bool {
     local attr : u32 = attributes(path)
     if (attr == 0xFFFFFFFF) {
         return 0
@@ -159,7 +159,7 @@ global is_directory(u8* path) bool {
 }
 
 // Retorna o tamanho em bytes de um ficheiro a partir do seu caminho
-global size_of_path(u8* path) u32 {
+global size_of_path(path : u8*) u32 {
     local h : FILE = open(path)
     if (h == 0 || h == 0xFFFFFFFFFFFFFFFF) {
         return 0
@@ -170,7 +170,7 @@ global size_of_path(u8* path) u32 {
 }
 
 // Le todo o conteudo de um ficheiro para um buffer fornecido
-global read_all(u8* path, u8* buffer, u32 max_bytes) u32 {
+global read_all(path : u8*, buffer : u8*, max_bytes : u32) u32 {
     local h : FILE = open(path)
     if (h == 0 || h == 0xFFFFFFFFFFFFFFFF) {
         return 0
@@ -187,7 +187,7 @@ global read_all(u8* path, u8* buffer, u32 max_bytes) u32 {
 }
 
 // Grava 'bytes' no ficheiro indicado substituindo qualquer conteudo anterior
-global write_all(u8* path, u8* data, u32 bytes) bool {
+global write_all(path : u8*, data : u8*, bytes : u32) bool {
     local h : FILE = create(path)
     if (h == 0 || h == 0xFFFFFFFFFFFFFFFF) {
         return 0

@@ -15,7 +15,7 @@
 // Utilidades de bytes (little-endian)
 // ============================================================================
 
-global rt_zero(u8* dst, u32 n) void {
+global rt_zero(dst : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         dst[i] = 0
@@ -23,7 +23,7 @@ global rt_zero(u8* dst, u32 n) void {
     }
 }
 
-global rt_copy(u8* dst, u8* src, u32 n) void {
+global rt_copy(dst : u8*, src : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         dst[i] = src[i]
@@ -31,7 +31,7 @@ global rt_copy(u8* dst, u8* src, u32 n) void {
     }
 }
 
-global rt_is_zero(u8* a, u32 n) u1 {
+global rt_is_zero(a : u8*, n : u32) u1 {
     local i : u32 = 0
     local acc : u8 = 0
     while (i < n) {
@@ -41,7 +41,7 @@ global rt_is_zero(u8* a, u32 n) u1 {
     return acc == 0
 }
 
-global rt_cmp(u8* a, u8* b, u32 n) i32 {
+global rt_cmp(a : u8*, b : u8*, n : u32) i32 {
     local i : i32 = 0
     // loop from n-1 down to 0
     local idx : u32 = n
@@ -54,7 +54,7 @@ global rt_cmp(u8* a, u8* b, u32 n) i32 {
     return 0
 }
 
-global rt_add(u8* dst, u8* a, u8* b, u32 n) u32 {
+global rt_add(dst : u8*, a : u8*, b : u8*, n : u32) u32 {
     local i : u32 = 0
     local carry : u32 = 0
     while (i < n) {
@@ -66,7 +66,7 @@ global rt_add(u8* dst, u8* a, u8* b, u32 n) u32 {
     return carry
 }
 
-global rt_sub(u8* dst, u8* a, u8* b, u32 n) void {
+global rt_sub(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local i : u32 = 0
     local borrow : i32 = 0
     while (i < n) {
@@ -77,7 +77,7 @@ global rt_sub(u8* dst, u8* a, u8* b, u32 n) void {
     }
 }
 
-global rt_neg(u8* dst, u8* a, u32 n) void {
+global rt_neg(dst : u8*, a : u8*, n : u32) void {
     local i : u32 = 0
     local carry : u32 = 1
     while (i < n) {
@@ -88,15 +88,15 @@ global rt_neg(u8* dst, u8* a, u32 n) void {
     }
 }
 
-global rt_is_negative(u8* a, u32 n) u1 {
+global rt_is_negative(a : u8*, n : u32) u1 {
     return n != 0 && (a[n - 1] & 0x80) != 0
 }
 
-global rt_bit_get(u8* a, u32 index) u32 {
+global rt_bit_get(a : u8*, index : u32) u32 {
     return (a[index >> 3] >> (index & 7)) & 1
 }
 
-global rt_bit_set(u8* a, u32 index, u32 value) void {
+global rt_bit_set(a : u8*, index : u32, value : u32) void {
     local mask : u8 = 1 << (index & 7)
     if (value != 0) {
         a[index >> 3] = a[index >> 3] | mask
@@ -105,7 +105,7 @@ global rt_bit_set(u8* a, u32 index, u32 value) void {
     }
 }
 
-global rt_bit_len(u8* a, u32 n) u32 {
+global rt_bit_len(a : u8*, n : u32) u32 {
     local i : i32 = n - 1
     while (i >= 0) {
         if (a[i] != 0) {
@@ -123,7 +123,7 @@ global rt_bit_len(u8* a, u32 n) u32 {
 }
 
 // d = s << count; d pode ser o mesmo buffer que s
-global rt_shl(u8* dst, u8* src, u32 n, u32 count) void {
+global rt_shl(dst : u8*, src : u8*, n : u32, count : u32) void {
     if (count >= n * 8) {
         rt_zero(dst, n)
         return
@@ -148,7 +148,7 @@ global rt_shl(u8* dst, u8* src, u32 n, u32 count) void {
 }
 
 // d = s >> count, com os bits descartados sinalizados no retorno
-global rt_shr_sticky(u8* dst, u32 dn, u8* src, u32 sn, u64 count) u32 {
+global rt_shr_sticky(dst : u8*, dn : u32, src : u8*, sn : u32, count : u64) u32 {
     local total : u64 = sn * 8
     local sticky : u32 = 0
 
@@ -192,7 +192,7 @@ global rt_shr_sticky(u8* dst, u32 dn, u8* src, u32 sn, u64 count) u32 {
 }
 
 // d = a * b em 2n bytes
-global rt_mul_full(u8* dst, u8* a, u8* b, u32 n) void {
+global rt_mul_full(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_zero(dst, 2 * n)
 
     local i : u32 = 0
@@ -221,7 +221,7 @@ global rt_mul_full(u8* dst, u8* a, u8* b, u32 n) void {
 }
 
 // q = a / b e rem = a % b
-global rt_divmod(u8* q, u8* rem, u8* a, u32 aBits, u8* b, u32 bBytes) void {
+global rt_divmod(q : u8*, rem : u8*, a : u8*, aBits : u32, b : u8*, bBytes : u32) void {
     local rem_bytes : u32 = bBytes + 1
 
     rt_zero(q, (aBits + 7) / 8)
@@ -256,7 +256,7 @@ global rt_divmod(u8* q, u8* rem, u8* a, u32 aBits, u8* b, u32 bBytes) void {
     }
 }
 
-global rt_add_at(u8* x, u32 bytes, u32 index) void {
+global rt_add_at(x : u8*, bytes : u32, index : u32) void {
     local byte_index : u32 = index >> 3
     local add : u32 = 1 << (index & 7)
 
@@ -275,7 +275,7 @@ global rt_add_at(u8* x, u32 bytes, u32 index) void {
 // Helpers de inteiros largos
 // ============================================================================
 
-global rt_fill(u8* d, u32 n, u8 value) void {
+global rt_fill(d : u8*, n : u32, value : u8) void {
     local i : u32 = 0
     while (i < n) {
         d[i] = value
@@ -284,7 +284,7 @@ global rt_fill(u8* d, u32 n, u8 value) void {
 }
 
 // d = s >> count com extensao de sinal
-global rt_sar(u8* dst, u8* src, u32 n, u64 count) void {
+global rt_sar(dst : u8*, src : u8*, n : u32, count : u64) void {
     local sign : u8 = (n != 0 && (src[n - 1] & 0x80) != 0) ? 0xFF : 0x00
     local total : u64 = n * 8
 
@@ -315,7 +315,7 @@ global rt_sar(u8* dst, u8* src, u32 n, u64 count) void {
 }
 
 // d = a * b truncado a n bytes
-global rt_mul_trunc(u8* dst, u8* a, u8* b, u32 n) void {
+global rt_mul_trunc(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_zero(dst, n)
 
     local i : u32 = 0
@@ -335,7 +335,7 @@ global rt_mul_trunc(u8* dst, u8* a, u8* b, u32 n) void {
     }
 }
 
-global rt_wide_divmod(u8* q, u8* rem, u8* a, u8* b, u32 n) void {
+global rt_wide_divmod(q : u8*, rem : u8*, a : u8*, b : u8*, n : u32) void {
     if (rt_is_zero(b, n) != 0) {
         trap
     }
@@ -348,7 +348,7 @@ global rt_wide_divmod(u8* q, u8* rem, u8* a, u8* b, u32 n) void {
     }
 }
 
-global rt_wide_abs(u8* dst, u8* src, u32 n) void {
+global rt_wide_abs(dst : u8*, src : u8*, n : u32) void {
     rt_copy(dst, src, n)
     if (rt_is_negative(src, n) != 0) {
         rt_neg(dst, dst, n)
@@ -356,7 +356,7 @@ global rt_wide_abs(u8* dst, u8* src, u32 n) void {
 }
 
 // MIN / -1 nao cabe no tipo: trap explicito
-global rt_wide_overflow(u8* a, u8* b, u32 n) void {
+global rt_wide_overflow(a : u8*, b : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         if (b[i] != 0xFF) return
@@ -374,23 +374,23 @@ global rt_wide_overflow(u8* a, u8* b, u32 n) void {
     trap
 }
 
-global __emux_wcmp(u8* a, u8* b, u32 bytes, u32 sign) i32 {
+global __emux_wcmp(a : u8*, b : u8*, bytes : u32, sign : u32) i32 {
     return rt_cmp(a, b, bytes)
 }
 
-global __emux_wcopy(u8* dst, u8* src, u32 n) void {
+global __emux_wcopy(dst : u8*, src : u8*, n : u32) void {
     rt_copy(dst, src, n)
 }
 
-global __emux_wadd(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wadd(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_add(dst, a, b, n)
 }
 
-global __emux_wsub(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wsub(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_sub(dst, a, b, n)
 }
 
-global __emux_wand(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wand(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         dst[i] = a[i] & b[i]
@@ -398,7 +398,7 @@ global __emux_wand(u8* dst, u8* a, u8* b, u32 n) void {
     }
 }
 
-global __emux_wor(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wor(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         dst[i] = a[i] | b[i]
@@ -406,7 +406,7 @@ global __emux_wor(u8* dst, u8* a, u8* b, u32 n) void {
     }
 }
 
-global __emux_wxor(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wxor(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         dst[i] = a[i] ^ b[i]
@@ -414,11 +414,11 @@ global __emux_wxor(u8* dst, u8* a, u8* b, u32 n) void {
     }
 }
 
-global __emux_wneg(u8* dst, u8* a, u32 n) void {
+global __emux_wneg(dst : u8*, a : u8*, n : u32) void {
     rt_neg(dst, a, n)
 }
 
-global __emux_wnot(u8* dst, u8* a, u32 n) void {
+global __emux_wnot(dst : u8*, a : u8*, n : u32) void {
     local i : u32 = 0
     while (i < n) {
         dst[i] = ~a[i]
@@ -426,31 +426,31 @@ global __emux_wnot(u8* dst, u8* a, u32 n) void {
     }
 }
 
-global __emux_wshl(u8* dst, u8* a, u32 count, u32 n) void {
+global __emux_wshl(dst : u8*, a : u8*, count : u32, n : u32) void {
     rt_shl(dst, a, n, count)
 }
 
-global __emux_wshr(u8* dst, u8* a, u32 count, u32 n) void {
+global __emux_wshr(dst : u8*, a : u8*, count : u32, n : u32) void {
     rt_shr_sticky(dst, n, a, n, count)
 }
 
-global __emux_wsar(u8* dst, u8* a, u32 count, u32 n) void {
+global __emux_wsar(dst : u8*, a : u8*, count : u32, n : u32) void {
     rt_sar(dst, a, n, count)
 }
 
-global __emux_wmul(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wmul(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_mul_trunc(dst, a, b, n)
 }
 
-global __emux_wudiv(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wudiv(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_wide_divmod(dst, 0, a, b, n)
 }
 
-global __emux_wurem(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wurem(dst : u8*, a : u8*, b : u8*, n : u32) void {
     rt_wide_divmod(dst, dst, a, b, n)
 }
 
-global __emux_wsdiv(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wsdiv(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local size : u32 = n != 0 ? n : 1
 
     rt_wide_overflow(a, b, n)
@@ -467,7 +467,7 @@ global __emux_wsdiv(u8* dst, u8* a, u8* b, u32 n) void {
     }
 }
 
-global __emux_wsrem(u8* dst, u8* a, u8* b, u32 n) void {
+global __emux_wsrem(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local size : u32 = n != 0 ? n : 1
 
     rt_wide_overflow(a, b, n)
@@ -491,33 +491,33 @@ global __emux_wsrem(u8* dst, u8* a, u8* b, u32 n) void {
 // rt_fmt is passed as packed spec: bits | (exponent_bits << 20)
 // We decode it inline
 
-global rt_make_fmt_exponent_bits(u64 spec) u32 {
+global rt_make_fmt_exponent_bits(spec : u64) u32 {
     return (spec >> 20) & 0x3F
 }
 
-global rt_make_fmt_precision(u64 spec) u32 {
+global rt_make_fmt_precision(spec : u64) u32 {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     return bits - exp_bits
 }
 
-global rt_make_fmt_bytes(u64 spec) u32 {
+global rt_make_fmt_bytes(spec : u64) u32 {
     local bits : u32 = spec & 0xFFFFF
     return bits / 8
 }
 
-global rt_make_fmt_bias(u64 spec) u32 {
+global rt_make_fmt_bias(spec : u64) u32 {
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     return (1 << (exp_bits - 1)) - 1
 }
 
-global rt_make_fmt_exponent_max(u64 spec) u64 {
+global rt_make_fmt_exponent_max(spec : u64) u64 {
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     return (1 << exp_bits) - 1
 }
 
 // decode float - returns class (0=finite, 1=zero, 2=inf, 3=nan)
-global rt_f_decode(u8* a, u64 spec, u32* sign, i64* exponent, u8* significand, u32 significand_bytes) u32 {
+global rt_f_decode(a : u8*, spec : u64, sign : u32*, exponent : i64*, significand : u8*, significand_bytes : u32) u32 {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -559,14 +559,14 @@ global rt_f_decode(u8* a, u64 spec, u32* sign, i64* exponent, u8* significand, u
     return 0
 }
 
-global rt_f_write_zero(u8* dst, u64 spec, u32 sign) void {
+global rt_f_write_zero(dst : u8*, spec : u64, sign : u32) void {
     local bits : u32 = spec & 0xFFFFF
     local bytes : u32 = bits / 8
     rt_zero(dst, bytes)
     rt_bit_set(dst, bits - 1, sign)
 }
 
-global rt_f_write_inf(u8* dst, u64 spec, u32 sign) void {
+global rt_f_write_inf(dst : u8*, spec : u64, sign : u32) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -580,7 +580,7 @@ global rt_f_write_inf(u8* dst, u64 spec, u32 sign) void {
     }
 }
 
-global rt_f_write_nan(u8* dst, u64 spec) void {
+global rt_f_write_nan(dst : u8*, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -595,7 +595,7 @@ global rt_f_write_nan(u8* dst, u64 spec) void {
 }
 
 // Finalize normalized float value
-global rt_f_finalize(u8* dst, u64 spec, u8* x, u32 width, i64 base, u32 sticky, i32 tail, u32 sign, u8* scratch) void {
+global rt_f_finalize(dst : u8*, spec : u64, x : u8*, width : u32, base : i64, sticky : u32, tail : i32, sign : u32, scratch : u8*) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -680,7 +680,7 @@ global rt_f_finalize(u8* dst, u64 spec, u8* x, u32 width, i64 base, u32 sticky, 
 }
 
 // Float add/sub
-global rt_f_addsub(u8* dst, u8* a, u8* b, u64 spec, i32 subtract) void {
+global rt_f_addsub(dst : u8*, a : u8*, b : u8*, spec : u64, subtract : i32) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -773,7 +773,7 @@ global rt_f_addsub(u8* dst, u8* a, u8* b, u64 spec, i32 subtract) void {
 }
 
 // Float multiply
-global rt_f_mul(u8* dst, u8* a, u8* b, u64 spec) void {
+global rt_f_mul(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -832,7 +832,7 @@ global rt_f_mul(u8* dst, u8* a, u8* b, u64 spec) void {
 }
 
 // Float divide
-global rt_f_div(u8* dst, u8* a, u8* b, u64 spec) void {
+global rt_f_div(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -923,7 +923,7 @@ global rt_f_div(u8* dst, u8* a, u8* b, u64 spec) void {
 }
 
 // Float convert
-global rt_f_convert(u8* dst, u8* src, u64 dst_spec, u64 src_spec) void {
+global rt_f_convert(dst : u8*, src : u8*, dst_spec : u64, src_spec : u64) void {
     local bits_dst : u32 = dst_spec & 0xFFFFF
     local exp_bits_dst : u32 = rt_make_fmt_exponent_bits(dst_spec)
     local precision_dst : u32 = bits_dst - exp_bits_dst
@@ -983,7 +983,7 @@ global rt_f_convert(u8* dst, u8* src, u64 dst_spec, u64 src_spec) void {
 }
 
 // Float from int
-global rt_f_from_int(u8* dst, u8* src, u32 src_bytes, u32 src_signed, u64 spec) void {
+global rt_f_from_int(dst : u8*, src : u8*, src_bytes : u32, src_signed : u32, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -1025,7 +1025,7 @@ global rt_f_from_int(u8* dst, u8* src, u32 src_bytes, u32 src_signed, u64 spec) 
 }
 
 // Float to int
-global rt_f_to_int(u8* dst, u32 dst_bytes, u8* src, u64 spec) void {
+global rt_f_to_int(dst : u8*, dst_bytes : u32, src : u8*, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -1053,7 +1053,7 @@ global rt_f_to_int(u8* dst, u32 dst_bytes, u8* src, u64 spec) void {
 }
 
 // Magnitude of scaled value
-global rt_scaled_magnitude(u8* dst, u32 dst_bytes, u8* sig, u32 sig_bytes, i64 shift) void {
+global rt_scaled_magnitude(dst : u8*, dst_bytes : u32, sig : u8*, sig_bytes : u32, shift : i64) void {
     rt_zero(dst, dst_bytes)
 
     if (shift >= 0) {
@@ -1075,7 +1075,7 @@ global rt_scaled_magnitude(u8* dst, u32 dst_bytes, u8* sig, u32 sig_bytes, i64 s
 }
 
 // Float from fixed
-global rt_f_from_fixed(u8* dst, u8* src, u32 src_bytes, u32 scale, u64 spec) void {
+global rt_f_from_fixed(dst : u8*, src : u8*, src_bytes : u32, scale : u32, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -1118,7 +1118,7 @@ global rt_f_from_fixed(u8* dst, u8* src, u32 src_bytes, u32 scale, u64 spec) voi
 }
 
 // Float to fixed
-global rt_f_to_fixed(u8* dst, u32 dst_bytes, u32 scale, u8* src, u64 spec) void {
+global rt_f_to_fixed(dst : u8*, dst_bytes : u32, scale : u32, src : u8*, spec : u64) void {
     local bits : u32 = spec & 0xFFFFF
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
@@ -1149,7 +1149,7 @@ global rt_f_to_fixed(u8* dst, u32 dst_bytes, u32 scale, u8* src, u64 spec) void 
 // Fixed point
 // ============================================================================
 
-global __emux_q_rescale(u8* dst, u8* src, u64 packed, i32 shift) void {
+global __emux_q_rescale(dst : u8*, src : u8*, packed : u64, shift : i32) void {
     local dst_bytes : u32 = packed & 0xFFFF
     local src_bytes : u32 = (packed >> 16) & 0xFFFF
     local src_signed : u32 = (packed >> 32) & 1
@@ -1187,7 +1187,7 @@ global __emux_q_rescale(u8* dst, u8* src, u64 packed, i32 shift) void {
     }
 }
 
-global __emux_q_mul(u8* dst, u8* a, u8* b, u64 packed) void {
+global __emux_q_mul(dst : u8*, a : u8*, b : u8*, packed : u64) void {
     local bytes : u32 = packed & 0xFFFF
     local scale : u32 = (packed >> 32) & 0xFFFF
 
@@ -1214,7 +1214,7 @@ global __emux_q_mul(u8* dst, u8* a, u8* b, u64 packed) void {
     rt_copy(dst, result, bytes)
 }
 
-global __emux_q_div(u8* dst, u8* a, u8* b, u64 packed) void {
+global __emux_q_div(dst : u8*, a : u8*, b : u8*, packed : u64) void {
     local bytes : u32 = packed & 0xFFFF
     local scale : u32 = (packed >> 32) & 0xFFFF
 
@@ -1268,38 +1268,38 @@ global __emux_q_div(u8* dst, u8* a, u8* b, u64 packed) void {
 // Float entry points (called by NASM)
 // ============================================================================
 
-global __emux_f_add(u8* dst, u8* a, u8* b, u64 spec) void {
+global __emux_f_add(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     rt_f_addsub(dst, a, b, spec, 0)
 }
 
-global __emux_f_sub(u8* dst, u8* a, u8* b, u64 spec) void {
+global __emux_f_sub(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     rt_f_addsub(dst, a, b, spec, 1)
 }
 
-global __emux_f_mul(u8* dst, u8* a, u8* b, u64 spec) void {
+global __emux_f_mul(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     rt_f_mul(dst, a, b, spec)
 }
 
-global __emux_f_div(u8* dst, u8* a, u8* b, u64 spec) void {
+global __emux_f_div(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     rt_f_div(dst, a, b, spec)
 }
 
-global __emux_f_from_int(u8* dst, u8* src, u64 packed, u64 spec) void {
+global __emux_f_from_int(dst : u8*, src : u8*, packed : u64, spec : u64) void {
     rt_f_from_int(dst, src, packed & 0xFFFF, (packed >> 16) & 1, spec)
 }
 
-global __emux_f_to_int(u8* dst, u32 dst_bytes, u8* src, u64 spec) void {
+global __emux_f_to_int(dst : u8*, dst_bytes : u32, src : u8*, spec : u64) void {
     rt_f_to_int(dst, dst_bytes, src, spec)
 }
 
-global __emux_f_convert(u8* dst, u8* src, u64 dst_spec, u64 src_spec) void {
+global __emux_f_convert(dst : u8*, src : u8*, dst_spec : u64, src_spec : u64) void {
     rt_f_convert(dst, src, dst_spec, src_spec)
 }
 
-global __emux_f_from_fixed(u8* dst, u8* src, u64 packed, u64 spec) void {
+global __emux_f_from_fixed(dst : u8*, src : u8*, packed : u64, spec : u64) void {
     rt_f_from_fixed(dst, src, packed & 0xFFFF, (packed >> 16) & 0xFFFF, spec)
 }
 
-global __emux_f_to_fixed(u8* dst, u8* src, u64 packed, u64 spec) void {
+global __emux_f_to_fixed(dst : u8*, src : u8*, packed : u64, spec : u64) void {
     rt_f_to_fixed(dst, packed & 0xFFFF, (packed >> 16) & 0xFFFF, src, spec)
 }

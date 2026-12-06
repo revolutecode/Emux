@@ -1,5 +1,5 @@
 [Main]
 
-global Add(i32 a, i32 b) i32 {
+global Add(a : i32, b : i32) i32 {
     return a + b
 }

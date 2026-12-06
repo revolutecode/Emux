@@ -1,5 +1,5 @@
 [Main]
 
-global Double(i32 value) i32 {
+global Double(value : i32) i32 {
     return value + value
 }

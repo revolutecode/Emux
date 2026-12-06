@@ -22,7 +22,7 @@ global Start() i32 {
 // case: fixed_param (exit 42)
 [Case_fixed_param]
 
-global Scale(q32.16 v) q32.16 {
+global Scale(v : q32.16) q32.16 {
     return v * 2
 }
 

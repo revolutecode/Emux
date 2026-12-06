@@ -27,7 +27,7 @@ global Start() i64 {
 // case: bigint_arg_error
 [Case_bigint_arg_error]
 
-global Take(u8 value) u8 {
+global Take(value : u8) u8 {
     return value
 }
 
@@ -37,7 +37,7 @@ global Start() i32 {
 
 // case: wide_param_error
 [Case_wide_param_error]
-global F(u128 v) i32 {
+global F(v : u128) i32 {
     return 0
 }
 
@@ -75,7 +75,7 @@ global Start() i32 {
 [Case_float_param_error]
 
 [[dllimport("kernel32")]]
-global Native(f32 v) i32
+global Native(v : f32) i32
 
 global Start() i32 {
     return Native(1)
@@ -152,7 +152,7 @@ using Offset = u32
 
 global offset : Offset
 
-global Bump(Counter value) Counter {
+global Bump(value : Counter) Counter {
     return value
 }
 
@@ -164,7 +164,7 @@ global Start() i32 {
 // case: bool_literal_error
 [Case_bool_literal_error]
 
-global Take(bool flag) i32 {
+global Take(flag : bool) i32 {
     return 0
 }
 
@@ -268,7 +268,7 @@ global Start() i32 {
 // case: local_noframe_error
 [Case_local_noframe_error]
 
-[[noframe]] global Add(i32 a, i32 b) i32 {
+[[noframe]] global Add(a : i32, b : i32) i32 {
     local r : i32 = a + b
     return r
 }
@@ -314,7 +314,7 @@ global Start() i32 {
 // case: frame_noframe_conflict_error
 [Case_frame_noframe_conflict_error]
 
-[[frame]] [[noframe]] global Stable(i32 a) i32 {
+[[frame]] [[noframe]] global Stable(a : i32) i32 {
     return a
 }
 

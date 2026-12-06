@@ -1265,7 +1265,7 @@ void Parser::ParseFunction(
     // Parse parâmetros
     while (!Check(TokenType::RightParen) && !IsAtEnd())
     {
-        // Atributos do parâmetro: func f([[restrict]] Tipo valor)
+        // Atributos do parâmetro: func f([[restrict]] valor : Tipo)
         AttrList paramAttrs;
         while (Check(TokenType::LeftBracket) && Peek(1).Type == TokenType::LeftBracket)
         {
@@ -1274,6 +1274,30 @@ void Parser::ParseFunction(
             paramAttrs = m_Pending.Build();
             m_Pending.Clear();
         }
+
+        // Nome do parâmetro (primeiro; o tipo vem depois de ':')
+        if (!Check(TokenType::Identifier))
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected parameter name"
+            );
+            Advance();
+            Synchronize();
+            return;
+        }
+        Token paramName = Current();
+        Advance(); // Consome o nome do parâmetro
+        SkipNewLines();
+
+        // Separador entre nome e tipo.
+        if (!Consume(TokenType::Colon, "Expected ':' after parameter name."))
+        {
+            Synchronize();
+            return;
+        }
+        SkipNewLines();
 
         // Tipo do parâmetro
         auto paramTypeOpt = ParseTypeToken("Expected parameter type");
@@ -1285,22 +1309,7 @@ void Parser::ParseFunction(
         }
 
         Token paramType = *paramTypeOpt;
-        
-        // Nome do parâmetro
-        if (!Check(TokenType::Identifier))
-        {
-            m_Context.Diagnostics.Add(
-                DiagnosticLevel::Error,
-                Current().Location,
-                "Expected parameter name"
-            );
-            Advance(),
-            Synchronize();
-            return;
-        }
-        Token paramName = Current();
-        Advance(); // Consome Parameter Name
-        
+
         // Adiciona ao vetor de parâmetros
         funcNode->Parameters.emplace_back(paramType, paramName, paramAttrs);
         

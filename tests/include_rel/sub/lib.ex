@@ -2,6 +2,6 @@
 
 [Main]
 
-global Twice(i32 value) i32 {
+global Twice(value : i32) i32 {
     return Add(value, value)
 }

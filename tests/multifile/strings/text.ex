@@ -4,6 +4,6 @@ global Initial() u8* {
     return "Z"
 }
 
-global First(u8* data) u8 {
+global First(data : u8*) u8 {
     return *data
 }

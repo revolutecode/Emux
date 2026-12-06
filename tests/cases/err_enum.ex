@@ -8,7 +8,7 @@ enum Case_enum_restrict_error_Color : u8 {
   Green
 }
 
-global Use(Counter value) u8 {
+global Use(value : Counter) u8 {
   return static_cast<u8>(value)
 }
 

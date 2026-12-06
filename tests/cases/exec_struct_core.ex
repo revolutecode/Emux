@@ -111,7 +111,7 @@ struct Pair {
     b : u16
 }
 
-global Sum(Pair p) i32 {
+global Sum(p : Pair) i32 {
     return p.a + p.b
 }
 
@@ -136,7 +136,7 @@ struct Pair {
     b : u16
 }
 
-global Mutate(Pair p) i32 {
+global Mutate(p : Pair) i32 {
     p.a = 99
     return p.a
 }
@@ -156,7 +156,7 @@ struct Rec {
     b : u32
 }
 
-global GetB(Rec r) i32 {
+global GetB(r : Rec) i32 {
     return r.b / 256
 }
 
@@ -225,7 +225,7 @@ struct Derived : Base {
     z : u8
 }
 
-global ReadBase(Base b) i32 {
+global ReadBase(b : Base) i32 {
     return b.x + b.y
 }
 
@@ -291,7 +291,7 @@ struct Derived : Base {
 }
 
 // Funcao sobre Base -- nao [[inline]] (replacement function nunca inline)
-global SumBase(Base b) i32 {
+global SumBase(b : Base) i32 {
     return b.x + b.y
 }
 
@@ -325,7 +325,7 @@ struct Derived : Base {
     z : u8
 }
 
-global SumBasePtr(Base* p) i32 {
+global SumBasePtr(p : Base*) i32 {
     return p.x + p.y
 }
 
@@ -349,7 +349,7 @@ global Start() i32 {
 [[packed]] struct Pair { a : u16, b : u16 }
 
 // [[restrict]] exige a identidade nominal exata: o argumento e do mesmo tipo.
-global Sum([[restrict]] Pair p) i32 {
+global Sum([[restrict]] p : Pair) i32 {
     return p.a + p.b
 }
 
@@ -391,7 +391,7 @@ global Start() i32 {
 
 // Sem [[restrict]], o parametro aceita uma struct estruturalmente equivalente
 // ([[unrestrict]] de qualquer dos lados), tal como na copia por bloco.
-global Take(A a) i32 {
+global Take(a : A) i32 {
     return a.x + a.y
 }
 

@@ -1,5 +1,5 @@
 [Main]
 
-global MathSquare(i32 x) i32 {
+global MathSquare(x : i32) i32 {
     return x * x
 }

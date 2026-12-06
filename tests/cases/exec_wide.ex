@@ -37,7 +37,7 @@ global Start() i64 {
 
 global r : i64
 
-global AddShift(i64 a, i64 b) i64 {
+global AddShift(a : i64, b : i64) i64 {
     return (a + b) * 2
 }
 

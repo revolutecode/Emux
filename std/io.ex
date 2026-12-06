@@ -14,49 +14,49 @@ import windows
 [[const]] global Newline : B3 = "\r\n"
 
 // Escreve uma string terminada em NUL no stdout.
-global print(u8* text) i32 {
+global print(text : u8*) i32 {
     return windows::console_out(text, windows::lstrlenA(text))
 }
 
 // Escreve a string e termina a linha.
-global println(u8* text) i32 {
+global println(text : u8*) i32 {
     windows::console_out(text, windows::lstrlenA(text))
     return windows::console_out(Newline, 2)
 }
 
 // Escreve uma string terminada em NUL no stderr.
-global eprint(u8* text) i32 {
+global eprint(text : u8*) i32 {
     return windows::console_err(text, windows::lstrlenA(text))
 }
 
-global eprintln(u8* text) i32 {
+global eprintln(text : u8*) i32 {
     windows::console_err(text, windows::lstrlenA(text))
     return windows::console_err(Newline, 2)
 }
 
 // Bytes crus, sem contar com o NUL.
-global console_write(u8* text, u32 length) i32 {
+global console_write(text : u8*, length : u32) i32 {
     return windows::console_out(text, length)
 }
 
 // Le ate 'capacity' bytes do stdin para o buffer fornecido.
-global console_read(LPVOID buffer, u32 capacity) i32 {
+global console_read(buffer : LPVOID, capacity : u32) i32 {
     return windows::console_in(buffer, capacity)
 }
 
 // Escreve bytes crus no stderr.
-global console_write_err(u8* text, u32 length) i32 {
+global console_write_err(text : u8*, length : u32) i32 {
     return windows::console_err(text, length)
 }
 
 // Escreve um unico caractere no stdout
-global print_char(u8 c) void {
+global print_char(c : u8) void {
     local ch : u8 = c
     console_write(&ch, 1)
 }
 
 // Escreve um inteiro decimal no stdout
-global print_int(i64 val) void {
+global print_int(val : i64) void {
     if (val == 0) {
         print_char(48) // '0'
     } else {
@@ -85,13 +85,13 @@ global print_int(i64 val) void {
 }
 
 // Escreve um inteiro decimal no stdout e salta de linha
-global println_int(i64 val) void {
+global println_int(val : i64) void {
     print_int(val)
     windows::console_out(Newline, 2)
 }
 
 // Escreve um inteiro em formato hexadecimal (ex: 0x2A)
-global print_hex(u64 val) void {
+global print_hex(val : u64) void {
     print("0x")
     if (val == 0) {
         print_char(48) // '0'
@@ -119,7 +119,7 @@ global print_hex(u64 val) void {
 }
 
 // Escreve um hexadecimal e salta de linha
-global println_hex(u64 val) void {
+global println_hex(val : u64) void {
     print_hex(val)
     windows::console_out(Newline, 2)
 }

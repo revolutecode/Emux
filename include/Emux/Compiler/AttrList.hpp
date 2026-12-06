@@ -70,9 +70,11 @@ struct AttrValue
 
     Kind ValKind = Kind::None;
     std::string Raw;
-    std::int64_t IntVal = 0;
-    double FloatVal = 0.0;
-    bool BoolVal = false;
+    union {
+        std::int64_t IntVal = 0;
+        double FloatVal;
+        bool BoolVal;
+    };
 };
 
 // Lista imutavel de atributos apos construcao pelo AttrListBuilder / AttrParser.

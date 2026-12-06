@@ -4,7 +4,7 @@
 global value : i32
 global slot : i32*
 
-global Store(i32* target, i32 amount) void {
+global Store(target : i32*, amount : i32) void {
     *target = amount
 }
 
@@ -107,11 +107,11 @@ global Start() i32 {
 
 global temp : i32
 
-global Store(i32* target, i32 amount) void {
+global Store(target : i32*, amount : i32) void {
     *target = amount
 }
 
-global Double(i32 value) i32 {
+global Double(value : i32) i32 {
     Store(&value, value + value)
     return value
 }

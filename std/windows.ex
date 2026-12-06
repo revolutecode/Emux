@@ -17,19 +17,19 @@
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global GetStdHandle(u32 which) HANDLE
+global GetStdHandle(which : u32) HANDLE
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global ReadFile(HANDLE file, LPVOID buffer, DWORD length, LPDWORD read, LPVOID overlapped) BOOL
+global ReadFile(file : HANDLE, buffer : LPVOID, length : DWORD, read : LPDWORD, overlapped : LPVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global WriteFile(HANDLE file, LPCVOID buffer, DWORD length, LPDWORD written, LPVOID overlapped) BOOL
+global WriteFile(file : HANDLE, buffer : LPCVOID, length : DWORD, written : LPDWORD, overlapped : LPVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global Sleep(DWORD milliseconds) void
+global Sleep(milliseconds : DWORD) void
 
 [[dllimport("kernel32")]]
 [[stdcall]]
@@ -45,67 +45,67 @@ global GetCommandLineA() LPCVOID
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global lstrlenA(LPCVOID text) i32
+global lstrlenA(text : LPCVOID) i32
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global CreateFileA(LPCVOID path, DWORD access, DWORD share, LPVOID security, DWORD creation, DWORD flags, HANDLE template) HANDLE
+global CreateFileA(path : LPCVOID, access : DWORD, share : DWORD, security : LPVOID, creation : DWORD, flags : DWORD, template : HANDLE) HANDLE
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global CloseHandle(HANDLE handle) BOOL
+global CloseHandle(handle : HANDLE) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global FlushFileBuffers(HANDLE file) BOOL
+global FlushFileBuffers(file : HANDLE) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global SetFilePointer(HANDLE file, u32 distance, LPVOID high, u32 method) DWORD
+global SetFilePointer(file : HANDLE, distance : u32, high : LPVOID, method : u32) DWORD
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global GetFileSize(HANDLE file, LPVOID high) DWORD
+global GetFileSize(file : HANDLE, high : LPVOID) DWORD
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global SetEndOfFile(HANDLE file) BOOL
+global SetEndOfFile(file : HANDLE) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global DeleteFileA(LPCVOID path) BOOL
+global DeleteFileA(path : LPCVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global MoveFileA(LPCVOID from, LPCVOID to) BOOL
+global MoveFileA(from : LPCVOID, to : LPCVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global CopyFileA(LPCVOID from, LPCVOID to, BOOL failIfExists) BOOL
+global CopyFileA(from : LPCVOID, to : LPCVOID, failIfExists : BOOL) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global GetFileAttributesA(LPCVOID path) DWORD
+global GetFileAttributesA(path : LPCVOID) DWORD
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global SetFileAttributesA(LPCVOID path, DWORD attributes) BOOL
+global SetFileAttributesA(path : LPCVOID, attributes : DWORD) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global CreateDirectoryA(LPCVOID path, LPVOID security) BOOL
+global CreateDirectoryA(path : LPCVOID, security : LPVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global RemoveDirectoryA(LPCVOID path) BOOL
+global RemoveDirectoryA(path : LPCVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global ReadConsoleA(HANDLE input, LPVOID buffer, DWORD length, LPDWORD read, LPVOID reserved) BOOL
+global ReadConsoleA(input : HANDLE, buffer : LPVOID, length : DWORD, read : LPDWORD, reserved : LPVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global WriteConsoleA(HANDLE output, LPCVOID buffer, DWORD length, LPDWORD written, LPVOID reserved) BOOL
+global WriteConsoleA(output : HANDLE, buffer : LPCVOID, length : DWORD, written : LPDWORD, reserved : LPVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
@@ -113,42 +113,42 @@ global GetProcessHeap() HANDLE
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global HeapAlloc(HANDLE heap, DWORD flags, usize bytes) LPVOID
+global HeapAlloc(heap : HANDLE, flags : DWORD, bytes : usize) LPVOID
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global HeapFree(HANDLE heap, DWORD flags, LPVOID mem) BOOL
+global HeapFree(heap : HANDLE, flags : DWORD, mem : LPVOID) BOOL
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global ExitProcess(u32 exitCode) void
+global ExitProcess(exitCode : u32) void
 
 // Wrappers de baixo nivel. Nao ha variaveis locais: cada wrapper encadeia
 // chamadas numa unica expressao.
 
-global newfile(LPCVOID path) HANDLE {
+global newfile(path : LPCVOID) HANDLE {
     return CreateFileA(path, 0x80000000, 0, 0, 1, 0x80, 0)
 }
 
-global write(HANDLE file, LPCVOID buffer, DWORD length) BOOL {
+global write(file : HANDLE, buffer : LPCVOID, length : DWORD) BOOL {
     local dummy : u32 = 0
     return WriteFile(file, buffer, length, &dummy, 0)
 }
 
-global read(HANDLE file, LPVOID buffer, DWORD length) BOOL {
+global read(file : HANDLE, buffer : LPVOID, length : DWORD) BOOL {
     local dummy : u32 = 0
     return ReadFile(file, buffer, length, &dummy, 0)
 }
 
-global console_out(LPCVOID buffer, DWORD length) BOOL {
+global console_out(buffer : LPCVOID, length : DWORD) BOOL {
     return write(GetStdHandle(-11), buffer, length)
 }
 
-global console_err(LPCVOID buffer, DWORD length) BOOL {
+global console_err(buffer : LPCVOID, length : DWORD) BOOL {
     return write(GetStdHandle(-12), buffer, length)
 }
 
-global console_in(LPVOID buffer, DWORD length) BOOL {
+global console_in(buffer : LPVOID, length : DWORD) BOOL {
     return read(GetStdHandle(-10), buffer, length)
 }
 

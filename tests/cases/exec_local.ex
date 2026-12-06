@@ -34,7 +34,7 @@ global Start() i32 {
 // case: local_buffer_arg (exit 215)
 [Case_local_buffer_arg]
 
-global Third(u8* p) u8 {
+global Third(p : u8*) u8 {
     return p[2]
 }
 
@@ -76,13 +76,13 @@ global Start() i32 {
 // case: local_frame_attrs (exit 42)
 [Case_local_frame_attrs]
 
-[[frame]] global Stable(i32 a, i32 b) i32 {
+[[frame]] global Stable(a : i32, b : i32) i32 {
     local r : i32 = a * b
     local p : i32* = &r
     return *p
 }
 
-[[noframe]] global Sum(i32 a, i32 b) i32 {
+[[noframe]] global Sum(a : i32, b : i32) i32 {
     return a + b
 }
 
@@ -95,7 +95,7 @@ global Start() i32 {
 // case: local_init_expr (exit 42)
 [Case_local_init_expr]
 
-global Add(i32 a, i32 b) i32 {
+global Add(a : i32, b : i32) i32 {
     return a + b
 }
 
@@ -120,7 +120,7 @@ global Start() i32 {
 // case: local_recursion (exit 120)
 [Case_local_recursion]
 
-global Fact(i32 n) i32 {
+global Fact(n : i32) i32 {
     local r : i32 = 1
     if (n > 1) {
         local sub : i32 = Fact(n - 1)

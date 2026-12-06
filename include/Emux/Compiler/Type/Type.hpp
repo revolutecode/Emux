@@ -17,6 +17,7 @@ enum class TypeKind
     Float,
     // Ponto fixo q<bits>.<scale>: inteiro escalado por 2^scale.
     Fixed,
+    Array,
     Buffer,
     Pointer,
     // Nome nominal (using): a representacao e a do subtipo, mas o tipo e
@@ -29,18 +30,17 @@ struct Type
     TypeKind Kind = TypeKind::Invalid;
     std::uint32_t Bits = 0;
     // Bits fracionarios de um tipo de ponto fixo (0 nos restantes).
-    std::uint32_t Scale = 0;
+    union {
+        std::uint32_t Scale = 0;
+        std::uint32_t ElementCount;
+    };
     // Subtipo de um ponteiro (pointee) ou tipo base de um using.
     std::shared_ptr<Type> SubType = nullptr;
-    // Tipo de elemento quando Buffer e um array tipado (T[N]); nulo para
-    // blocos cru bN/BN (memoria bruta, elemento u8).
-    std::shared_ptr<Type> ElementType = nullptr;
     // Numero de elementos quando Buffer e um array tipado; 0 para blocos cru.
-    std::uint32_t ElementCount = 0;
-    // Nome do parametro de tipo quando este Type representa um parametro de
-    // template (ex: 'T' em 'func Foo[T](x: T) T'). Vazio em tipos concretos.
-    std::string TemplateParamName;
-    // Nome canonico do using (ex: "main::byte"); vazio em tipos anonimos.
+    
+    // Nome canonico do using (ex: "main::byte") ou nome do parametro de
+    // template (ex: "T" em 'func Foo[T](x: T) T'). Vazio em tipos anonimos
+    // e em tipos concretos que nao sao using nem template param.
     std::string Name;
 
     Type() = default;
@@ -91,30 +91,31 @@ struct Type
     static Type MakeArray(const Type& element, std::uint32_t count)
     {
         const std::uint32_t elementBits = element.GetByteSize() * 8;
-        Type t(TypeKind::Buffer, elementBits * count);
-        t.ElementType = std::make_shared<Type>(element);
+        Type t(TypeKind::Array, elementBits * count);
+        t.SubType = std::make_shared<Type>(element);
         t.ElementCount = count;
         return t;
     }
 
-    static bool IsArrayBuffer(const Type& t)
-    {
-        return t.IsBuffer() && t.ElementType != nullptr;
-    }
-
     // Tipo de template ainda nao substituido (ex.: 'T' em 'Foo<T>').
-    // Vive como Buffer de 0 bits com TemplateParamName preenchido; desaparece
-    // da arvore final assim que a funcao e instanciada.
+    // E um Nominal com Nome preenchido e SubType = Invalid (aponta para tipo
+    // invalido): desaparece da arvore final assim que a funcao e instanciada
+    // e o nome e substituido pelo tipo concreto em tempo de compilação.
     static Type MakeTemplateParam(std::string_view name)
     {
-        Type t(TypeKind::Buffer, 0);
-        t.TemplateParamName = std::string(name);
+        Type t(TypeKind::Nominal, 0);
+        t.Name = std::string(name);
+        t.SubType = std::make_shared<Type>(Type::MakeInvalid());
         return t;
     }
 
     bool IsTemplateParam() const
     {
-        return !TemplateParamName.empty();
+        // Um nominal com nome e subtipo invalido e um parametro de template
+        // ainda nao resolvido em tempo de compilacao. Nunca usamos nullptr
+        // para SubType: usamos TypeKind::Invalid para evitar ponteiros nulos.
+        return Kind == TypeKind::Nominal && !Name.empty() &&
+            SubType && SubType->Kind == TypeKind::Invalid;
     }
 
     // Texto unico para o sufixo de simbolos de funcoes genericas. Codifica a
@@ -137,14 +138,12 @@ struct Type
             case TypeKind::Fixed:
                 return "q" + std::to_string(Bits) + "s" + std::to_string(Scale);
             case TypeKind::Buffer:
-                if (ElementType)
-                {
-                    return "a" + std::to_string(ElementCount) + "_" +
-                        ElementType->Mangle();
-                }
                 return "b" + std::to_string(Bits);
+            case TypeKind::Array:
+                return "a" + std::to_string(ElementCount) + "_" +
+                    (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
             case TypeKind::Pointer:
-                return "p" + (SubType ? SubType->Mangle() : std::string("v"));
+                return "p" + (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
             case TypeKind::Nominal:
             {
                 std::string escaped;
@@ -198,11 +197,9 @@ struct Type
             return MakePointer(SubType->Representation(), Bits);
         }
 
-        if (Kind == TypeKind::Buffer && ElementType)
+        if (Kind == TypeKind::Array)
         {
-            Type t = *this;
-            t.ElementType = std::make_shared<Type>(ElementType->Representation());
-            return t;
+            return MakeArray(SubType->Representation(), ElementCount);
         }
 
         return *this;
@@ -218,7 +215,8 @@ struct Type
     std::shared_ptr<Type> Pointee() const
     {
         const Type* type = this;
-        while (type->Kind == TypeKind::Nominal && type->SubType)
+        while (type->Kind == TypeKind::Nominal && type->SubType &&
+               type->SubType->IsValid())
         {
             type = type->SubType.get();
         }
@@ -239,6 +237,7 @@ struct Type
     }
     bool IsFloat() const { return Representation().Kind == TypeKind::Float; }
     bool IsFixed() const { return Representation().Kind == TypeKind::Fixed; }
+    bool IsArray() const { return Representation().Kind == TypeKind::Array; }
     bool IsBuffer() const { return Representation().Kind == TypeKind::Buffer; }
     bool IsPointer() const { return Representation().Kind == TypeKind::Pointer; }
     bool IsNumeric() const { return IsInteger() || IsFloat() || IsFixed(); }
@@ -299,11 +298,6 @@ struct Type
     // Texto para a Exir: sempre a representacao estrutural.
     std::string ToString() const
     {
-        if (!TemplateParamName.empty())
-        {
-            return TemplateParamName;
-        }
-
         switch (Kind)
         {
             case TypeKind::Void:
@@ -317,15 +311,21 @@ struct Type
             case TypeKind::Fixed:
                 return "q" + std::to_string(Bits) + "." + std::to_string(Scale);
             case TypeKind::Buffer:
-                if (ElementType)
-                {
-                    return "b" + std::to_string(Bits) + "<" + ElementType->ToString() + ">";
-                }
+                
+                return "b" + std::to_string(Bits);
+            case TypeKind::Array:
+                // No Exir um array e apenas um buffer bN; o tipo do elemento e
+                // resolvido apenas no frontend (parser/semantico).
                 return "b" + std::to_string(Bits);
             case TypeKind::Pointer:
-                return (SubType ? SubType->ToString() : "void") + "*";
+                return (SubType && SubType->IsValid() ? SubType->ToString() : std::string("void")) + "*";
             case TypeKind::Nominal:
-                return SubType ? SubType->ToString() : "invalid";
+                if (!SubType || SubType->Kind == TypeKind::Invalid)
+                {
+                    // Parametro de template ainda nao resolvido: mostra o nome.
+                    return Name.empty() ? "invalid" : Name;
+                }
+                return SubType->ToString();
             default:
                 return "invalid";
         }
@@ -342,7 +342,7 @@ struct Type
 
         if (Kind == TypeKind::Pointer)
         {
-            return (SubType ? SubType->DisplayName() : std::string("void")) + "*";
+            return (SubType && SubType->IsValid() ? SubType->DisplayName() : std::string("void")) + "*";
         }
 
         return ToString();
@@ -357,25 +357,12 @@ struct Type
         }
 
         if (Kind != other.Kind || Bits != other.Bits || Scale != other.Scale) return false;
-        if (Kind == TypeKind::Pointer)
+        if (Kind == TypeKind::Pointer || Kind == TypeKind::Array)
         {
             if (SubType && other.SubType) return *SubType == *other.SubType;
             return SubType == other.SubType;
         }
-        if (Kind == TypeKind::Buffer)
-        {
-            // Parametros de template so sao iguais ao mesmo nome: 'T' e 'U'
-            // ainda sao tipos distintos antes da instanciacao.
-            if (!TemplateParamName.empty() || !other.TemplateParamName.empty())
-            {
-                return TemplateParamName == other.TemplateParamName;
-            }
-            // Blocos cru (ElementType nulo) sao iguais entre si pelo Bits.
-            // Um array tipado de u8 e canonico a um bloco cru do mesmo tamanho.
-            if (!ElementType && !other.ElementType) return true;
-            if (!ElementType || !other.ElementType) return false;
-            return ElementCount == other.ElementCount && *ElementType == *other.ElementType;
-        }
+
         return true;
     }
 
@@ -394,12 +381,13 @@ struct Type
         // base e com usings encadeados, mas nao com outro using distinto.
         if (Kind == TypeKind::Nominal)
         {
-            if (!SubType) return false;
+            if (!SubType || SubType->Kind == TypeKind::Invalid) return false;
 
             if (from.Kind == TypeKind::Nominal)
             {
                 return *SubType == from ||
-                    (from.SubType && *from.SubType == *this);
+                    (from.SubType && from.SubType->IsValid() &&
+                     *from.SubType == *this);
             }
 
             return SubType->CanAssignFrom(from);
@@ -407,7 +395,8 @@ struct Type
 
         if (from.Kind == TypeKind::Nominal)
         {
-            return from.SubType ? CanAssignFrom(*from.SubType) : false;
+            return from.SubType && from.SubType->IsValid() &&
+                CanAssignFrom(*from.SubType);
         }
 
         // Um bloco b converte para um ponteiro T* quando a regiao tem pelo
@@ -420,10 +409,18 @@ struct Type
             return from.GetByteSize() >= required;
         }
 
-        // Bloco para bloco: a copia exige que a origem caiba no destino.
-        if (IsBuffer() && from.IsBuffer())
+        // Bloco ou array para bloco: a copia exige que a origem caiba no destino.
+        if (IsBuffer() && (from.IsBuffer() || from.IsArray()))
         {
             return Bits >= from.Bits;
+        }
+
+        // Array para ponteiro
+        if (IsPointer() && from.IsArray())
+        {
+            if (SubType && SubType->IsValid() && from.SubType && from.SubType->IsValid())
+                return *SubType == *from.SubType;
+            return SubType == from.SubType;
         }
 
         // Ponteiros: mesmo ponteiro, void* com qualquer ponteiro, ou um
@@ -431,8 +428,8 @@ struct Type
         if (IsPointer() && from.IsPointer())
         {
             if (Bits != from.Bits) return false;
-            if (SubType && SubType->IsVoid()) return true;
-            if (from.SubType && from.SubType->IsVoid()) return true;
+            if (SubType && SubType->IsValid() && SubType->IsVoid()) return true;
+            if (from.SubType && from.SubType->IsValid() && from.SubType->IsVoid()) return true;
             return false;
         }
 

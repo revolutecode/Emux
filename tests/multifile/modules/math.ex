@@ -6,6 +6,6 @@ local Secret() i32 {
 
 friend Main
 
-global Triple(i32 value) i32 {
+global Triple(value : i32) i32 {
     return value * 3
 }

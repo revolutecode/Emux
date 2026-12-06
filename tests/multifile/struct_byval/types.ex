@@ -6,7 +6,7 @@ global struct Pair {
     b : u16
 }
 
-global Sum(Pair p) i32 {
+global Sum(p : Pair) i32 {
     return p.a + p.b
 }
 

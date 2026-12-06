@@ -26,7 +26,7 @@ enum Color : u8 {
   Blue
 }
 
-global Value(Color color) u8 {
+global Value(color : Color) u8 {
   return static_cast<u8>(color)
 }
 
@@ -84,7 +84,7 @@ enum Level : u8 {
   High
 }
 
-global Use(u8 value) u8 {
+global Use(value : u8) u8 {
   return value
 }
 

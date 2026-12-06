@@ -4,19 +4,19 @@
 
 [Main]
 
-global First<A, B>(A a, B b) A {
+global First<A, B>(a : A, b : B) A {
     return a
 }
 
-global Read<T>(T* p) T {
+global Read<T>(p : T*) T {
     return *p
 }
 
-global Plus<T>(T a, T b) T {
+global Plus<T>(a : T, b : T) T {
     return a + b
 }
 
-global Twice2<T>(T x) T {
+global Twice2<T>(x : T) T {
     local buf : T[2]
     buf[0] = x
     buf[1] = x

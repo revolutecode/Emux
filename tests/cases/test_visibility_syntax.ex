@@ -3,7 +3,7 @@
 local counter : i32 = 10
 global multiplier : i32 = 3
 
-local helper(i32 x) i32 {
+local helper(x : i32) i32 {
     local temp : i32 = x * multiplier
     return temp + counter
 }

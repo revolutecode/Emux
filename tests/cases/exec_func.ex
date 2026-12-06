@@ -2,12 +2,12 @@
 [Case_abi_local]
 
 [[fastcall]]
-global Add3(u32 a, u32 b, u32 c) u32 {
+global Add3(a : u32, b : u32, c : u32) u32 {
     return a + b + c
 }
 
 [[stdcall]]
-global Mul(i32 a, i32 b) i32 {
+global Mul(a : i32, b : i32) i32 {
     return a * b
 }
 
@@ -22,7 +22,7 @@ global Start() i32 {
 global r : i64
 
 [[fastcall]]
-global Mix(i64 a, u32 b) i64 {
+global Mix(a : i64, b : u32) i64 {
     return a + b
 }
 
@@ -37,7 +37,7 @@ global Start() i64 {
 
 [[dllimport("kernel32")]]
 [[stdcall]]
-global Sleep(u32 milliseconds) void
+global Sleep(milliseconds : u32) void
 
 [[dllimport("kernel32")]]
 [[stdcall]]
@@ -67,7 +67,7 @@ global Start() i32 {
 [Case_native_import]
 
 [[dllimport("kernel32")]]
-global Sleep(u32 milliseconds) void
+global Sleep(milliseconds : u32) void
 
 global Start() i32 {
     Sleep(0)
@@ -79,7 +79,7 @@ global Start() i32 {
 [Case_call_with_arg]
 global x : u32
 
-global AddOne(i32 a) i32 {
+global AddOne(a : i32) i32 {
     return a + 1
 }
 
@@ -93,10 +93,10 @@ global Start() i32 {
 [Case_attr_group]
 
 [[dllimport("kernel32")],[stdcall]]
-global Sleep(u32 milliseconds) void
+global Sleep(milliseconds : u32) void
 
 [[fastcall][frame]]
-global Add(i32 a, i32 b) i32 {
+global Add(a : i32, b : i32) i32 {
     return a + b
 }
 

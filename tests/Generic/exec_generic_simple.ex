@@ -4,17 +4,17 @@
 
 [Main]
 
-global Identity<T>(T x) T {
+global Identity<T>(x : T) T {
     local copy : T = x
     return copy
 }
 
-global Add<T>(T a, T b) T {
+global Add<T>(a : T, b : T) T {
     local sum : T = a + b
     return sum
 }
 
-global Twice<T>(T x) T {
+global Twice<T>(x : T) T {
     return Add<T>(x, x)
 }
 

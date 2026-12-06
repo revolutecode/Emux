@@ -1159,6 +1159,21 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
         }
     }
 
+    // Tipo de template ainda nao resolvido (ex.: 'T' em 'Foo<T>(T x) T').
+    // Cria um Nominal apontando para invalido que sera substituido pelo tipo
+    // concreto em tempo de compilacao quando a funcao generica for instanciada.
+    // So aplica a identificadores simples (letras/underscore) para nao mascarar
+    // erros de tipos primitivos ou usings escritos errado.
+    if (!base.has_value() || !base->IsValid())
+    {
+        if (!text.empty() &&
+            (std::isalpha(static_cast<unsigned char>(text.front())) ||
+             text.front() == '_'))
+        {
+            base = Type::MakeTemplateParam(text);
+        }
+    }
+
     if (!base.has_value() || !base->IsValid())
     {
         return std::nullopt;
@@ -1409,19 +1424,17 @@ void SemanticAnalyzer::ComputeStructLayout(
                     "[[align(N)]] on field '" + field.Name.Text +
                     "' requires a power-of-two byte count between 1 and 4096."
                 );
-                fieldAlign = packed ? 1 : NaturalFieldAlign(
-                    fieldType.ElementType ? fieldType.ElementType->Bits : fieldType.Bits
-                );
+                fieldAlign = packed ? 1 : NaturalFieldAlign(fieldType.IsArray() ? fieldType.SubType->Bits : fieldType.Bits);
             }
         }
         else if (const StructInfo* nested = FindStruct(fieldType))
         {
             fieldAlign = packed ? 1 : nested->Align;
         }
-        else if (fieldType.ElementType)
+        else if (fieldType.IsArray())
         {
             // Array T[N]: alinha pelo elemento, nao pelo tamanho total.
-            fieldAlign = packed ? 1 : NaturalFieldAlign(fieldType.ElementType->Bits);
+            fieldAlign = packed ? 1 : NaturalFieldAlign(fieldType.SubType->Bits);
         }
         else
         {
@@ -4338,30 +4351,6 @@ Type SemanticAnalyzer::AnalyzeIndex(
     // o tipo do elemento.
     if (baseType.IsBuffer())
     {
-        if (baseType.ElementType)
-        {
-            const std::uint64_t count = baseType.ElementCount;
-
-            if (const auto index = EvaluateConstExpr(*node.Children[1]))
-            {
-                if (index->IsNegative() ||
-                    index->BitLength() > 63 ||
-                    index->ToUInt64() >= count)
-                {
-                    m_Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        node.GetLocation(),
-                        "Index " + index->ToString() +
-                        " is out of bounds for an array of " +
-                        std::to_string(count) + " elements."
-                    );
-                }
-            }
-
-            node.EvaluatedType = *baseType.ElementType;
-            return node.EvaluatedType;
-        }
-
         const std::uint64_t capacity = baseType.GetByteSize();
 
         if (const auto index = EvaluateConstExpr(*node.Children[1]))
@@ -4382,6 +4371,31 @@ Type SemanticAnalyzer::AnalyzeIndex(
 
         node.EvaluatedType = Type::MakeUnsigned(8);
         return node.EvaluatedType;
+    }
+
+    if (baseType.IsArray())
+    {
+        const std::uint64_t count = baseType.ElementCount;
+
+        if (const auto index = EvaluateConstExpr(*node.Children[1]))
+        {
+            if (index->IsNegative() ||
+                index->BitLength() > 63 ||
+                index->ToUInt64() >= count)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Index " + index->ToString() +
+                    " is out of bounds for an array of " +
+                    std::to_string(count) + " elements."
+                );
+            }
+        }
+
+        node.EvaluatedType = *baseType.SubType;
+        return node.EvaluatedType;
+        
     }
 
     // Num ponteiro T* o indice escala por sizeof(T) e o resultado e T.

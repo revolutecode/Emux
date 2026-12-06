@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cctype>
 #include <cstdint>
+#include <optional>
 
 namespace Emux
 {
@@ -26,43 +27,31 @@ std::optional<Type> TypeParser::Parse(
         return std::nullopt;
     }
 
-    // Sufixos de array T[N][M]...: separa todos os sufixos antes de parsear
-    // o tipo base, depois envolve de fora para dentro.
-    std::uint32_t arrayCounts[16] = {};
-    std::size_t arrayDepth = 0;
-    std::string_view baseText = text;
-    while (baseText.ends_with(']') && arrayDepth < 16)
+    // Suporte a ponteiros: ex "u8*" ou "i32*"
+    if (text.ends_with(']'))
     {
-        const std::size_t bracket = baseText.find_last_of('[');
-        if (bracket == std::string_view::npos || bracket == 0)
-        {
-            break;
-        }
-        std::string_view countText = baseText.substr(
-            bracket + 1, baseText.size() - bracket - 2
-        );
-        if (countText.empty())
-        {
-            break;
-        }
+        std::string strCount(text.substr(text.find_last_of('[')));
+
         std::uint64_t count = 0;
-        auto countResult = std::from_chars(
-            countText.data(),
-            countText.data() + countText.size(),
+        auto err = std::from_chars(
+            strCount.data() + 1,
+            strCount.data() + strCount.size() - 1,
             count
         );
-        if (countResult.ec != std::errc{} ||
-            countResult.ptr != countText.data() + countText.size() ||
-            count == 0 || count > 1000000)
-        {
-            break;
-        }
-        arrayCounts[arrayDepth++] = static_cast<std::uint32_t>(count);
-        baseText = baseText.substr(0, bracket);
-    }
 
-    // Trabalha a partir de agora com baseText (sem sufixos de array).
-    text = baseText;
+        if (err.ec != std::errc{} ||
+            err.ptr != strCount.data() + strCount.size() - 1)
+        {
+            return std::nullopt;
+        }
+
+        auto element = Parse(text.substr(0, text.size() - strCount.size()), pointerBits);
+        if (!element.has_value())
+        {
+            return std::nullopt;
+        }
+        return Type::MakeArray(*element, count);
+    }
 
     // Suporte a ponteiros: ex "u8*" ou "i32*"
     if (text.ends_with('*'))
@@ -211,57 +200,44 @@ std::optional<Type> TypeParser::Parse(
     // Blocos b sao regioes estaticas, por isso nao estao limitados a 64 bits.
     // O teto evita dimensoes absurdas no .bss e overflow no calculo.
     constexpr std::uint64_t maxBufferBits = 8ull * 1024 * 1024;
-    if (kind == TypeKind::Buffer)
-    {
-        // Blocos precisam de ser multiplos de 8 bits (alinhados a bytes);
-        // larguras nao alinhadas a bytes nao tem correspondencia indexavel.
-        if (bits == 0 || bits > maxBufferBits || bits % 8 != 0)
-        {
-            return std::nullopt;
-        }
-    }
-    else if (kind == TypeKind::Fixed)
-    {
-        if (bits == 0 || bits > maxArithmeticBits ||
-            scale == 0 || scale >= bits)
-        {
-            return std::nullopt;
-        }
-    }
-    else if (kind == TypeKind::Float)
-    {
-        // O formato precisa de sinal, expoente e mantissa com bit implicito;
-        // larguras nao alinhadas a bytes nao tem representacao natural.
-        if (bits < 16 || bits > maxArithmeticBits || bits % 8 != 0)
-        {
-            return std::nullopt;
-        }
-    }
-    else if (bits == 0 || bits > maxArithmeticBits)
+    
+    if (bits == 0)
     {
         return std::nullopt;
     }
 
-    if (kind == TypeKind::Fixed)
+    std::optional<Type> result = Type{kind, static_cast<uint32_t>(bits)};
+    switch (kind)
     {
-        auto result = Type::MakeFixed(
+    
+    case TypeKind::Fixed:
+        if (bits > maxArithmeticBits || scale == 0 || scale >= bits)
+        {
+            result = std::nullopt;
+            break;
+        }
+
+        result = Type::MakeFixed(
             static_cast<std::uint32_t>(bits),
             static_cast<std::uint32_t>(scale)
         );
-        // Aplica sufixos de array do mais interno para o mais externo.
-        for (std::size_t i = arrayDepth; i-- > 0;)
+        break;
+    case TypeKind::Buffer:
+        if (bits > maxBufferBits || bits % 8 != 0)
         {
-            result = Type::MakeArray(result, arrayCounts[i]);
+            result = std::nullopt;
         }
-        return result;
+        break;
+    case TypeKind::Float:
+        if (bits < 16 || bits % 8 != 0)
+        {
+            result = std::nullopt;
+        }
+        [[fallthrough]];
+    default:
+        if (bits > maxArithmeticBits) result = std::nullopt;
     }
 
-    auto result = Type(kind, static_cast<std::uint32_t>(bits));
-    // Aplica sufixos de array do mais interno para o mais externo.
-    for (std::size_t i = arrayDepth; i-- > 0;)
-    {
-        result = Type::MakeArray(result, arrayCounts[i]);
-    }
     return result;
 }
 

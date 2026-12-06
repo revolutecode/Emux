@@ -31,7 +31,7 @@ global Start() i32 {
 // case: decimal_fixed_func (exit 2)
 [Case_decimal_fixed_func]
 
-global AddHalf(q8.4 v) q8.4 {
+global AddHalf(v : q8.4) q8.4 {
     return v + 0.5
 }
 
@@ -53,7 +53,7 @@ global Start() i32 {
 // case: decimal_float_func (exit 3)
 [Case_decimal_float_func]
 
-global Twice(f32 v) f32 {
+global Twice(v : f32) f32 {
     return v * 2.0
 }
 

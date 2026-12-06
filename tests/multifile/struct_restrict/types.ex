@@ -14,11 +14,11 @@ global struct Twin {
 }
 
 // [[restrict]] propaga-se cross-module: exige a struct nominal exata.
-global SumStrict([[restrict]] Pair p) i32 {
+global SumStrict([[restrict]] p : Pair) i32 {
     return p.a + p.b
 }
 
 // Sem [[restrict]], aceita uma struct estruturalmente equivalente ([[unrestrict]]).
-global SumLoose(Pair p) i32 {
+global SumLoose(p : Pair) i32 {
     return p.a + p.b
 }

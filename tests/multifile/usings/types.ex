@@ -2,6 +2,6 @@
 
 using Counter = u32
 
-global Bump(Counter value) Counter {
+global Bump(value : Counter) Counter {
     return value + 2
 }
