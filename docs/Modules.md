@@ -53,6 +53,12 @@ módulo lógico.
 A privacidade aplica-se a funções, variáveis, structs, enums, usings e tipos.
 As regras nominais/estruturais e `[[restrict]]`/`[[unrestrict]]` mantêm-se.
 
+Funções genéricas (templates) seguem a mesma visibilidade: um template
+`global` pode ser instanciado por qualquer módulo que o importe; um template
+`local` só é instanciável pelo módulo dono ou por `friend`. A instância concreta
+é criada no módulo dono e recebe um símbolo próprio (ex.: `Math::Dobro$i32`),
+pelo que duas instanciações do mesmo template com tipos diferentes coexistem.
+
 Para usar um símbolo público de outro módulo é obrigatório declará-lo em
 `import`. Sem o import, o símbolo não é distribuído ao módulo consumidor e o
 acesso produz `E0231` (módulo não importado). Aceder a um `local` de outro

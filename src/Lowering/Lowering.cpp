@@ -342,12 +342,20 @@ void Lowering::Lower(Module& module, std::uint32_t pointerBits)
         }
     }
 
-    // Constroi as funcoes.
+    // Constroi as funcoes. Declaracoes genericas nao tem tipos concretos: o
+    // semantico ja inseriu no AST um clone por instanciacao, e so esses sao
+    // traduzidos.
     for (const Node* node : TopLevelNodes(program))
     {
         if (node->GetType() == NodeType::Function)
         {
-            LowerFunction(static_cast<const FunctionNode&>(*node));
+            const auto& function = static_cast<const FunctionNode&>(*node);
+            if (function.IsTemplate())
+            {
+                continue;
+            }
+
+            LowerFunction(function);
         }
     }
 

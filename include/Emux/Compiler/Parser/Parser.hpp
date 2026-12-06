@@ -67,6 +67,9 @@ private:
     
     bool IsGroupAttrStart() const;
     bool IsCallStart() const;
+    // 'Nome<...>(...)' com tipos bem formados entre '<' e '>' e '(' a seguir.
+    // O lookahead evita confundir 'a < b' com uma chamada generica.
+    bool IsTemplateCallStart() const;
     bool IsAssignmentStart() const;
     bool IsLiteral() const;
     bool IsLiteral(const Token& token) const;
@@ -100,6 +103,9 @@ private:
     std::unique_ptr<Node> ParsePrimary();
     // Aplica sufixos de expressão (indexação) ao nó base já construído.
     std::unique_ptr<Node> ParsePostfix(std::unique_ptr<Node> base);
+    // Chamada de template: Nome<Tipo>(args). Guarda os tipos em TemplateArgs;
+    // a analise semantica resolve-os e substitui o nome pelo mangled concreto.
+    std::unique_ptr<Node> ParseTemplateCall(std::unique_ptr<Node> base);
     void ParseExpression(Node& node);
     void ParseFunctionCall(Node& node);
     void ParseVariableCall(Node& node);

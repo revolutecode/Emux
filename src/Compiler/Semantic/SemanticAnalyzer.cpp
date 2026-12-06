@@ -1,5 +1,6 @@
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/AttrList.hpp>
+#include <Emux/Compiler/AST/ASTClone.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
@@ -1092,7 +1093,23 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
         return std::nullopt;
     }
 
-    std::optional<Type> base = TypeParser::Parse(text, m_PointerBits);
+    // Parametro de tipo de template (ex: 'T' em 'Foo<T>(T x) T'). O sufixo de
+    // ponteiros ja foi removido acima e volta a ser aplicado no fim, por isso
+    // 'T*' funciona do mesmo modo que 'i32*'.
+    std::optional<Type> base;
+    if (!m_TemplateTypeParams.empty())
+    {
+        auto it = m_TemplateTypeParams.find(std::string(text));
+        if (it != m_TemplateTypeParams.end())
+        {
+            base = it->second;
+        }
+    }
+
+    if (!base.has_value())
+    {
+        base = TypeParser::Parse(text, m_PointerBits);
+    }
 
     if (!base.has_value() || !base->IsValid())
     {
@@ -1129,7 +1146,7 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
 
         if (arrayCount > 0)
         {
-            auto named = ResolveNamedType(std::string(baseText), scope);
+            auto named = ResolveType(std::string(baseText), scope);
             if (named.has_value() && named->IsValid())
             {
                 base = Type::MakeArray(*named, arrayCount);
@@ -2053,6 +2070,7 @@ void SemanticAnalyzer::AnalyzeBodies()
     {
         if (!child || child->GetType() != NodeType::Function) continue;
         auto* fn = static_cast<FunctionNode*>(child);
+        if (fn->IsTemplate() || fn->IsTemplateInstance) continue;
         AnalyzeFunctionBody(*fn);
     }
 }
@@ -2763,6 +2781,42 @@ void SemanticAnalyzer::DeclareFunction(
         );
     }
 
+    // Um template nao tem assinatura unica: fica apenas no registo partilhado
+    // e o corpo so e analisado quando uma chamada o instancia com tipos
+    // concretos. Sem tipos nao ha funcao concreta para registar aqui.
+    if (function.IsTemplate())
+    {
+        if (m_World)
+        {
+            TemplateFunctionInfo info;
+            info.Node = &function;
+            info.OwnerModule = m_Semantic.ModuleName;
+            info.IsExported = function.IsExported;
+
+            if (!m_World->Templates.emplace(name, info).second)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticCode::E0202_RedeclaredSymbol,
+                    DiagnosticLevel::Error,
+                    function.Name.Location,
+                    "Template function '" + name + "' already defined."
+                );
+            }
+        }
+
+        return;
+    }
+
+    if (m_World && m_World->Templates.contains(name))
+    {
+        m_Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
+            DiagnosticLevel::Error,
+            function.Name.Location,
+            "'" + name + "' is already declared as a template function."
+        );
+    }
+
     auto rtype = ResolveType(function.ReturnType.Text, ScopePrefixOf(name));
     Type funcRetType = Type::MakeVoid();
 
@@ -3183,11 +3237,269 @@ std::string SemanticAnalyzer::RestrictedBufferName(
     return variable.Name.Text;
 }
 
+// Monta o simbolo concreto de uma instancia: 'Main::Ident$i32'. O sufixo so
+// existe em funcoes instanciadas, pelo que os simbolos normais nao mudam.
+static std::string MangledTemplateName(
+    const std::string& baseName,
+    const std::vector<Type>& argumentTypes
+)
+{
+    std::string mangled = baseName;
+
+    for (const Type& type : argumentTypes)
+    {
+        mangled += "$";
+        mangled += type.Mangle();
+    }
+
+    return mangled;
+}
+
+bool SemanticAnalyzer::InstantiateTemplate(
+    FunctionCallNode& callNode
+)
+{
+    if (!m_World || callNode.TemplateArgs.empty())
+    {
+        return false;
+    }
+
+    const std::string baseName = callNode.Name.Text;
+    auto templateIt = m_World->Templates.find(baseName);
+
+    if (templateIt == m_World->Templates.end())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            callNode.GetLocation(),
+            "Generic function '" + baseName + "' is not defined."
+        );
+        return false;
+    }
+
+    const TemplateFunctionInfo& info = templateIt->second;
+    FunctionNode* generic = info.Node;
+
+    if (!generic)
+    {
+        return false;
+    }
+
+    if (!info.IsExported &&
+        info.OwnerModule != m_Semantic.ModuleName &&
+        !m_Semantic.FriendModules.contains(info.OwnerModule))
+    {
+        m_Diagnostics.Add(
+            DiagnosticCode::E0221_PrivateSymbolAccess,
+            DiagnosticLevel::Error,
+            callNode.GetLocation(),
+            "Generic function '" + baseName + "' is local to module '" +
+            info.OwnerModule + "' and is not accessible here."
+        );
+        return false;
+    }
+
+    if (callNode.TemplateArgs.size() != generic->TemplateParams.size())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            callNode.GetLocation(),
+            "Generic function '" + baseName + "' expects " +
+            std::to_string(generic->TemplateParams.size()) +
+            " type argument(s), got " +
+            std::to_string(callNode.TemplateArgs.size()) + "."
+        );
+        return false;
+    }
+
+    std::unordered_map<std::string, Type> substitutions;
+    std::vector<Type> argumentTypes;
+    argumentTypes.reserve(callNode.TemplateArgs.size());
+
+    for (std::size_t i = 0; i < callNode.TemplateArgs.size(); ++i)
+    {
+        const Token& argument = callNode.TemplateArgs[i];
+        // Os argumentos de tipo sao escritos no local da chamada: resolvem-se
+        // no escopo do chamador, nao no modulo dono do template.
+        auto resolved = ResolveType(argument.Text, m_CurrentScopePrefix);
+
+        if (!resolved.has_value() || !resolved->IsValid() ||
+            resolved->IsTemplateParam())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                argument.Location,
+                "Unknown or unresolved type '" + argument.Text +
+                "' in instantiation of '" + baseName + "'."
+            );
+            return false;
+        }
+
+        substitutions[generic->TemplateParams[i].Text] = *resolved;
+        argumentTypes.push_back(*resolved);
+    }
+
+    // O dono instancia no seu proprio AST e nas suas tabelas. Quando a
+    // chamada vem de outro modulo, a assinatura concreta e copiada para o
+    // chamador para validar a chamada e emitir o simbolo externo.
+    SemanticAnalyzer* owner = this;
+
+    if (info.OwnerModule != m_Semantic.ModuleName)
+    {
+        auto ownerIt = m_World->Analyzers.find(info.OwnerModule);
+
+        if (ownerIt == m_World->Analyzers.end() || !ownerIt->second)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                callNode.GetLocation(),
+                "Cannot instantiate generic function '" + baseName +
+                "': module '" + info.OwnerModule + "' is not available."
+            );
+            return false;
+        }
+
+        owner = ownerIt->second;
+    }
+
+    const std::string mangledName = MangledTemplateName(baseName, argumentTypes);
+    FunctionSignature signature;
+    owner->InstantiateTemplateFunction(info, mangledName, substitutions, signature);
+
+    if (!signature.ReturnType.IsValid())
+    {
+        return false;
+    }
+
+    m_Semantic.Functions.insert_or_assign(mangledName, signature);
+    callNode.Name.Text = mangledName;
+    callNode.TemplateArgs.clear();
+    return true;
+}
+
+void SemanticAnalyzer::InstantiateTemplateFunction(
+    const TemplateFunctionInfo& info,
+    const std::string& mangledName,
+    const std::unordered_map<std::string, Type>& substitutions,
+    FunctionSignature& outSignature
+)
+{
+    auto existing = m_Semantic.Functions.find(mangledName);
+
+    if (existing != m_Semantic.Functions.end())
+    {
+        outSignature = existing->second;
+        return;
+    }
+
+    if (!info.Node)
+    {
+        return;
+    }
+
+    std::unique_ptr<FunctionNode> clone = CloneFunction(*info.Node);
+    clone->Name.Text = mangledName;
+    clone->TemplateParams.clear();
+    clone->IsTemplateInstance = true;
+    // A instancia concreta tem de estar visivel aos modulos que a referenciam,
+    // mesmo quando o template generico e 'local' ao modulo dono.
+    clone->IsExported = true;
+
+    // DeclareFunction resolve 'T' atraves do mapa de substituicoes ativo.
+    auto saved = m_TemplateTypeParams;
+    m_TemplateTypeParams = substitutions;
+    DeclareFunction(*clone);
+    m_TemplateTypeParams = saved;
+
+    auto inserted = m_Semantic.Functions.find(mangledName);
+
+    if (inserted == m_Semantic.Functions.end())
+    {
+        // DeclareFunction ja diagnosticou o problema; nao ha assinatura.
+        return;
+    }
+
+    outSignature = inserted->second;
+
+    FunctionNode* rawClone = clone.get();
+    AppendInstantiatedFunction(*info.Node, std::move(clone));
+
+    if (m_World)
+    {
+        TemplateInstantiationJob job;
+        job.Owner = this;
+        job.Function = rawClone;
+        job.Substitutions = substitutions;
+        m_World->Pending.push_back(std::move(job));
+    }
+}
+
+void SemanticAnalyzer::AnalyzeTemplateInstance(
+    FunctionNode& instance,
+    const std::unordered_map<std::string, Type>& substitutions
+)
+{
+    auto saved = m_TemplateTypeParams;
+    m_TemplateTypeParams = substitutions;
+    AnalyzeFunctionBody(instance);
+    m_TemplateTypeParams = saved;
+}
+
+void SemanticAnalyzer::AppendInstantiatedFunction(
+    const FunctionNode& generic,
+    std::unique_ptr<FunctionNode> clone
+)
+{
+    for (std::size_t i = 0; i < m_Program.Children.size(); ++i)
+    {
+        Node* child = m_Program.Children[i].get();
+
+        if (!child)
+        {
+            continue;
+        }
+
+        if (child == &generic)
+        {
+            m_Program.Children.push_back(std::move(clone));
+            return;
+        }
+
+        if (child->GetType() != NodeType::Section)
+        {
+            continue;
+        }
+
+        for (std::size_t j = 0; j < child->Children.size(); ++j)
+        {
+            if (child->Children[j].get() == &generic)
+            {
+                child->Children.push_back(std::move(clone));
+                return;
+            }
+        }
+    }
+
+    // Fallback defensivo: sem seccao localizada, a instancia vai para o topo.
+    m_Program.Children.push_back(std::move(clone));
+}
+
 Type SemanticAnalyzer::AnalyzeFunctionCall(
     FunctionCallNode& function
 )
 {
     std::string name = function.Name.Text;
+
+    if (!function.TemplateArgs.empty())
+    {
+        if (!InstantiateTemplate(function))
+        {
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        name = function.Name.Text;
+    }
 
     FunctionCallSignature signature;
     signature.Location = function.GetLocation();
@@ -5701,10 +6013,25 @@ bool SemanticAnalyzer::Analyze(
 
     std::vector<std::unique_ptr<SemanticAnalyzer>> analyzers;
     analyzers.reserve(modules.size());
+
+    // Estado de instanciacao partilhado por todos os modulos: uma chamada num
+    // modulo pode obrigar o modulo dono do template a criar a instancia.
+    TemplateAnalysisWorld templateWorld;
+
     for (Module& module : modules)
     {
-        if (module.Frontend.AST)
-            analyzers.push_back(std::make_unique<SemanticAnalyzer>(*module.Frontend.AST, module.Semantic, diagnostics, pointerBits));
+        if (!module.Frontend.AST)
+        {
+            continue;
+        }
+
+        analyzers.push_back(std::make_unique<SemanticAnalyzer>(
+            *module.Frontend.AST,
+            module.Semantic,
+            diagnostics,
+            pointerBits));
+        analyzers.back()->SetTemplateWorld(&templateWorld);
+        templateWorld.Analyzers[module.Name] = analyzers.back().get();
     }
 
     for (auto& a : analyzers) a->RegisterTypeAliases();
@@ -5724,6 +6051,36 @@ bool SemanticAnalyzer::Analyze(
     DistributeExportsToModules(modules, projectInterface);
 
     for (auto& a : analyzers) a->AnalyzeBodies();
+
+    // Instancias cujo corpo ficou pendente (para nao reentrar na analise de um
+    // corpo em curso) sao consumidas por rondas. Uma instancia pode chamar
+    // outra funcao generica, que entra na fila seguinte.
+    std::size_t rounds = 0;
+    while (!templateWorld.Pending.empty())
+    {
+        if (++rounds > 4096)
+        {
+            diagnostics.Add(
+                DiagnosticLevel::Error,
+                {},
+                "Template instantiation limit reached; check for recursive generic specialization."
+            );
+            break;
+        }
+
+        std::vector<TemplateInstantiationJob> pending =
+            std::move(templateWorld.Pending);
+        templateWorld.Pending.clear();
+
+        for (TemplateInstantiationJob& job : pending)
+        {
+            if (job.Owner && job.Function)
+            {
+                job.Owner->AnalyzeTemplateInstance(*job.Function, job.Substitutions);
+            }
+        }
+    }
+
     for (const Module& module : modules) ValidateModuleCalls(module.Semantic, diagnostics);
     if (requireEntryPoint)
     {

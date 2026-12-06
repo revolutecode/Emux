@@ -62,15 +62,20 @@ limites em execução.
 
 7. Lacunas de linguagem e runtime [criada: 2026-11-15 | estado: em curso]
    Pequenas/médias:
-   - [ ] Escrita larga através de static_cast<T>(buffer + K) = v.
-   - [ ] sizeof.
-   - [ ] Comparações mistas inteiro/ponteiro, float/fixed e inteiros > 64 bits.
-   - [ ] Locais com âmbito de bloco (hoje o âmbito é a função).
-   - [ ] Arrays como tipo de elemento de bloco (hoje bN/BN é memória crua).
-   - [ ] Prólogo frameless rsp-relative.
+   - [x] Escrita larga através de static_cast<T>(buffer + K) = v.
+   - [x] sizeof.
+   - [x] Comparações mistas inteiro/ponteiro, float/fixed e inteiros > 64 bits.
+   - [x] Locais com âmbito de bloco (hoje o âmbito é a função).
+   - [x] Arrays como tipo de elemento de bloco (hoje bN/BN é memória crua).
+   - [x] Prólogo frameless rsp-relative.
    Grandes (épicos):
    - [ ] Multithreading, mutex e operações atómicas como operações da linguagem.
-   - [ ] Metaprogramação genérica ao estilo C++.
+   - [x] Metaprogramação genérica ao estilo C++.
+     Implementado: templates de função com monomorfização explícita
+     (`Nome<T>(...)`), símbolos mangled por tipo (`Modulo::Nome$i32`),
+     vários parâmetros, `T`/`T*`/`T[N]` e instanciação entre módulos.
+     Templates de struct e avaliação em tempo de compilação ficam para
+     uma fase seguinte.
 
 8. ABI SysV e runtime portável [criada: 2026-11-15 | estado: pendente]
    A emissão de objetos ELF64 e de um executável ELF64 x86_64 já existe

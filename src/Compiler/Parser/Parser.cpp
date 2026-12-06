@@ -298,6 +298,86 @@ bool Parser::IsCallStart() const
         Peek(4).Type == TokenType::LeftParen;
 }
 
+// Reconhece 'Nome<Tipo, ...>(' sem consumir. Aceita tipos simples,
+// qualificados (A::B), ponteiros e arrays; e' o suficiente para decidir entre
+// uma chamada generica e uma comparacao 'a < b'.
+bool Parser::IsTemplateCallStart() const
+{
+    if (!Check(TokenType::Less))
+    {
+        return false;
+    }
+
+    std::size_t i = 1;
+    bool expectType = true;
+
+    while (true)
+    {
+        const Token& token = Peek(i);
+
+        if (token.Type == TokenType::EndOfFile)
+        {
+            return false;
+        }
+
+        if (expectType)
+        {
+            if (token.Type != TokenType::Identifier)
+            {
+                return false;
+            }
+
+            expectType = false;
+            ++i;
+            continue;
+        }
+
+        if (token.Type == TokenType::Colon &&
+            Peek(i + 1).Type == TokenType::Colon)
+        {
+            if (Peek(i + 2).Type != TokenType::Identifier)
+            {
+                return false;
+            }
+
+            i += 3;
+            continue;
+        }
+
+        if (token.Type == TokenType::Mul)
+        {
+            ++i;
+            continue;
+        }
+
+        if (token.Type == TokenType::LeftBracket)
+        {
+            if (Peek(i + 1).Type != TokenType::Number ||
+                Peek(i + 2).Type != TokenType::RightBracket)
+            {
+                return false;
+            }
+
+            i += 3;
+            continue;
+        }
+
+        if (token.Type == TokenType::Comma)
+        {
+            expectType = true;
+            ++i;
+            continue;
+        }
+
+        if (token.Type == TokenType::Greater)
+        {
+            return Peek(i + 1).Type == TokenType::LeftParen;
+        }
+
+        return false;
+    }
+}
+
 bool Parser::IsAssignmentStart() const
 {
     if (IsAssignToken(Peek(1).Type))
@@ -383,17 +463,20 @@ void Parser::Parse()
                     const SourceLocation keywordLocation = Current().Location;
                     Advance();
 
-                    if (Check(TokenType::Identifier) && Peek(1).Type == TokenType::LeftParen)
+                    if (Check(TokenType::Struct))
                     {
-                        ParseFunction(*m_CurrentSection, !isLocal);
+                        ParseStruct(*m_CurrentSection, !isLocal);
                     }
-                    else if (Check(TokenType::Identifier) && Peek(1).Type == TokenType::Colon)
+                    else if (Check(TokenType::Identifier) &&
+                             Peek(1).Type == TokenType::Colon)
                     {
                         ParseVariable(*m_CurrentSection, !isLocal);
                     }
-                    else if (Check(TokenType::Struct))
+                    else if (Check(TokenType::Identifier) &&
+                             (Peek(1).Type == TokenType::LeftParen ||
+                              Peek(1).Type == TokenType::Less))
                     {
-                        ParseStruct(*m_CurrentSection, !isLocal);
+                        ParseFunction(*m_CurrentSection, !isLocal);
                     }
                     else
                     {
@@ -1128,6 +1211,43 @@ void Parser::ParseFunction(
     funcNode->IsExported = exported;
     StampAttrs(*funcNode);
     
+    // Parametros de tipo (template): global Nome<T, U>(...)
+    if (Check(TokenType::Less))
+    {
+        Advance(); // Consome '<'
+
+        while (!Check(TokenType::Greater) && !IsAtEnd())
+        {
+            if (!Check(TokenType::Identifier))
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected type parameter name in template."
+                );
+                Synchronize();
+                return;
+            }
+
+            funcNode->TemplateParams.push_back(Current());
+            Advance();
+
+            SkipNewLines();
+            if (Check(TokenType::Comma))
+            {
+                AdvanceAndSNL();
+                continue;
+            }
+            break;
+        }
+
+        if (!Consume(TokenType::Greater, "Expected '>' after template parameters."))
+        {
+            Synchronize();
+            return;
+        }
+    }
+    
     // Parâmetros: ( tipo nome, tipo nome, ... )
     if (!Check(TokenType::LeftParen))
     {
@@ -1548,6 +1668,19 @@ std::unique_ptr<Node> Parser::ParsePrimary()
 
 std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
 {
+    // Chamada de template: Nome<Tipo>(args). O '<' após um nome e' reconhecido
+    // aqui para nao conflitar com o operador menor '<' em expressoes.
+    if (base &&
+        (base->GetType() == NodeType::VariableCall ||
+         base->GetType() == NodeType::FunctionCall) &&
+        Check(TokenType::Less) &&
+        IsTemplateCallStart())
+    {
+        // Substitui o nome base pela chamada concreta e continua os sufixos
+        // normais (indice, acesso a campo) depois do ')'.
+        base = ParseTemplateCall(std::move(base));
+    }
+
     while (base && (Check(TokenType::LeftBracket) || Check(TokenType::Dot)))
     {
         SourceLocation location = Current().Location;
@@ -1613,6 +1746,90 @@ std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
     }
 
     return base;
+}
+
+// Chamada de template: Nome<Tipo1, Tipo2>(args). Os tipos ficam em
+// TemplateArgs; a analise semantica resolve-os, instancia a funcao generica e
+// substitui o nome da chamada pelo nome mangled concreto.
+std::unique_ptr<Node> Parser::ParseTemplateCall(std::unique_ptr<Node> base)
+{
+    const SourceLocation location = base->GetLocation();
+
+    // Consome '<'
+    Advance();
+
+    // Recolhe os tipos de template como tipos completos (i32, T*, A::B[4]).
+    std::vector<Token> typeArgs;
+    while (!Check(TokenType::Greater) && !IsAtEnd())
+    {
+        auto typeArg = ParseTypeToken("Expected type argument in template call.");
+        if (!typeArg.has_value())
+        {
+            Synchronize();
+            return nullptr;
+        }
+
+        typeArgs.push_back(*typeArg);
+
+        SkipNewLines();
+        if (Check(TokenType::Comma))
+        {
+            AdvanceAndSNL();
+            continue;
+        }
+        break;
+    }
+
+    if (!Consume(TokenType::Greater, "Expected '>' after template type arguments."))
+    {
+        Synchronize();
+        return nullptr;
+    }
+
+    if (!Consume(TokenType::LeftParen, "Expected '(' after template call type arguments."))
+    {
+        Synchronize();
+        return nullptr;
+    }
+
+    ++m_ParenDepth;
+    auto callNode = std::make_unique<FunctionCallNode>(
+        Token{ TokenType::Identifier, base->Name.Text, location },
+        location
+    );
+    callNode->TemplateArgs = std::move(typeArgs);
+
+    while (Current().Type != TokenType::RightParen && !IsAtEnd())
+    {
+        auto arg = ParseExpression(0);
+        if (!arg)
+        {
+            --m_ParenDepth;
+            Synchronize();
+            return nullptr;
+        }
+        callNode->Children.push_back(std::move(arg));
+
+        SkipNewLines();
+        if (Check(TokenType::Comma))
+        {
+            AdvanceAndSNL();
+            continue;
+        }
+        break;
+    }
+
+    --m_ParenDepth;
+
+    if (!Consume(TokenType::RightParen, "Expected ')' after template call arguments."))
+    {
+        Synchronize();
+        return nullptr;
+    }
+
+    // Os tipos ficam no no; o semantico resolve-os e reescreve Name para o
+    // nome mangled concreto durante a instanciacao.
+    return callNode;
 }
 
 // Reconhece 'nome[idx] =' (incluindo 'escopo::nome[idx] =') sem consumir.

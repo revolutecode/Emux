@@ -113,7 +113,42 @@ global Start() i32 {
 }
 ```
 
-### 2.2 Variáveis de Seção / Globais
+### 2.2 Funções genéricas (templates)
+
+Uma função pode ser parametrizada por tipos com `<...>` entre o nome e a lista
+de parâmetros. Cada chamada com tipos concretos gera uma instância própria
+(monomorfização) com símbolo concreto, por exemplo `Main::Identidade$i32`:
+
+```emux
+global Identidade<T>(T valor) T {
+    local copia : T = valor
+    return copia
+}
+
+global Soma<T>(T a, T b) T {
+    return a + b
+}
+
+global Start() i32 {
+    local a : i32 = Identidade<i32>(20)
+    local b : i32 = Soma<i32>(1, 2)
+    return a + b
+}
+```
+
+- A sintaxe usa apenas `<...>`; colchetes (`Nome[T]`) **não** são templates.
+- Os argumentos de tipo são resolvidos no local da chamada. `T`, `T*` e `T[N]`
+  são aceites como tipos concretos dentro do template.
+- Instâncias com tipos diferentes são funções distintas: `Soma<i32>` e
+  `Soma<u8>` coexistem no mesmo programa.
+- Um template pode chamar outro (`Soma<T>` dentro de `Dobro<T>`); as instâncias
+  são criadas em rondas até estabilizar.
+- Apenas as instâncias concretas geram código; a declaração genérica não é
+  traduzida.
+- Templates `global` podem ser instanciados a partir de qualquer módulo que
+  importe o módulo dono. Templates `local` seguem as regras de `friend`.
+
+### 2.3 Variáveis de Seção / Globais
 
 No escopo de seção (nível de módulo):
 ```emux
@@ -128,7 +163,7 @@ local estado_interno : u32 = 100
 ```
 - Variáveis globais e de seção residem em `.bss` (não inicializadas), `.data` (mutáveis inicializadas) ou `.rdata` (`[[const]]`).
 
-### 2.3 Variáveis de Função / Stack (`local`)
+### 2.4 Variáveis de Função / Stack (`local`)
 
 Dentro do corpo de funções, todas as variáveis locais da moldura de pilha (*stack frame*) devem ser declaradas obrigatoriamente com `local` e tipo explícito:
 ```emux

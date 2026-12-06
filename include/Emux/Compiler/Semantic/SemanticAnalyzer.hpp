@@ -21,6 +21,7 @@
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Type/Type.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +39,41 @@ void RegisterBuiltinTypes(
     std::uint32_t pointerBits
 );
 
+class SemanticAnalyzer;
+
+// Funcao generica declarada, tal como escrita. O no vive no AST do modulo dono;
+// a instanciacao concreta e criada por esse modulo, mesmo quando a chamada vem
+// de outro.
+struct TemplateFunctionInfo
+{
+    FunctionNode* Node = nullptr;
+    std::string OwnerModule;
+    bool IsExported = true;
+};
+
+// Trabalho de instanciacao adiado para depois da analise dos corpos normais.
+// O corpo de uma instancia pode chamar outras funcoes genericas, pelo que a
+// fila e consumida em rondas ate estabilizar.
+struct TemplateInstantiationJob
+{
+    SemanticAnalyzer* Owner = nullptr;
+    FunctionNode* Function = nullptr;
+    std::unordered_map<std::string, Type> Substitutions;
+};
+
+// Estado partilhado por todos os analisadores do projeto. Existe para que uma
+// chamada num modulo consiga instanciar uma funcao declarada noutro modulo no
+// analisador dono (com as tabelas privadas desse modulo).
+struct TemplateAnalysisWorld
+{
+    // Funcoes genericas por nome base completo ('Main::Ident').
+    std::unordered_map<std::string, TemplateFunctionInfo> Templates;
+    // Analisadores por nome de modulo, para localizar o dono de um template.
+    std::unordered_map<std::string, SemanticAnalyzer*> Analyzers;
+    // Instancias cujo corpo ainda falta analisar.
+    std::vector<TemplateInstantiationJob> Pending;
+};
+
 class SemanticAnalyzer
 {
 public:
@@ -47,6 +83,13 @@ public:
         Diagnostics& diagnostics,
         std::uint32_t pointerBits = 64
     );
+
+    // Estado partilhado de instanciacao. O Analyze preenche-o antes de
+    // registar as declaracoes.
+    void SetTemplateWorld(TemplateAnalysisWorld* world)
+    {
+        m_World = world;
+    }
 
     // Regista os using do módulo antes de qualquer variável/função, para que
     // todos os módulos possam usá-los independentemente da ordem.
@@ -161,6 +204,35 @@ private:
         FunctionCallNode& function
     );
 
+    // Resolve os TemplateArgs da chamada, instancia a funcao generica (se
+    // necessario) e substitui o nome da chamada pelo nome mangled concreto.
+    bool InstantiateTemplate(
+        FunctionCallNode& function
+    );
+
+    // Cria (uma unica vez) o clone concreto no modulo dono, regista a
+    // assinatura e agenda a analise do corpo. Devolve a assinatura concreta
+    // em outSignature.
+    void InstantiateTemplateFunction(
+        const TemplateFunctionInfo& info,
+        const std::string& mangledName,
+        const std::unordered_map<std::string, Type>& substitutions,
+        FunctionSignature& outSignature
+    );
+
+    // Analisa o corpo de uma instancia ja declarada com as substituicoes
+    // ativas.
+    void AnalyzeTemplateInstance(
+        FunctionNode& instance,
+        const std::unordered_map<std::string, Type>& substitutions
+    );
+
+    // Poe o clone no AST do modulo, na mesma seccao da funcao generica.
+    void AppendInstantiatedFunction(
+        const FunctionNode& generic,
+        std::unique_ptr<FunctionNode> clone
+    );
+
     void AnalyzeAssignment(
         AssignmentNode& node
     );
@@ -245,6 +317,14 @@ private:
     std::unordered_map<std::string, StructNode*> m_StructNodes;
     // Chaves cujo layout esta a ser calculado (deteção de ciclos por valor).
     std::unordered_set<std::string> m_ComputingStructs;
+
+    // Parametros de tipo da funcao generica a ser analisada: nome do tipo
+    // param -> tipo concreto. Durante a analise de uma instancia fica
+    // preenchido; fora dela fica vazio.
+    std::unordered_map<std::string, Type> m_TemplateTypeParams;
+
+    // Estado partilhado de instanciacao (preenchido por Analyze).
+    TemplateAnalysisWorld* m_World = nullptr;
 
     // Nomes escopados dos 'local' declarados no corpo em analise; saem do
     // ambito quando AnalyzeFunctionBody termina, como os parametros.

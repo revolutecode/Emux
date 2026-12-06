@@ -37,6 +37,9 @@ struct Type
     std::shared_ptr<Type> ElementType = nullptr;
     // Numero de elementos quando Buffer e um array tipado; 0 para blocos cru.
     std::uint32_t ElementCount = 0;
+    // Nome do parametro de tipo quando este Type representa um parametro de
+    // template (ex: 'T' em 'func Foo[T](x: T) T'). Vazio em tipos concretos.
+    std::string TemplateParamName;
     // Nome canonico do using (ex: "main::byte"); vazio em tipos anonimos.
     std::string Name;
 
@@ -97,6 +100,66 @@ struct Type
     static bool IsArrayBuffer(const Type& t)
     {
         return t.IsBuffer() && t.ElementType != nullptr;
+    }
+
+    // Tipo de template ainda nao substituido (ex.: 'T' em 'Foo<T>').
+    // Vive como Buffer de 0 bits com TemplateParamName preenchido; desaparece
+    // da arvore final assim que a funcao e instanciada.
+    static Type MakeTemplateParam(std::string_view name)
+    {
+        Type t(TypeKind::Buffer, 0);
+        t.TemplateParamName = std::string(name);
+        return t;
+    }
+
+    bool IsTemplateParam() const
+    {
+        return !TemplateParamName.empty();
+    }
+
+    // Texto unico para o sufixo de simbolos de funcoes genericas. Codifica a
+    // estrutura (ponteiro, array, bloco cru, using) sem depender de nomes
+    // ambiguos: '::' vira '_1' e '_' vira '_0' nos nomes nominais.
+    std::string Mangle() const
+    {
+        switch (Kind)
+        {
+            case TypeKind::Invalid:
+                return "x";
+            case TypeKind::Void:
+                return "v";
+            case TypeKind::Unsigned:
+                return "u" + std::to_string(Bits);
+            case TypeKind::Signed:
+                return "i" + std::to_string(Bits);
+            case TypeKind::Float:
+                return "f" + std::to_string(Bits);
+            case TypeKind::Fixed:
+                return "q" + std::to_string(Bits) + "s" + std::to_string(Scale);
+            case TypeKind::Buffer:
+                if (ElementType)
+                {
+                    return "a" + std::to_string(ElementCount) + "_" +
+                        ElementType->Mangle();
+                }
+                return "b" + std::to_string(Bits);
+            case TypeKind::Pointer:
+                return "p" + (SubType ? SubType->Mangle() : std::string("v"));
+            case TypeKind::Nominal:
+            {
+                std::string escaped;
+                escaped.reserve(Name.size());
+                for (const char c : Name)
+                {
+                    if (c == '_') escaped += "_0";
+                    else if (c == ':') escaped += "_1";
+                    else escaped += c;
+                }
+                return "n" + escaped;
+            }
+        }
+
+        return "x";
     }
 
     static Type MakePointer(const Type& pointee, std::uint32_t ptrBits = 64)
@@ -236,6 +299,11 @@ struct Type
     // Texto para a Exir: sempre a representacao estrutural.
     std::string ToString() const
     {
+        if (!TemplateParamName.empty())
+        {
+            return TemplateParamName;
+        }
+
         switch (Kind)
         {
             case TypeKind::Void:
@@ -296,6 +364,12 @@ struct Type
         }
         if (Kind == TypeKind::Buffer)
         {
+            // Parametros de template so sao iguais ao mesmo nome: 'T' e 'U'
+            // ainda sao tipos distintos antes da instanciacao.
+            if (!TemplateParamName.empty() || !other.TemplateParamName.empty())
+            {
+                return TemplateParamName == other.TemplateParamName;
+            }
             // Blocos cru (ElementType nulo) sao iguais entre si pelo Bits.
             // Um array tipado de u8 e canonico a um bloco cru do mesmo tamanho.
             if (!ElementType && !other.ElementType) return true;

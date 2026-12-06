@@ -119,6 +119,30 @@
       ]
     },
     {
+      "name": "exec_generic_simple",
+      "path": "Generic/exec_generic_simple.ex",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_generic_multi",
+      "path": "Generic/exec_generic_multi.ex",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
+      "targets": [
+        "pe"
+      ]
+    },
+    {
       "name": "exec_array",
       "path": "cases/exec_array.ex",
       "exit": 87,
@@ -338,6 +362,15 @@
       "name": "project_modules",
       "path": "multifile/modules/project.json",
       "exit": 42
+    },
+    {
+      "name": "project_generic",
+      "path": "multifile/generic/project.json",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ]
     },
     {
       "name": "project_modules_globals",
