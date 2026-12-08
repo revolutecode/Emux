@@ -1,6 +1,4 @@
 #include "Emux/Generator/NasmUtils.hpp"
-#include "Emux/Compiler/Type/TypeParser.hpp"
-#include "Emux/Core/Logger.hpp"
 #include <sstream>
 #include <stdexcept>
 
@@ -92,26 +90,6 @@ std::string NasmSize(int bits)
     if (bits <= 32) return "dword";
     if (bits <= 64) return "qword";
     throw std::runtime_error("Tipo maior que 64 bits nao suportado no backend nasm");
-}
-
-std::pair<std::string, Type> ParseDecl(std::string_view input, uint32_t pointerBits)
-{
-    auto [name, namePos] = SplitOne(input, ':');
-
-    if (namePos == std::string::npos)
-    {
-        Logger::Error("Variavel '" + name + "' sem tipo declarado");
-    }
-
-    auto type = TypeParser::Parse(input.substr(namePos + 1), pointerBits);
-
-    if (!type.has_value())
-    {
-        Logger::Error("Tipo invalido: " + std::string(input.substr(namePos + 1)));
-        return std::make_pair(name, Type{});
-    }
-
-    return std::make_pair(name, type.value());
 }
 
 } // namespace NasmUtils

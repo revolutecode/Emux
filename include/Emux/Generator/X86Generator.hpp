@@ -43,7 +43,7 @@ private:
     struct PendingArgument
     {
         const Exir::Value* Value;
-        Type As;
+        Exir::Type As;
         std::uint32_t Bytes;
     };
 
@@ -65,7 +65,7 @@ private:
 
     // Le um valor de ate 32 bits para um registo de 32 bits, na forma
     // canonica do tipo (zeros ou sinal acima de Bits).
-    void LoadScalarFrom(const std::string& mem, const Type& type,
+    void LoadScalarFrom(const std::string& mem, const Exir::Type& type,
                         const std::string& reg, std::ostringstream& out) const;
     void LoadScalar(const Exir::Value& value,
                     const std::string& reg,
@@ -73,7 +73,7 @@ private:
                     StackSlots& slots) const;
 
     // Le um valor de 33 a 64 bits para o par low:high, ja isolado a largura.
-    void LoadWideFrom(const std::string& mem, const Type& type,
+    void LoadWideFrom(const std::string& mem, const Exir::Type& type,
                       const std::string& low, const std::string& high,
                       std::ostringstream& out) const;
     void LoadWide(const Exir::Value& value,
@@ -119,7 +119,7 @@ private:
     void EmitWideDivRem(const Exir::Instruction& inst, const Address& a, const Address& b,
                         bool isSigned, std::ostringstream& out, StackSlots& slots);
     void EmitShift(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
-    void EmitWideShift(Exir::OpCode op, const Address& value, const Type& type,
+    void EmitWideShift(Exir::OpCode op, const Address& value, const Exir::Type& type,
                        std::ostringstream& out) const;
     void EmitUnary(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitCompare(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);

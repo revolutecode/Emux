@@ -23,23 +23,23 @@ constexpr std::size_t kScratchCount = 2;
 
 // Ponto fixo partilha o comportamento inteiro com sinal; float e um padrao de
 // bits que nao se estende.
-bool SignedLike(const Type& type)
+bool SignedLike(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return repr.IsSigned() || repr.IsFixed();
 }
 
 // Acima de 8 bytes o valor nao cabe num slot: vive numa regiao de
 // ceil(bytes/8) e so e tocado por 'lea' mais as rotinas multi-limb.
-bool IsRegion(const Type& type)
+bool IsRegion(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return repr.IsValid() && repr.GetByteSize() > 8;
 }
 
-std::uint32_t StorageBytes(const Type& type)
+std::uint32_t StorageBytes(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     if (!repr.IsValid())
     {
         return 8;
@@ -48,7 +48,7 @@ std::uint32_t StorageBytes(const Type& type)
     return std::max<std::uint32_t>(repr.GetByteSize(), 1);
 }
 
-std::uint32_t SlotBytes(const Type& type)
+std::uint32_t SlotBytes(const Exir::Type& type)
 {
     const std::uint32_t bytes = StorageBytes(type);
     return bytes <= 8 ? 8 : ((bytes + 7) & ~7u);
@@ -80,9 +80,9 @@ const char* OpName(Exir::OpCode op)
 }
 
 // Empacotamento entendido pelo runtime: bits | (expoente << 20).
-std::uint64_t FloatSpec(const Type& type)
+std::uint64_t FloatSpec(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return static_cast<std::uint64_t>(repr.Bits) |
         (static_cast<std::uint64_t>(repr.FloatExponentBits()) << 20);
 }
@@ -109,9 +109,9 @@ std::string Hex64(std::uint64_t value)
 
 // Padrao de 64 bits que um slot guarda para este tipo: sinal replicado nos
 // inteiros assinados, zeros acima dos bytes de armazenamento no float.
-std::uint64_t Canonicalize(std::uint64_t imm, const Type& type)
+std::uint64_t Canonicalize(std::uint64_t imm, const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     if (!repr.IsValid() || repr.Bits == 0 || repr.Bits >= 64)
     {
         return imm;
@@ -306,9 +306,9 @@ void EmitExactStore(std::ostringstream& out, const std::string& mem, std::uint32
 
 // Vaivem shl/sar (ou shl/shr) que deixa no registo apenas os Bits uteis. O
 // float usa a variante que zera: e um padrao de bits, nunca se estende.
-void EmitIsolate(std::ostringstream& out, std::string_view reg, const Type& type)
+void EmitIsolate(std::ostringstream& out, std::string_view reg, const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     if (!repr.IsValid() || repr.Bits == 0 || repr.Bits >= 64)
     {
         return;
@@ -321,14 +321,14 @@ void EmitIsolate(std::ostringstream& out, std::string_view reg, const Type& type
 
 // Leitura de uma memoria com a largura exacta do tipo: slots de locais (que o
 // Store escreve pela mesma medida) e memoria apontada por um ponteiro.
-void EmitTypedLoad(std::ostringstream& out, const std::string& mem, const Type& type, std::string_view reg)
+void EmitTypedLoad(std::ostringstream& out, const std::string& mem, const Exir::Type& type, std::string_view reg)
 {
     EmitExactLoad(out, mem, std::min<std::uint32_t>(StorageBytes(type), 8), reg);
     EmitIsolate(out, reg, type);
 }
 
 // Leitura do slot de 8 bytes de um temporario, sempre no padrao canonico.
-void EmitSlotLoad(std::ostringstream& out, const std::string& mem, const Type& type, std::string_view reg)
+void EmitSlotLoad(std::ostringstream& out, const std::string& mem, const Exir::Type& type, std::string_view reg)
 {
     out << "    mov " << reg << ", qword " << mem << "\n";
     EmitIsolate(out, reg, type);
@@ -373,7 +373,7 @@ std::string X64Generator::NewLabel(std::string_view prefix)
 void X64Generator::EmitOperand(
     std::ostringstream& out,
     const Exir::Value& value,
-    const Type& type,
+    const Exir::Type& type,
     const char* reg,
     StackSlots& slots
 )
@@ -534,7 +534,7 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     {
         if (liveLocals.contains(local.Id))
         {
-            slots.AllocateLocal(local.Id, static_cast<int>(SlotBytes(local.Ty)));
+            slots.AllocateLocal(local.Id, static_cast<int>(local.AllocBytes()));
         }
     }
 
@@ -685,7 +685,7 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::Load:
         {
-            const Type& type = inst.ResultTy;
+            const Exir::Type& type = inst.ResultTy;
             EmitPointer(out, inst.Operands[0], "rsi", slots);
 
             if (IsRegion(type))
@@ -701,7 +701,7 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::Store:
         {
-            const Type& type = inst.ResultTy;
+            const Exir::Type& type = inst.ResultTy;
             const Exir::Value& value = inst.Operands[0];
 
             if (IsRegion(type))
@@ -804,8 +804,6 @@ void X64Generator::EmitInstruction(
         case Exir::OpCode::ZExt:
         case Exir::OpCode::SExt:
         case Exir::OpCode::BitCast:
-        case Exir::OpCode::PtrToInt:
-        case Exir::OpCode::IntToPtr:
             EmitCast(out, inst, slots);
             return;
 
@@ -838,7 +836,7 @@ void X64Generator::EmitInstruction(
             for (std::size_t i = 0; i < count; ++i)
             {
                 const Exir::Value& argument = coerced[i];
-                const Type& type = argument.Ty;
+                const Exir::Type& type = argument.Ty;
 
                 if (IsRegion(type))
                 {
@@ -855,7 +853,11 @@ void X64Generator::EmitInstruction(
                 }
 
                 EmitOperand(out, argument, type, "rax", slots);
-                out << "    mov qword [rsp + " << (m_FrameSize + 32 + 8 * (i - 4)) << "], rax\n";
+                // Depois de 'sub rsp, reserved', o shadow space fica em
+                // [rsp, rsp + 32) e o 5.o argumento (e seguintes) a partir de
+                // [rsp + 32]. Nao se soma m_FrameSize: rsp ja foi baixado pelo
+                // 'sub' acima e os argumentos sao relativos ao novo rsp.
+                out << "    mov qword [rsp + " << (32 + 8 * (i - 4)) << "], rax\n";
             }
 
             out << "    call " << inst.Extra->Text << "\n";
@@ -960,7 +962,7 @@ void X64Generator::EmitArithmetic(
     StackSlots& slots
 )
 {
-    const Type& type = inst.ResultTy;
+    const Exir::Type& type = inst.ResultTy;
     const Exir::Value& left = inst.Operands[0];
     const Exir::Value& right = inst.Operands[1];
 
@@ -1110,7 +1112,7 @@ void X64Generator::EmitWideBinary(
     StackSlots& slots
 )
 {
-    const Type& type = inst.ResultTy;
+    const Exir::Type& type = inst.ResultTy;
     const std::uint32_t bytes = StorageBytes(type);
     const std::string dstMem = SlotMemory(slots, inst.DstId, SlotBytes(type));
 
@@ -1235,8 +1237,8 @@ void X64Generator::EmitFloatBinary(
     StackSlots& slots
 )
 {
-    const Type& type = inst.ResultTy;
-    const Type repr = type.Representation();
+    const Exir::Type& type = inst.ResultTy;
+    const Exir::Type repr = type.Representation();
 
     const char* helper = nullptr;
     switch (inst.Op)
@@ -1273,8 +1275,8 @@ void X64Generator::EmitFixedBinary(
     StackSlots& slots
 )
 {
-    const Type& type = inst.ResultTy;
-    const Type repr = type.Representation();
+    const Exir::Type& type = inst.ResultTy;
+    const Exir::Type repr = type.Representation();
     const std::uint32_t bytes = StorageBytes(type);
 
     switch (inst.Op)
@@ -1372,7 +1374,7 @@ void X64Generator::EmitCompare(
     StackSlots& slots
 )
 {
-    Type valueType = inst.Operands[0].Ty;
+    Exir::Type valueType = inst.Operands[0].Ty;
     if (!valueType.IsValid() || valueType.IsVoid())
     {
         valueType = inst.Operands[1].Ty;
@@ -1421,7 +1423,7 @@ void X64Generator::EmitWideCompare(
     StackSlots& slots
 )
 {
-    Type valueType = inst.Operands[0].Ty.Representation();
+    Exir::Type valueType = inst.Operands[0].Ty.Representation();
     const std::uint32_t bytes = StorageBytes(valueType);
 
     EmitOperandAddress(out, inst.Operands[0], slots, "rcx", 0);
@@ -1443,7 +1445,7 @@ void X64Generator::EmitFloatCompare(
     StackSlots& slots
 )
 {
-    Type valueType = inst.Operands[0].Ty.Representation();
+    Exir::Type valueType = inst.Operands[0].Ty.Representation();
     const std::string dstMem = SlotMemory(slots, inst.DstId, 8);
 
     EmitOperandAddress(out, inst.Operands[0], slots, "rcx", 0);
@@ -1486,8 +1488,8 @@ void X64Generator::EmitUnary(
     StackSlots& slots
 )
 {
-    const Type& type = inst.ResultTy;
-    const Type repr = type.Representation();
+    const Exir::Type& type = inst.ResultTy;
+    const Exir::Type repr = type.Representation();
 
     if (type.IsFloat())
     {
@@ -1582,11 +1584,11 @@ void X64Generator::EmitConv(
     StackSlots& slots
 )
 {
-    const Type dst = inst.ResultTy;
-    const Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
+    const Exir::Type dst = inst.ResultTy;
+    const Exir::Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
 
-    const Type dstRepr = dst.Representation();
-    const Type srcRepr = src.Representation();
+    const Exir::Type dstRepr = dst.Representation();
+    const Exir::Type srcRepr = src.Representation();
 
     if (!dstRepr.IsFloat() && !dstRepr.IsFixed() &&
         !srcRepr.IsFloat() && !srcRepr.IsFixed())
@@ -1738,8 +1740,8 @@ void X64Generator::EmitCast(
     StackSlots& slots
 )
 {
-    const Type& dst = inst.ResultTy;
-    const Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
+    const Exir::Type& dst = inst.ResultTy;
+    const Exir::Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
 
     if (IsRegion(dst))
     {
@@ -1790,7 +1792,7 @@ void X64Generator::EmitWideCopy(
 void X64Generator::EmitWideExtendFill(
     std::ostringstream& out,
     const Exir::Value& source,
-    const Type& sourceType,
+    const Exir::Type& sourceType,
     std::uint32_t dstId,
     std::uint32_t dstBytes,
     bool signedFill,
@@ -1859,11 +1861,11 @@ void X64Generator::EmitWideExtendFill(
 void X64Generator::EmitWideMask(
     std::ostringstream& out,
     std::uint32_t dstId,
-    const Type& type,
+    const Exir::Type& type,
     StackSlots& slots
 )
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     const std::uint32_t top = repr.Bits % 8;
 
     if (repr.Bits == 0 || top == 0)
@@ -1892,7 +1894,7 @@ void X64Generator::EmitWideMask(
 void X64Generator::EmitNormalizeSlot(
     std::ostringstream& out,
     std::uint32_t dstId,
-    const Type& type,
+    const Exir::Type& type,
     StackSlots& slots
 )
 {
@@ -1955,7 +1957,7 @@ void X64Generator::EmitTerminator(
                 return;
             }
 
-            EmitOperand(out, cond, cond.Ty.IsValid() ? cond.Ty : Type::MakeUnsigned(8), "rax", slots);
+            EmitOperand(out, cond, cond.Ty.IsValid() ? cond.Ty : Exir::Type::MakeUnsigned(8), "rax", slots);
             out << "    test eax, eax\n";
             out << "    jnz .bb_" << inst.Operands[1].Id << "\n";
             out << "    jmp .bb_" << inst.Operands[2].Id << "\n";
@@ -1968,7 +1970,7 @@ void X64Generator::EmitTerminator(
 
             if (value.Kind != Exir::ValueKind::None)
             {
-                const Type type = value.Ty.IsValid() ? value.Ty : inst.ResultTy;
+                const Exir::Type type = value.Ty.IsValid() ? value.Ty : inst.ResultTy;
 
                 if (IsRegion(type))
                 {

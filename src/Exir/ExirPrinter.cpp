@@ -53,8 +53,6 @@ std::string_view OpCodeToString(OpCode op)
         case OpCode::ZExt: return "zext";
         case OpCode::SExt: return "sext";
         case OpCode::BitCast: return "bitcast";
-        case OpCode::PtrToInt: return "ptrtoint";
-        case OpCode::IntToPtr: return "inttoptr";
         case OpCode::Conv: return "conv";
 
         case OpCode::Extract: return "extract";
@@ -203,8 +201,6 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
         case OpCode::ZExt:
         case OpCode::SExt:
         case OpCode::BitCast:
-        case OpCode::PtrToInt:
-        case OpCode::IntToPtr:
         case OpCode::Conv:
             if (inst.Operands[0].Kind != ValueKind::None)
             {

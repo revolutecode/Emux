@@ -43,7 +43,7 @@ private:
     void EmitWideExtendFill(
         std::ostringstream& out,
         const Exir::Value& source,
-        const Type& sourceType,
+        const Exir::Type& sourceType,
         std::uint32_t dstId,
         std::uint32_t dstBytes,
         bool signedFill,
@@ -52,7 +52,7 @@ private:
 
     // Restaura os bits de padding acima de Bits no byte mais alto de uma
     // regiao larga: sem isto uma conta assinada deixa o sinal a descoberto.
-    void EmitWideMask(std::ostringstream& out, std::uint32_t dstId, const Type& type, StackSlots& slots);
+    void EmitWideMask(std::ostringstream& out, std::uint32_t dstId, const Exir::Type& type, StackSlots& slots);
 
     // Endereco de armazenamento de um operando, para as rotinas do runtime.
     void EmitOperandAddress(
@@ -76,7 +76,7 @@ private:
     void EmitOperand(
         std::ostringstream& out,
         const Exir::Value& value,
-        const Type& type,
+        const Exir::Type& type,
         const char* reg,
         StackSlots& slots
     );
@@ -89,7 +89,7 @@ private:
     void EmitNormalizeSlot(
         std::ostringstream& out,
         std::uint32_t dstId,
-        const Type& type,
+        const Exir::Type& type,
         StackSlots& slots
     );
 

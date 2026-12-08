@@ -4,6 +4,7 @@
 #include "Emux/Compiler/SourceLocation.hpp"
 #include "Emux/Compiler/Type/Type.hpp"
 #include "Emux/Exir/Exir.hpp"
+#include "Emux/Lowering/ExirTypeAdapter.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -43,6 +44,8 @@ public:
         loopStack.clear();
         funcName.clear();
         funcRet = Type{};
+        currentSretSlot.reset();
+        currentSretBytes = 0;
         globalTypes = nullptr;
         functionSignatures.clear();
         localSlotIds.clear();
@@ -119,9 +122,9 @@ public:
     {
         if (externalGlobalIdSet.contains(id))
         {
-            return Exir::Value::MakeExternal(id, ty);
+            return Exir::Value::MakeExternal(id, LoweringDetail::ToExirType(ty));
         }
-        return Exir::Value::MakeGlobal(id, ty);
+        return Exir::Value::MakeGlobal(id, LoweringDetail::ToExirType(ty));
     }
 
     // Nome cru, nome IR e nome sem namespace: os tres podem aparecer numa
@@ -163,7 +166,8 @@ public:
         Exir::Global g;
         g.Id = externGlobalCounter++;
         g.Name = irName;
-        g.Ty = decl->second;
+        g.Ty = LoweringDetail::ToExirType(decl->second);
+        g.ByteSize = decl->second.IsValid() ? decl->second.GetByteSize() : 0;
 
         const std::uint32_t id = g.Id;
         externGlobalIds.emplace(name, id);
@@ -194,7 +198,8 @@ public:
         Exir::Global g;
         g.Id = globalCounter++;
         g.Name = "__emux_str" + std::to_string(stringLabels.size());
-        g.Ty = Type::MakeBuffer(static_cast<std::uint32_t>(text.size() + 1) * 8);
+        g.Ty = Exir::Type::MakeUnsigned(8);
+        g.ByteSize = static_cast<std::uint32_t>(text.size() + 1);
         g.IsConst = true;
         for (const char c : text)
         {
@@ -241,7 +246,8 @@ public:
         Exir::Global g;
         g.Id = globalCounter++;
         g.Name = "__emux_c" + std::to_string(wideConstantIds.size());
-        g.Ty = ty;
+        g.Ty = LoweringDetail::ToExirType(ty);
+        g.ByteSize = ty.IsValid() ? ty.GetByteSize() : 0;
         g.IsConst = true;
         g.InitialData = std::move(bytes);
 
@@ -258,6 +264,26 @@ public:
     {
         return tempCounter++;
     }
+
+    // Aloca uma regiao anonima na frame da funcao atual (struct/array passado
+    // ou devolvido por valor). O slot nao tem nome visivel no frontend: a sua
+    // unica finalidade e dar memoria estavel ao 'memcpy' da ABI.
+    std::uint32_t NewRegionLocal(std::uint32_t bytes)
+    {
+        Exir::LocalSlot slot;
+        slot.Id = localCounter++;
+        slot.Name = "__region" + std::to_string(slot.Id);
+        slot.Ty = Exir::Type::MakeUnsigned(8);
+        slot.ByteSize = bytes;
+        CurrentFunction->Locals.push_back(std::move(slot));
+        return slot.Id;
+    }
+
+    // Parametro oculto de retorno (sret) da funcao atual, quando o retorno e
+    // um agregado que nao cabe na palavra nativa. O slot guarda o ponteiro
+    // fornecido pelo chamador; 'currentSretBytes' e o tamanho a copiar.
+    std::optional<std::uint32_t> currentSretSlot;
+    std::uint32_t currentSretBytes = 0;
 
     Exir::BasicBlock* CreateBlock(std::string name = "")
     {
@@ -380,6 +406,8 @@ public:
         localSlotIds.clear();
         localTypes.clear();
         loopStack.clear();
+        currentSretSlot.reset();
+        currentSretBytes = 0;
     }
 };
 

@@ -772,14 +772,13 @@ void FoldConstant(Node& node)
 
 // Um bloco b e uma regiao estatica dona; usado como valor decai para o
 // endereco do primeiro byte, tal como um array em C++.
-Type DecayBuffer(const Type& type, std::uint32_t pointerBits)
+Type DecayBufferOrArray(const Type& type, std::uint32_t pointerBits)
 {
-    if (!type.IsBuffer())
+    if (type.IsBuffer() || type.IsArray())
     {
-        return type;
+        return Type::MakePointer(Type::MakeUnsigned(8), pointerBits);
     }
-
-    return Type::MakePointer(Type::MakeUnsigned(8), pointerBits);
+    return type;
 }
 
 // Versoes livres de IsStructType/FindStruct/StructsCompatible: ValidateModuleCalls
@@ -1162,13 +1161,28 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
     // Tipo de template ainda nao resolvido (ex.: 'T' em 'Foo<T>(T x) T').
     // Cria um Nominal apontando para invalido que sera substituido pelo tipo
     // concreto em tempo de compilacao quando a funcao generica for instanciada.
-    // So aplica a identificadores simples (letras/underscore) para nao mascarar
-    // erros de tipos primitivos ou usings escritos errado.
+    // So aplica a identificadores puros (apenas letras e underscores, sem
+    // dígitos) para nao mascarar erros de tipos primitivos ou usings escritos
+    // errado (ex.: 'u4294967296' nao e um template param, e um tipo invalido).
     if (!base.has_value() || !base->IsValid())
     {
-        if (!text.empty() &&
+        bool simpleIdent = !text.empty() &&
             (std::isalpha(static_cast<unsigned char>(text.front())) ||
-             text.front() == '_'))
+             text.front() == '_');
+        if (simpleIdent)
+        {
+            for (char c : text)
+            {
+                // So letras e underscores: dígitos significam que parece um
+                // tipo numerico (ex.: u4294967296) e nao um template param.
+                if (!std::isalpha(static_cast<unsigned char>(c)) && c != '_')
+                {
+                    simpleIdent = false;
+                    break;
+                }
+            }
+        }
+        if (simpleIdent)
         {
             base = Type::MakeTemplateParam(text);
         }
@@ -2843,33 +2857,26 @@ void SemanticAnalyzer::DeclareFunction(
     }
     else
     {
-        // Uma struct por valor mantem o tipo nominal (nao decai para ponteiro);
-        // os bytes viajam num registo da palavra nativa. Os restantes blocos
-        // continuam a decair para o endereco do primeiro byte.
-        funcRetType = IsStructType(*rtype) ? *rtype : DecayBuffer(*rtype, m_PointerBits);
+        // Structs e arrays por valor mantem o tipo do frontend (nao decaem);
+        // os buffers crus continuam a decair para o endereco do primeiro byte.
+        const bool aggregateRet = IsStructType(*rtype) ||
+            rtype->Representation().IsArray();
+        funcRetType = aggregateRet ? *rtype : DecayBufferOrArray(*rtype, m_PointerBits);
 
-        if (IsStructType(funcRetType))
+        if (aggregateRet)
         {
-            const std::uint32_t wordBytes = m_PointerBits / 8;
-            if (funcRetType.GetByteSize() > wordBytes)
-            {
-                m_Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    function.ReturnType.Location,
-                    "Funcao '" + name + "' nao pode retornar '" +
-                    funcRetType.DisplayName() + "' por valor; structs com mais de " +
-                    std::to_string(wordBytes) +
-                    " bytes nao sao suportados em retornos. Use um ponteiro."
-                );
-            }
-            else if (function.Attrs.Has(AttrId::DllImport))
+            // Tamanho arbitrario: structs acima da palavra nativa e arrays
+            // viajam por ponteiro oculto (sret), fornecido pelo chamador. A
+            // ABI nativa (dllimport) continua a nao suportar agregados por
+            // valor.
+            if (function.Attrs.Has(AttrId::DllImport))
             {
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
                     function.ReturnType.Location,
                     "Funcao '" + name + "' nao pode retornar '" +
                     funcRetType.DisplayName() +
-                    "'; a ABI nativa nao suporta structs por valor em retornos. Use um ponteiro."
+                    "'; a ABI nativa nao suporta structs ou arrays por valor em retornos. Use um ponteiro."
                 );
             }
         }
@@ -2962,30 +2969,25 @@ void SemanticAnalyzer::DeclareFunction(
         }
         else
         {
-            parameterType = IsStructType(*ptype) ? *ptype : DecayBuffer(*ptype, m_PointerBits);
+            // Structs e arrays por valor mantem o tipo do frontend (nao
+            // decaem); os buffers crus continuam a decair para ponteiro.
+            const bool aggregateParam = IsStructType(*ptype) ||
+                ptype->Representation().IsArray();
+            parameterType = aggregateParam ? *ptype : DecayBufferOrArray(*ptype, m_PointerBits);
 
-            if (IsStructType(parameterType))
+            if (aggregateParam)
             {
-                const std::uint32_t wordBytes = m_PointerBits / 8;
-                if (parameterType.GetByteSize() > wordBytes)
-                {
-                    m_Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        param.Type.Location,
-                        "Parametro '" + pname + "' de '" + name + "' nao pode ser '" +
-                        parameterType.DisplayName() + "' por valor; structs com mais de " +
-                        std::to_string(wordBytes) +
-                        " bytes nao sao suportados em parametros. Use um ponteiro."
-                    );
-                }
-                else if (function.Attrs.Has(AttrId::DllImport))
+                // Structs acima da palavra nativa e arrays viajam por ponteiro
+                // para uma copia do chamador (byval). A ABI nativa (dllimport)
+                // continua a nao suportar agregados por valor.
+                if (function.Attrs.Has(AttrId::DllImport))
                 {
                     m_Diagnostics.Add(
                         DiagnosticLevel::Error,
                         param.Type.Location,
                         "Parametro '" + pname + "' de '" + name + "' nao pode ser '" +
                         parameterType.DisplayName() +
-                        "'; a ABI nativa nao suporta structs por valor em parametros. Use um ponteiro."
+                        "'; a ABI nativa nao suporta structs ou arrays por valor em parametros. Use um ponteiro."
                     );
                 }
             }
@@ -5059,9 +5061,16 @@ Type SemanticAnalyzer::AnalyzeSizeof(
     {
         if (const auto resolved = ResolveType(node.Type.Text, m_CurrentScopePrefix))
         {
-            operandType = *resolved;
+            // Um identificador que so e um parametro de template nao resolvido
+            // (ex. 'g8' nao e tipo) nao serve para sizeof: continua a busca como
+            // variavel.
+            if (!resolved->IsTemplateParam())
+            {
+                operandType = *resolved;
+            }
         }
-        else
+
+        if (!operandType.IsValid())
         {
             // Um identificador isolado e ambiguo no parser (sizeof(x)): quando
             // nao nomeia um tipo, pode nomear uma variavel local/global, um
@@ -5073,8 +5082,11 @@ Type SemanticAnalyzer::AnalyzeSizeof(
             bool found = false;
             for (const auto& [name, type] : m_Semantic.Variables)
             {
-                if (name.size() >= suffix.size() &&
-                    name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+                // Nome simples (ex. global 'g8') ou sufixo '::nome' (ex.
+                // local 'Start::x' ou global 'Main::g8').
+                if (name == simple ||
+                    (name.size() >= suffix.size() &&
+                     name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0))
                 {
                     operandType = type;
                     found = true;

@@ -1,8 +1,7 @@
 # Módulos
 
-Este documento descreve o modelo de módulos do Emux (ideia 10). A
-implementação é incremental; a secção [Estado atual](#estado-atual) separa o
-que já funciona do que fica para as fases seguintes.
+Este documento descreve o modelo de módulos implementado no Emux. A secção
+[Estado atual](#estado-atual) resume o que existe.
 
 ---
 
@@ -29,11 +28,11 @@ independentemente do ficheiro:
 ```emux
 // math_core.ex
 [Math]
-global Soma(i32 a, i32 b) i32 { return a + b }
+global Soma(a : i32, b : i32) i32 { return a + b }
 
 // math_more.ex
 [Math]
-global Dobro(i32 v) i32 { return Soma(v, v) }
+global Dobro(v : i32) i32 { return Soma(v, v) }
 ```
 
 As duas declarações vivem em `[Math]` e a compilação produz **um objeto por
@@ -122,11 +121,11 @@ O antigo `[[import("dll")]]` colidia com a keyword `import` e foi renomeado:
 ```emux
 // antes
 [[import("kernel32")]]
-global Sleep(u32 ms) void
+global Sleep(ms : u32) void
 
 // agora
 [[dllimport("kernel32")]]
-global Sleep(u32 ms) void
+global Sleep(ms : u32) void
 ```
 
 Usar `[[import(...)]]` produz um erro explícito que indica `[[dllimport]]`.
@@ -180,13 +179,6 @@ Já implementado nesta fase:
   função de entrada e não incluem o stub `emux_entry` nem o runtime numérico
   (o consumidor fornece ambos), evitando símbolos `__emux_*` duplicados.
 
-Trabalho futuro (fora do âmbito inicial da ideia 10):
-
-- **Representação explícita completa**: símbolos públicos/privados, externos
-  necessários e interface hash por módulo.
-- **Projetos como módulos separados**: hoje as dependências são fundidas em
-  `sources`; a separação por projeto entra com o grafo de projetos.
-
 ## 9. Exemplo completo
 
 ```emux
@@ -198,7 +190,7 @@ global struct Pair {
     y : i32
 }
 
-global Soma(i32 a, i32 b) i32 {
+global Soma(a : i32, b : i32) i32 {
     return a + b
 }
 

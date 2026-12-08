@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Emux/Compiler/Type/Type.hpp"
 #include "Emux/Core/Abi.hpp"
+#include "Emux/Exir/ExirType.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -45,9 +45,9 @@ enum class OpCode : std::uint8_t
     CmpUgt, CmpSgt,
     CmpUge, CmpSge,
 
-    // Casts Estritos
+    // Casts Estritos. Ponteiro <-> inteiro tambem e uma reinterpretacao de
+    // bits, logo usa BitCast: nao existem opcodes dedicados.
     Trunc, ZExt, SExt, BitCast,
-    PtrToInt, IntToPtr,
     // Conversao numerica: muda classe (inteiro, float, fixo) ou escala, pelo
     // que NAO preserva o padrao de bits. BitCast e so reinterpretacao.
     Conv,
@@ -208,6 +208,14 @@ struct LocalSlot
     std::size_t Alignment = 0;
     bool IsFramePinned = false;   // [[frame]]: slot fixo na stack, nunca eliminado/coalescido
     bool IsVolatile = false;      // [[volatile]]: leituras/escritas nao podem ser elididas
+    // Tamanho real da regiao quando o slot guarda uma struct/array do
+    // frontend (o tipo escalar do IR nao carrega essa informacao).
+    std::uint32_t ByteSize = 0;
+
+    std::uint32_t AllocBytes() const
+    {
+        return RegionBytes(ByteSize, Ty);
+    }
 };
 
 struct Parameter
@@ -251,6 +259,19 @@ struct Global
     bool IsConst = false;
     bool IsExported = true;
     std::vector<std::uint8_t> InitialData; // Bytes literais (.data / .rdata)
+    // Tamanho reservado em .bss quando o global e uma regiao do frontend
+    // (struct/array) ou quando InitialData nao o declara.
+    std::uint32_t ByteSize = 0;
+
+    std::uint32_t AllocBytes() const
+    {
+        if (!InitialData.empty())
+        {
+            return static_cast<std::uint32_t>(InitialData.size());
+        }
+
+        return RegionBytes(ByteSize, Ty);
+    }
 };
 
 struct Export

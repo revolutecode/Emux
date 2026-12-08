@@ -759,7 +759,7 @@ O uso anterior de [[local]] era apenas uma ponte de transicao.
 No modelo implementado e validado:
 - 'local' define simbolos visiveis unicamente no modulo/arquivo ou corpo da funcao:
     local x : i32 = 10
-    local Helper(i32 a) i32 { ... }
+    local Helper(a : i32) i32 { ... }
 - 'global' define simbolos publicos/exportados acessiveis por outros modulos do projeto:
     global x : i32 = 20
     global Start() i32 { ... }
@@ -2037,3 +2037,47 @@ Decisões:
 Validação:
 - `cmake --build build --parallel 4`
 - `build/emux.exe --test tests/suite.json`: 77/77, incluindo `project_static_library`.
+
+## 2026-12-08 - Ideia 14 (fase 2): Agregados por valor de qualquer tamanho
+
+Contexto: a fase 1 fechou a Exir V3.1 (tipos proprios, regioes como ponteiro +
+tamanho) e a correcao pontual de arrays/buffers. Faltava alargar a ABI por valor:
+o incremento C da ideia 3 rejeitava structs acima da palavra nativa e os arrays
+declarados em parametros decaiam para ponteiro.
+
+Decisoes:
+- Structs ate a palavra nativa (8 bytes em x86_64, 4 em x86) mantem o carrier
+  inteiro. Structs maiores e arrays tipados usam um ponteiro oculto:
+  - parametro *byval*: o chamador passa o endereco da sua regiao; o callee cria
+    uma regiao propria na frame (`NewRegionLocal`) e copia os bytes no bloco de
+    entrada, antes do corpo;
+  - retorno *sret*: o chamador reserva uma regiao temporaria na propria frame e
+    passa o endereco como ultimo argumento; a assinatura IR do callee devolve
+    `void` e o `return` faz `memcpy` para o destino antes de `ret`.
+- `IsAggregateValue` (struct nominal com representacao Buffer ou array tipado) e
+  `AggregateUsesPointer` (arrays sempre; structs acima da palavra) concentram a
+  decisao no frontend do lowering. `IsStructValue` continua a significar apenas a
+  struct pequena do carrier; nao foi introduzido `IsRegion` generico.
+- Arrays declarados como `T[N]` em parametros/retornos deixam de decair e passam
+  por valor. Buffers `bN`/`BN` continuam a decair para `u8*`.
+- `[[dllimport]]` continua a rejeitar agregados por valor em parametros e
+  retornos: a ABI C nao tem byval/sret do Emux. A mensagem passou a dizer
+  "structs ou arrays".
+- O callee referencia o parametro pelo slot da regiao local (nao pelo slot do
+  ponteiro ABI), pelo que mutacoes ficam isoladas. Um literal agregado continua a
+  ser materializado diretamente na regiao local.
+- A ABI gerada muda (ponteiro oculto), por isso `object_format` sobe de 20 para
+  21; o `compiler` mantem-se 0.9.0 ate ao corte de release.
+- Bug encontrado no caminho: no gerador NASM x64 os argumentos 5.º+ eram
+  escritos em `[rsp + m_FrameSize + 32 + 8*(i-4)]` depois do `sub rsp, reserved`;
+  o correto e `[rsp + 32 + 8*(i-4)]` (o AsmJit ja estava certo). O erro corrompia
+  chamadas com mais de quatro argumentos e era a causa do access violation em
+  `project_std_io`.
+
+Validacao:
+- `cmake --build build/debug --parallel 4`.
+- `build/debug/emux.exe --test tests/suite.json`: 91/91 (inclui
+  `exec_struct_large` em `-O0` e `-O2`, exit 237).
+- `exec_struct_large.ex` tambem validado com `--generator asmjit --linker
+  builtin` (exit 237). O caminho x86 nao foi executado nesta maquina porque o
+  linker tcc apenas suporta x86_64 e faltam as bibliotecas MinGW de 32 bits.

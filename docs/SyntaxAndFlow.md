@@ -37,7 +37,7 @@ global Start() i32 {
 ```emux
 [Math]
 
-global Soma(i32 a, i32 b) i32 {
+global Soma(a : i32, b : i32) i32 {
     return a + b
 }
 
@@ -55,11 +55,9 @@ inclusão textual do preprocessador e não substitui imports. Importar o mesmo
 módulo duas vezes é válido; imports inexistentes, públicos duplicados e ciclos
 de import produzem diagnóstico.
 
-> Estado atual da ideia 10: a agregação multi-ficheiro, o grafo de imports
-> (existência e ciclos) e a sintaxe `import`/`friend` já funcionam. A
-> verificação de visibilidade que exige `import`/`friend` para aceder a
-> símbolos de outro módulo entra numa fase seguinte; até lá, o código atual
-> continua a compilar sem imports explícitos. Ver `docs/Modules.md`.
+O modelo de módulos está completo: agregação multi-ficheiro, grafo de imports
+(existência e ciclos), `import`/`friend` e verificação de visibilidade. Ver
+`docs/Modules.md` para os detalhes.
 
 ### Propriedades da seção (atributos inline)
 
@@ -99,12 +97,12 @@ Funções são declaradas diretamente com o modificador de visibilidade desejado
 [Main]
 
 // Função pública/exportada (visível para outros módulos e ligada no linker)
-global Calcular(i32 base, i32 multiplicador) i32 {
+global Calcular(base : i32, multiplicador : i32) i32 {
     return base * multiplicador
 }
 
 // Função privada/local (visível apenas dentro deste módulo/arquivo)
-local AuxiliarInterno(i32 valor) i32 {
+local AuxiliarInterno(valor : i32) i32 {
     return valor + 1
 }
 
@@ -113,6 +111,11 @@ global Start() i32 {
 }
 ```
 
+- Parâmetros usam a forma `nome : tipo`, a mesma dos campos de struct.
+  Atributos de parâmetro precedem o nome:
+  `global F([[restrict]] p : Pair) i32`.
+- A declaração `Tipo nome` (tipo primeiro) não é aceite.
+
 ### 2.2 Funções genéricas (templates)
 
 Uma função pode ser parametrizada por tipos com `<...>` entre o nome e a lista
@@ -120,12 +123,12 @@ de parâmetros. Cada chamada com tipos concretos gera uma instância própria
 (monomorfização) com símbolo concreto, por exemplo `Main::Identidade$i32`:
 
 ```emux
-global Identidade<T>(T valor) T {
+global Identidade<T>(valor : T) T {
     local copia : T = valor
     return copia
 }
 
-global Soma<T>(T a, T b) T {
+global Soma<T>(a : T, b : T) T {
     return a + b
 }
 
@@ -167,7 +170,7 @@ local estado_interno : u32 = 100
 
 Dentro do corpo de funções, todas as variáveis locais da moldura de pilha (*stack frame*) devem ser declaradas obrigatoriamente com `local` e tipo explícito:
 ```emux
-global Processar(i32 base) i32 {
+global Processar(base : i32) i32 {
     local fator : i32 = 2
     local resultado : i32 = base * fator
     return resultado
@@ -273,13 +276,15 @@ global Start() i32 {
   qualificador) é exportada e resolve-se noutro módulo pelo nome qualificado
   (`Types::Shared`); `local struct` é privada ao módulo e o nome não resolve
   fora dele (`Unknown or invalid type`).
-- Passagem e retorno por valor (cópia) para structs até à palavra nativa
-  (8 bytes em x86_64, 4 em x86): `global Sum(Pair p) i32`, `global Make() Pair`.
-  O callee fica com uma cópia própria; mutar o parâmetro não altera o chamador.
-  Structs maiores ou em `[[import]]` exigem um ponteiro.
+- Passagem e retorno por valor (cópia) para structs e arrays de qualquer
+  tamanho: `global Sum(p : Pair) i32`, `global Make() Pair`,
+  `global SumVec(v : i32[4]) i32`, `global MakeVec() i32[4]`. O callee fica com
+  uma cópia própria; mutar o parâmetro não altera o chamador. Structs até à
+  palavra nativa usam um carrier inteiro; structs maiores e arrays usam um
+  ponteiro oculto (*byval*/*sret*). `[[dllimport]]` exige um ponteiro.
 - Compatibilidade do argumento numa chamada: por omissão segue a cópia (identidade
   nominal, ou equivalência estrutural com `[[unrestrict]]` de qualquer dos lados).
-  `[[restrict]]` no parâmetro (`global Strict([[restrict]] Pair p) i32`) exige o
+  `[[restrict]]` no parâmetro (`global Strict([[restrict]] p : Pair) i32`) exige o
   tipo nominal exato, rejeitando structs apenas com o mesmo layout e literais
   agregados anónimos. Um agregado `{ .. }` nunca é argumento direto: declare uma
   `local` do tipo e passe-a. Detalhes em

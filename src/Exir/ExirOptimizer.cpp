@@ -46,7 +46,7 @@ std::int64_t SignExtend(std::uint64_t val, std::uint32_t bits)
 
 bool IsFoldableIntType(const Type& ty)
 {
-    return ty.IsValid() && ty.IsInteger() && !ty.IsBuffer() && ty.Bits <= 64;
+    return ty.IsValid() && ty.IsInteger() && ty.Bits <= 64;
 }
 
 bool IsVolatileOp(const Instruction& inst)

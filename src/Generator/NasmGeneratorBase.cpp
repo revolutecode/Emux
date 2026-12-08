@@ -241,11 +241,12 @@ std::string NasmGeneratorBase::TranslateModule(const Exir::Ir& module)
             appendAliases(out, g->Name);
 
             const int bits = g->Ty.IsValid() ? static_cast<int>(g->Ty.Bits) : 32;
-            if (g->Ty.IsBuffer() || bits > 64)
+            const std::uint32_t alloc = g->AllocBytes();
+            if (alloc != g->Ty.GetByteSize() || bits > 64)
             {
-                // Regiao estatica de um bloco ou inteiro multi-limb: ocupa o
-                // numero de bytes do tipo.
-                out << "    resb " << std::max(1, static_cast<int>(g->Ty.GetByteSize())) << "\n";
+                // Regiao estatica de um bloco/agregado ou inteiro multi-limb:
+                // ocupa o numero de bytes reservado no global.
+                out << "    resb " << std::max<std::uint32_t>(1, alloc) << "\n";
             }
             else
             {

@@ -29,6 +29,9 @@ namespace Emux
 namespace
 {
 
+using LoweringDetail::ToExirPointer;
+using LoweringDetail::ToExirType;
+
 // Declaracoes de topo de um Program, atravessando as seccoes [Nome].
 std::vector<const Node*> TopLevelNodes(const Program& program)
 {
@@ -63,7 +66,7 @@ std::vector<std::uint8_t> ConstInitialBytes(
 {
     std::vector<std::uint8_t> bytes(type.GetByteSize(), 0);
 
-    if (type.IsBuffer())
+    if (type.IsBuffer() || type.IsArray())
     {
         if (!init || init->GetType() != NodeType::Literal)
         {
@@ -141,19 +144,19 @@ Exir::Value EmitAddress(
     const Exir::Value& target,
     const Type& pointee)
 {
-    const Type ptrTy = pointee.IsBuffer()
+    const Type ptrTy = pointee.IsBuffer() || pointee.IsArray()
         ? Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits)
         : Type::MakePointer(pointee, ctx.pointerBits);
 
     const std::uint32_t addrId = ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Addr;
-    inst.ResultTy = ptrTy;
+    inst.ResultTy = ToExirType(ptrTy);
     inst.DstId = addrId;
     inst.Operands[0] = target;
     ctx.Emit(std::move(inst));
 
-    return Exir::Value::MakeTemp(addrId, ptrTy);
+    return Exir::Value::MakeTemp(addrId, ToExirType(ptrTy));
 }
 
 // Copia e escrita de bytes de uma regiao: os operandos sao ponteiros ja
@@ -168,8 +171,35 @@ void EmitBlockCopy(
     inst.Op = Exir::OpCode::Memcpy;
     inst.Operands[0] = dst;
     inst.Operands[1] = src;
-    inst.Operands[2] = Exir::Value::MakeConstant(bytes, Type::MakeUnsigned(ctx.pointerBits));
+    inst.Operands[2] = Exir::Value::MakeConstant(
+        bytes, Exir::Type::MakeUnsigned(ctx.pointerBits));
     ctx.Emit(std::move(inst));
+}
+
+// Le um slot cujo tipo no IR ja e um ponteiro (parametro byval/sret): o slot
+// guarda o valor do ponteiro, nao a regiao apontada.
+Exir::Value LoadLocalPointer(
+    LoweringContext& ctx,
+    std::uint32_t slotId,
+    const Exir::Type& pointerTy)
+{
+    const std::uint32_t addrId = ctx.NewTempId();
+    Exir::Instruction addrInst;
+    addrInst.Op = Exir::OpCode::Addr;
+    addrInst.ResultTy = Exir::Type::MakePointer(pointerTy, ctx.pointerBits);
+    addrInst.DstId = addrId;
+    addrInst.Operands[0] = Exir::Value::MakeLocal(slotId, pointerTy);
+    ctx.Emit(std::move(addrInst));
+
+    const std::uint32_t valId = ctx.NewTempId();
+    Exir::Instruction loadInst;
+    loadInst.Op = Exir::OpCode::Load;
+    loadInst.ResultTy = pointerTy;
+    loadInst.DstId = valId;
+    loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
+    ctx.Emit(std::move(loadInst));
+
+    return Exir::Value::MakeTemp(valId, pointerTy);
 }
 
 void EmitBlockZero(LoweringContext& ctx, const Exir::Value& dst, std::uint32_t bytes)
@@ -177,8 +207,9 @@ void EmitBlockZero(LoweringContext& ctx, const Exir::Value& dst, std::uint32_t b
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Memset;
     inst.Operands[0] = dst;
-    inst.Operands[1] = Exir::Value::MakeConstant(0, Type::MakeUnsigned(8));
-    inst.Operands[2] = Exir::Value::MakeConstant(bytes, Type::MakeUnsigned(ctx.pointerBits));
+    inst.Operands[1] = Exir::Value::MakeConstant(0, Exir::Type::MakeUnsigned(8));
+    inst.Operands[2] = Exir::Value::MakeConstant(
+        bytes, Exir::Type::MakeUnsigned(ctx.pointerBits));
     ctx.Emit(std::move(inst));
 }
 
@@ -192,8 +223,6 @@ void EmitAggregateInit(
     const Exir::Value& base,
     AggregateNode& node)
 {
-    const Type addrType = Type::MakeUnsigned(ctx.pointerBits);
-
     for (std::size_t i = 0; i < node.Children.size(); ++i)
     {
         Node& element = *node.Children[i];
@@ -210,7 +239,8 @@ void EmitAggregateInit(
             // O offset de campo ja esta em bytes.
             fieldAddr = ExpressionLowering::EmitGep(
                 ExpressionLowering::ExprResult{ base, false },
-                ExpressionLowering::ExprResult{ Exir::Value::MakeConstant(offset, addrType), false },
+                ExpressionLowering::ExprResult{ Exir::Value::MakeConstant(
+                    offset, Exir::Type::MakeUnsigned(ctx.pointerBits)), false },
                 1,
                 fieldPtrTy,
                 ctx
@@ -223,10 +253,10 @@ void EmitAggregateInit(
             continue;
         }
 
-        if (fieldTy.IsBuffer())
+        if (fieldTy.IsBuffer() || fieldTy.IsArray())
         {
             auto src = ExpressionLowering::GetValue(element, ctx);
-            const std::uint32_t bytes = element.EvaluatedType.IsBuffer()
+            const std::uint32_t bytes = (element.EvaluatedType.IsBuffer() || element.EvaluatedType.IsArray())
                 ? std::min(fieldTy.GetByteSize(), element.EvaluatedType.GetByteSize())
                 : fieldTy.GetByteSize();
             EmitBlockCopy(ctx, fieldAddr, src.Val, bytes);
@@ -238,7 +268,7 @@ void EmitAggregateInit(
 
         Exir::Instruction storeInst;
         storeInst.Op = Exir::OpCode::Store;
-        storeInst.ResultTy = fieldTy;
+        storeInst.ResultTy = ToExirType(fieldTy);
         storeInst.Operands[0] = val.Val;
         storeInst.Operands[1] = fieldAddr;
         ctx.Emit(std::move(storeInst));
@@ -250,10 +280,10 @@ void EmitAggregateInit(
 // inteiros (e para ponteiros/blocos) o padrao de bits nao muda, logo nao ha
 // nada a converter -- e e justamente o caso que nao se pode transformar em
 // instrucao nova, sob pena de o backend nao lhe alojar destino.
-bool NeedsValueConversion(const Type& from, const Type& to)
+bool NeedsValueConversion(const Exir::Type& from, const Type& to)
 {
-    const Type fromRepr = from.Representation();
-    const Type toRepr = to.Representation();
+    const Exir::Type fromRepr = from.Representation();
+    const Exir::Type toRepr = ToExirType(to).Representation();
 
     if (fromRepr == toRepr)
     {
@@ -444,7 +474,10 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
         Exir::LocalSlot slot;
         slot.Id = slotId;
         slot.Name = name;
-        slot.Ty = node.EvaluatedType;
+        slot.Ty = ToExirType(node.EvaluatedType);
+        slot.ByteSize = node.EvaluatedType.IsValid()
+            ? node.EvaluatedType.GetByteSize()
+            : 0;
         slot.IsFramePinned = node.Attrs.Has(AttrId::Frame);
         slot.IsVolatile = node.Attrs.Has(AttrId::Volatile);
         m_Context->CurrentFunction->Locals.push_back(std::move(slot));
@@ -453,15 +486,15 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
             ? nullptr
             : node.Children[0].get();
 
-        // Um bloco local e uma regiao dentro do slot, nao um valor: o arranque
-        // zero-a a capacidade e depois copia-lhe os bytes do inicializador. A
-        // frame nao nasce limpa, ao contrario da .bss.
-        if (node.EvaluatedType.IsBuffer())
+        // Um bloco local ou array e uma regiao dentro do slot, nao um valor: o
+        // arranque zero-a a capacidade e depois copia-lhe os bytes do
+        // inicializador. A frame nao nasce limpa, ao contrario da .bss.
+        if (node.EvaluatedType.IsBuffer() || node.EvaluatedType.IsArray())
         {
             const std::uint32_t capacity = node.EvaluatedType.GetByteSize();
             const Exir::Value dst = EmitAddress(
                 *m_Context,
-                Exir::Value::MakeLocal(slotId, node.EvaluatedType),
+                Exir::Value::MakeLocal(slotId, ToExirType(node.EvaluatedType)),
                 node.EvaluatedType);
 
             EmitBlockZero(*m_Context, dst, capacity);
@@ -497,7 +530,7 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
 
         const Exir::Value dst = EmitAddress(
             *m_Context,
-            Exir::Value::MakeLocal(slotId, node.EvaluatedType),
+            Exir::Value::MakeLocal(slotId, ToExirType(node.EvaluatedType)),
             node.EvaluatedType);
 
         // Sem inicializador o slot tambem recebe zero: um 'local' nao e lido
@@ -507,11 +540,11 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
                   ExpressionLowering::GetValue(*init, *m_Context),
                   node.EvaluatedType, *m_Context)
             : ExpressionLowering::ExprResult{
-                  Exir::Value::MakeConstant(0, node.EvaluatedType), false };
+                  Exir::Value::MakeConstant(0, ToExirType(node.EvaluatedType)), false };
 
         Exir::Instruction storeInst;
         storeInst.Op = Exir::OpCode::Store;
-        storeInst.ResultTy = node.EvaluatedType;
+        storeInst.ResultTy = ToExirType(node.EvaluatedType);
         storeInst.Operands[0] = val.Val;
         storeInst.Operands[1] = dst;
         m_Context->Emit(std::move(storeInst));
@@ -521,7 +554,10 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
     Exir::Global g;
     g.Id = m_Context->globalCounter++;
     g.Name = LoweringContext::ReplaceDoublePoints(node.Name.Text);
-    g.Ty = node.EvaluatedType;
+    g.Ty = ToExirType(node.EvaluatedType);
+    g.ByteSize = node.EvaluatedType.IsValid()
+        ? node.EvaluatedType.GetByteSize()
+        : 0;
     g.IsConst = node.Attrs.Has(AttrId::Const);
     g.IsExported = node.IsExported ||
         (m_Semantic && m_Semantic->FriendLinkableSymbols.contains(node.Name.Text));
@@ -533,9 +569,9 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
     // Um global mutavel sem inicializador nao precisa de bytes: vai para .bss,
     // reservado e zerado pelo loader. [[const]] sem inicializador continua a
     // imprimir o bloco de zeros, porque .rdata nao tem reserva estatica.
-    if (g.Ty.IsValid() && (g.IsConst || init))
+    if (node.EvaluatedType.IsValid() && (g.IsConst || init))
     {
-        g.InitialData = ConstInitialBytes(init, g.Ty);
+        g.InitialData = ConstInitialBytes(init, node.EvaluatedType);
     }
 
     m_Context->globalIds[node.Name.Text] = g.Id;
@@ -562,12 +598,13 @@ void Lowering::LowerEnum(const EnumNode& node)
 
         const std::string irName = LoweringContext::ReplaceDoublePoints(elem.Key);
 
-        if (elem.EvaluatedType.IsBuffer())
+        if (elem.EvaluatedType.IsBuffer() || elem.EvaluatedType.IsArray())
         {
             Exir::Global g;
             g.Id = m_Context->globalCounter++;
             g.Name = irName;
-            g.Ty = elem.EvaluatedType;
+            g.Ty = ToExirType(elem.EvaluatedType);
+            g.ByteSize = elem.EvaluatedType.GetByteSize();
             g.IsConst = true;
             g.InitialData = ConstInitialBytes(
                 elem.Value.get(), elem.EvaluatedType, elem.FoldedValue);
@@ -605,11 +642,18 @@ void Lowering::LowerFunction(const FunctionNode& node)
 
     auto func = std::make_unique<Exir::Function>();
     func->Name = LoweringContext::ReplaceDoublePoints(node.Name.Text);
-    // Struct por valor: a assinatura ABI usa o carrier inteiro da palavra
-    // nativa; o tipo nominal fica so na semantica e no acesso a campo.
-    func->ReturnType = ExpressionLowering::IsStructValue(node.EvaluatedType)
-        ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
-        : node.EvaluatedType;
+    // Agregados por valor: structs ate a palavra nativa usam o carrier inteiro;
+    // structs maiores e arrays usam o ponteiro oculto (sret) fornecido pelo
+    // chamador, pelo que a funcao devolve void na IR. O tipo do frontend fica
+    // so na semantica e no acesso aos campos/elementos.
+    const bool hiddenRet = ExpressionLowering::AggregateUsesPointer(
+        node.EvaluatedType, m_Context->pointerBits);
+    func->ReturnType = hiddenRet
+        ? Exir::Type::MakeVoid()
+        : ToExirType(
+            ExpressionLowering::IsStructValue(node.EvaluatedType)
+                ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
+                : node.EvaluatedType);
     func->IsExported = node.IsExported ||
         (m_Semantic && m_Semantic->FriendLinkableSymbols.contains(node.Name.Text));
     func->NoInline = node.Attrs.Has(AttrId::NoInline);
@@ -642,50 +686,133 @@ void Lowering::LowerFunction(const FunctionNode& node)
         }
     }
 
-    // Mapeia parâmetros como slots locais iniciais
+    // Mapeia parâmetros como slots locais iniciais. Todos os slots ABI ficam
+    // antes das regioes temporarias para que o prologo do gerador associe
+    // function.Locals[i] a function.Parameters[i].
+    struct ParamAbi
+    {
+        std::string Name;
+        std::string ScopedName;
+        std::string ModuleScopedName;
+        Type FrontType;
+        std::uint32_t AbiSlot = 0;
+        bool ByPointer = false;
+    };
+    std::vector<ParamAbi> params;
+
     for (const auto& param : node.Parameters)
     {
         const std::string paramName = param.Name.Text;
         const std::string scopedName = node.Name.Text + "::" + paramName;
+
+        const Type frontTy = param.EvaluatedType;
+        const bool byPointer = ExpressionLowering::AggregateUsesPointer(
+            frontTy, m_Context->pointerBits);
+        const Type abiTy = byPointer
+            ? Type::MakePointer(Type::MakeUnsigned(8), m_Context->pointerBits)
+            : (ExpressionLowering::IsStructValue(frontTy)
+                ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
+                : frontTy);
+
         const std::uint32_t slotId = m_Context->localCounter++;
-
-        m_Context->localSlotIds[paramName] = slotId;
-        m_Context->localSlotIds[scopedName] = slotId;
-        m_Context->localTypes[paramName] = param.EvaluatedType;
-        m_Context->localTypes[scopedName] = param.EvaluatedType;
-
-        // Se a função tiver escopo de módulo/seção (ex: "main::Somar"), mapeia "main::x"
-        auto colonPos = node.Name.Text.rfind("::");
-        if (colonPos != std::string::npos)
-        {
-            const std::string modPrefix = node.Name.Text.substr(0, colonPos);
-            const std::string modScopedName = modPrefix + "::" + paramName;
-            m_Context->localSlotIds[modScopedName] = slotId;
-            m_Context->localTypes[modScopedName] = param.EvaluatedType;
-        }
-
-        // O slot do parametro struct e a regiao (tamanho da palavra, para o
-        // carrier caber); o tipo nominal fica em localTypes para o acesso a
-        // campo. O prologo do gerador guarda o registo de argumento neste slot.
-        const Type abiTy = ExpressionLowering::IsStructValue(param.EvaluatedType)
-            ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
-            : param.EvaluatedType;
+        const Exir::Type abiExirTy = ToExirType(abiTy);
 
         Exir::LocalSlot slot;
         slot.Id = slotId;
         slot.Name = paramName;
-        slot.Ty = abiTy;
+        slot.Ty = abiExirTy;
+        slot.ByteSize = abiTy.IsValid() ? abiTy.GetByteSize() : 0;
         func->Locals.push_back(std::move(slot));
 
         Exir::Parameter p;
         p.Name = paramName;
-        p.Ty = abiTy;
+        p.Ty = abiExirTy;
         func->Parameters.push_back(std::move(p));
+
+        std::string moduleScopedName;
+        const auto colonPos = node.Name.Text.rfind("::");
+        if (colonPos != std::string::npos)
+        {
+            moduleScopedName = node.Name.Text.substr(0, colonPos) + "::" + paramName;
+        }
+
+        params.push_back(ParamAbi{
+            paramName, scopedName, moduleScopedName, frontTy, slotId, byPointer });
+    }
+
+    // Parametro oculto de retorno: fica depois dos parametros do utilizador
+    // para que o chamador o possa acrescentar no fim da lista de argumentos.
+    if (hiddenRet)
+    {
+        const std::uint32_t slotId = m_Context->localCounter++;
+        const Exir::Type ptrTy = Exir::Type::MakePointer(
+            Exir::Type::MakeUnsigned(8), m_Context->pointerBits);
+
+        Exir::LocalSlot slot;
+        slot.Id = slotId;
+        slot.Name = "__sret";
+        slot.Ty = ptrTy;
+        slot.ByteSize = m_Context->pointerBits / 8;
+        func->Locals.push_back(std::move(slot));
+
+        Exir::Parameter p;
+        p.Name = "__sret";
+        p.Ty = ptrTy;
+        func->Parameters.push_back(std::move(p));
+
+        m_Context->currentSretSlot = slotId;
+        m_Context->currentSretBytes = node.EvaluatedType.GetByteSize();
+    }
+
+    // Associa os nomes do frontend ao slot que o corpo deve usar. Nos
+    // parametros por ponteiro, o slot ABI so transporta o ponteiro; o corpo
+    // trabalha sobre uma copia propria na frame.
+    struct PendingCopy
+    {
+        std::uint32_t AbiSlot;
+        std::uint32_t RegionSlot;
+        std::uint32_t Bytes;
+    };
+    std::vector<PendingCopy> pendingCopies;
+
+    for (const ParamAbi& param : params)
+    {
+        std::uint32_t slotId = param.AbiSlot;
+        if (param.ByPointer)
+        {
+            slotId = m_Context->NewRegionLocal(param.FrontType.GetByteSize());
+            pendingCopies.push_back(PendingCopy{
+                param.AbiSlot, slotId, param.FrontType.GetByteSize() });
+        }
+
+        m_Context->localSlotIds[param.Name] = slotId;
+        m_Context->localSlotIds[param.ScopedName] = slotId;
+        m_Context->localTypes[param.Name] = param.FrontType;
+        m_Context->localTypes[param.ScopedName] = param.FrontType;
+
+        if (!param.ModuleScopedName.empty())
+        {
+            m_Context->localSlotIds[param.ModuleScopedName] = slotId;
+            m_Context->localTypes[param.ModuleScopedName] = param.FrontType;
+        }
     }
 
     // Cria bloco de entrada
     Exir::BasicBlock* entryBb = m_Context->CreateBlock("entry");
     m_Context->SetInsertPoint(entryBb);
+
+    // Copia os agregados passados por ponteiro para a regiao local do callee.
+    for (const PendingCopy& copy : pendingCopies)
+    {
+        const Exir::Value src = LoadLocalPointer(
+            *m_Context,
+            copy.AbiSlot,
+            Exir::Type::MakePointer(
+                Exir::Type::MakeUnsigned(8), m_Context->pointerBits));
+        const auto dst = ExpressionLowering::AddressOfLocal(
+            *m_Context, copy.RegionSlot, Type::MakeUnsigned(8));
+        ExpressionLowering::EmitRegionCopy(*m_Context, dst.Val, src, copy.Bytes);
+    }
 
     // Constrói statements
     LowerStatements(node.Children);
@@ -903,7 +1030,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
 
             addr = EmitAddress(
                 *m_Context,
-                Exir::Value::MakeLocal(slotId, elemType),
+                Exir::Value::MakeLocal(slotId, ToExirType(elemType)),
                 elemType);
         }
         else
@@ -949,7 +1076,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
 
     // Atribuicao de bloco: o destino e uma regiao, por isso copiam-se bytes
     // da fonte em vez de armazenar um valor no endereco.
-    if (elemType.IsBuffer() && targetKind != NodeType::Index && !isDereference)
+    if ((elemType.IsBuffer() || elemType.IsArray()) && targetKind != NodeType::Index && !isDereference)
     {
         const Node& valueNode = *node.Children[0];
         const std::uint32_t capacity = elemType.GetByteSize();
@@ -967,7 +1094,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
             bytes = static_cast<std::uint32_t>(
                 std::min<std::size_t>(capacity, literal.Value.Text.size() + 1));
         }
-        else if (valueNode.EvaluatedType.IsBuffer())
+        else if (valueNode.EvaluatedType.IsBuffer() || valueNode.EvaluatedType.IsArray())
         {
             bytes = std::min(capacity, valueNode.EvaluatedType.GetByteSize());
         }
@@ -985,13 +1112,13 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
         const std::uint32_t currentId = m_Context->NewTempId();
         Exir::Instruction loadInst;
         loadInst.Op = Exir::OpCode::Load;
-        loadInst.ResultTy = elemType;
+        loadInst.ResultTy = ToExirType(elemType);
         loadInst.DstId = currentId;
         loadInst.Operands[0] = addr;
         m_Context->Emit(std::move(loadInst));
 
         val = ApplyCompound(
-            ExpressionLowering::ExprResult{ Exir::Value::MakeTemp(currentId, elemType), false },
+            ExpressionLowering::ExprResult{ Exir::Value::MakeTemp(currentId, ToExirType(elemType)), false },
             val,
             *node.CompoundOp,
             elemType,
@@ -1005,7 +1132,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
 
     Exir::Instruction storeInst;
     storeInst.Op = Exir::OpCode::Store;
-    storeInst.ResultTy = elemType;
+    storeInst.ResultTy = ToExirType(elemType);
     storeInst.Operands[0] = val.Val;
     storeInst.Operands[1] = addr;
     m_Context->Emit(std::move(storeInst));
@@ -1020,8 +1147,26 @@ void Lowering::LowerReturn(const ReturnNode& node)
     {
         auto val = ExpressionLowering::GetValue(*node.Children[0], *m_Context);
 
-        // Struct por valor: GetValue devolve o endereco da regiao; le os bytes
-        // crus como carrier inteiro e retorna-os no registo de retorno.
+        // Retorno por ponteiro oculto (sret): GetValue devolve o endereco da
+        // regiao de origem; copia os bytes para o destino do chamador e
+        // termina com 'ret void'.
+        if (m_Context->currentSretSlot)
+        {
+            const Exir::Value dst = LoadLocalPointer(
+                *m_Context,
+                *m_Context->currentSretSlot,
+                Exir::Type::MakePointer(
+                    Exir::Type::MakeUnsigned(8), m_Context->pointerBits));
+
+            ExpressionLowering::EmitRegionCopy(
+                *m_Context, dst, val.Val, m_Context->currentSretBytes);
+
+            m_Context->Emit(std::move(retInst));
+            return;
+        }
+
+        // Struct pequena por valor: GetValue devolve o endereco da regiao; le
+        // os bytes crus como carrier inteiro e retorna-os no registo.
         if (ExpressionLowering::IsStructValue(node.Children[0]->EvaluatedType))
         {
             val = ExpressionLowering::LoadStructCarrier(

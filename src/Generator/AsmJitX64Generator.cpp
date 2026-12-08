@@ -38,21 +38,21 @@ int g_FrameSize = 0;   // Tamanho total da frame, usado em StackPointer mode
         }                                                                           \
     } while (0)
 
-bool SignedLike(const Type& type)
+bool SignedLike(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return repr.IsSigned() || repr.IsFixed();
 }
 
-bool IsRegion(const Type& type)
+bool IsRegion(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return repr.IsValid() && repr.GetByteSize() > 8;
 }
 
-std::uint32_t StorageBytes(const Type& type)
+std::uint32_t StorageBytes(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     if (!repr.IsValid())
     {
         return 8;
@@ -61,15 +61,15 @@ std::uint32_t StorageBytes(const Type& type)
     return std::max<std::uint32_t>(repr.GetByteSize(), 1);
 }
 
-std::uint32_t SlotBytes(const Type& type)
+std::uint32_t SlotBytes(const Exir::Type& type)
 {
     const std::uint32_t bytes = StorageBytes(type);
     return bytes <= 8 ? 8 : ((bytes + 7) & ~7u);
 }
 
-std::uint64_t Canonicalize(std::uint64_t imm, const Type& type)
+std::uint64_t Canonicalize(std::uint64_t imm, const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     if (!repr.IsValid() || repr.Bits == 0 || repr.Bits >= 64)
     {
         return imm;
@@ -88,9 +88,9 @@ std::uint64_t Canonicalize(std::uint64_t imm, const Type& type)
 }
 
 // Empacotamento entendido pelo runtime: bits | (expoente << 20).
-std::uint64_t FloatSpec(const Type& type)
+std::uint64_t FloatSpec(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return static_cast<std::uint64_t>(repr.Bits) |
         (static_cast<std::uint64_t>(repr.FloatExponentBits()) << 20);
 }
@@ -135,8 +135,6 @@ const char* OpName(Exir::OpCode op)
         case Exir::OpCode::ZExt: return "zext";
         case Exir::OpCode::SExt: return "sext";
         case Exir::OpCode::BitCast: return "bitcast";
-        case Exir::OpCode::PtrToInt: return "ptrtoint";
-        case Exir::OpCode::IntToPtr: return "inttoptr";
         case Exir::OpCode::Conv: return "conv";
         case Exir::OpCode::Select: return "select";
         case Exir::OpCode::Call: return "call";
@@ -358,9 +356,9 @@ void StoreExact(Emitter& e, x86::Mem mem, std::uint32_t bytes, const x86::Gp& re
     }
 }
 
-void Isolate(Emitter& e, const x86::Gp& reg, const Type& type)
+void Isolate(Emitter& e, const x86::Gp& reg, const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     if (!repr.IsValid() || repr.Bits == 0 || repr.Bits >= 64)
     {
         return;
@@ -373,13 +371,13 @@ void Isolate(Emitter& e, const x86::Gp& reg, const Type& type)
         : e.Asm->shr(reg.r64(), imm(shift)));
 }
 
-void LoadTyped(Emitter& e, x86::Mem mem, const Type& type, const x86::Gp& reg)
+void LoadTyped(Emitter& e, x86::Mem mem, const Exir::Type& type, const x86::Gp& reg)
 {
     LoadExact(e, mem, std::min<std::uint32_t>(StorageBytes(type), 8), reg);
     Isolate(e, reg, type);
 }
 
-void SlotLoad(Emitter& e, x86::Mem mem, const Type& type, const x86::Gp& reg)
+void SlotLoad(Emitter& e, x86::Mem mem, const Exir::Type& type, const x86::Gp& reg)
 {
     EMUX_ASM(e.Asm->mov(reg.r64(), Sized(mem, 8)));
     Isolate(e, reg, type);
@@ -408,7 +406,7 @@ x86::Mem LocalMem(StackSlots& slots, std::uint32_t id)
 void EmitOperand(
     Emitter& e,
     const Exir::Value& value,
-    const Type& type,
+    const Exir::Type& type,
     const x86::Gp& reg,
     StackSlots& slots
 )
@@ -505,7 +503,7 @@ void EmitSetcc(Emitter& e, Exir::OpCode op, bool isSigned, const x86::Gp& dst)
     }
 }
 
-void EmitNormalizeSlot(Emitter& e, StackSlots& slots, std::uint32_t dstId, const Type& type)
+void EmitNormalizeSlot(Emitter& e, StackSlots& slots, std::uint32_t dstId, const Exir::Type& type)
 {
     if (IsRegion(type))
     {
@@ -642,7 +640,7 @@ void EmitByteFill(
 void EmitWideExtendFill(
     Emitter& e,
     const Exir::Value& source,
-    const Type& sourceType,
+    const Exir::Type& sourceType,
     std::uint32_t dstId,
     std::uint32_t dstBytes,
     bool signedFill,
@@ -705,11 +703,11 @@ void EmitWideExtendFill(
 void EmitWideMask(
     Emitter& e,
     std::uint32_t dstId,
-    const Type& type,
+    const Exir::Type& type,
     StackSlots& slots
 )
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     const std::uint32_t top = repr.Bits % 8;
 
     if (repr.Bits == 0 || top == 0)
@@ -777,7 +775,7 @@ void EmitShiftCount(
 
 void EmitWideBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type& type = inst.ResultTy;
+    const Exir::Type& type = inst.ResultTy;
     const std::uint32_t bytes = StorageBytes(type);
     const x86::Mem dstMem = SlotMem(slots, inst.DstId);
 
@@ -856,8 +854,8 @@ void EmitWideBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots
 
 void EmitFloatBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type& type = inst.ResultTy;
-    const Type repr = type.Representation();
+    const Exir::Type& type = inst.ResultTy;
+    const Exir::Type repr = type.Representation();
 
     const char* helper = nullptr;
     switch (inst.Op)
@@ -888,8 +886,8 @@ void EmitFloatBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slot
 
 void EmitFixedBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type& type = inst.ResultTy;
-    const Type repr = type.Representation();
+    const Exir::Type& type = inst.ResultTy;
+    const Exir::Type repr = type.Representation();
     const std::uint32_t bytes = StorageBytes(type);
 
     switch (inst.Op)
@@ -986,7 +984,7 @@ void EmitFixedBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slot
 
 void EmitWideCompare(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type valueType = inst.Operands[0].Ty.Representation();
+    const Exir::Type valueType = inst.Operands[0].Ty.Representation();
     const std::uint32_t bytes = StorageBytes(valueType);
 
     EmitOperandAddress(e, inst.Operands[0], slots, x86::rcx, 0);
@@ -1008,7 +1006,7 @@ void EmitFloatCompare(
     StackSlots& slots
 )
 {
-    Type valueType = inst.Operands[0].Ty.Representation();
+    Exir::Type valueType = inst.Operands[0].Ty.Representation();
     const x86::Mem dstMem = Sized(SlotMem(slots, inst.DstId), 8);
 
     EmitOperandAddress(e, inst.Operands[0], slots, x86::rcx, 0);
@@ -1074,11 +1072,11 @@ void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots);
 
 void EmitConv(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type dst = inst.ResultTy;
-    const Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
+    const Exir::Type dst = inst.ResultTy;
+    const Exir::Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
 
-    const Type dstRepr = dst.Representation();
-    const Type srcRepr = src.Representation();
+    const Exir::Type dstRepr = dst.Representation();
+    const Exir::Type srcRepr = src.Representation();
 
     if (!dstRepr.IsFloat() && !dstRepr.IsFixed() &&
         !srcRepr.IsFloat() && !srcRepr.IsFixed())
@@ -1231,7 +1229,7 @@ void EmitArithmetic(
     StackSlots& slots
 )
 {
-    const Type& type = inst.ResultTy;
+    const Exir::Type& type = inst.ResultTy;
     const Exir::Value& left = inst.Operands[0];
     const Exir::Value& right = inst.Operands[1];
 
@@ -1431,7 +1429,7 @@ void EmitCompare(
     StackSlots& slots
 )
 {
-    Type valueType = inst.Operands[0].Ty;
+    Exir::Type valueType = inst.Operands[0].Ty;
     if (!valueType.IsValid() || valueType.IsVoid())
     {
         valueType = inst.Operands[1].Ty;
@@ -1469,8 +1467,8 @@ void EmitCompare(
 
 void EmitUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type& type = inst.ResultTy;
-    const Type repr = type.Representation();
+    const Exir::Type& type = inst.ResultTy;
+    const Exir::Type repr = type.Representation();
 
     if (type.IsFloat())
     {
@@ -1530,8 +1528,8 @@ void EmitUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type& dst = inst.ResultTy;
-    const Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
+    const Exir::Type& dst = inst.ResultTy;
+    const Exir::Type src = inst.Operands[0].Ty.IsValid() ? inst.Operands[0].Ty : dst;
 
     if (IsRegion(dst))
     {
@@ -1574,7 +1572,7 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     for (std::size_t i = 0; i < count; ++i)
     {
         const Exir::Value& argument = arguments[i];
-        const Type& type = argument.Ty;
+        const Exir::Type& type = argument.Ty;
 
         if (IsRegion(type))
         {
@@ -1679,7 +1677,7 @@ void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitSelect(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const Type& type = inst.ResultTy;
+    const Exir::Type& type = inst.ResultTy;
 
     if (IsRegion(type))
     {
@@ -1687,9 +1685,9 @@ void EmitSelect(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
             "asmjit x64: select on '" + type.ToString() + "' is not implemented yet.");
     }
 
-    const Type condType = inst.Operands[0].Ty.IsValid()
+    const Exir::Type condType = inst.Operands[0].Ty.IsValid()
         ? inst.Operands[0].Ty
-        : Type::MakeUnsigned(8);
+        : Exir::Type::MakeUnsigned(8);
 
     EmitOperand(e, inst.Operands[0], condType, x86::rdx, slots);
     EmitOperand(e, inst.Operands[1], type, x86::rax, slots);
@@ -1758,7 +1756,7 @@ void EmitInstruction(
 
         case Exir::OpCode::Load:
         {
-            const Type& type = inst.ResultTy;
+            const Exir::Type& type = inst.ResultTy;
 
             if (IsRegion(type))
             {
@@ -1774,7 +1772,7 @@ void EmitInstruction(
 
         case Exir::OpCode::Store:
         {
-            const Type& type = inst.ResultTy;
+            const Exir::Type& type = inst.ResultTy;
             const Exir::Value& value = inst.Operands[0];
 
             if (IsRegion(type))
@@ -1890,8 +1888,6 @@ void EmitInstruction(
         case Exir::OpCode::ZExt:
         case Exir::OpCode::SExt:
         case Exir::OpCode::BitCast:
-        case Exir::OpCode::PtrToInt:
-        case Exir::OpCode::IntToPtr:
             EmitCast(e, inst, slots);
             return;
 
@@ -1959,7 +1955,7 @@ void EmitTerminator(
                 return;
             }
 
-            EmitOperand(e, cond, cond.Ty.IsValid() ? cond.Ty : Type::MakeUnsigned(8),
+            EmitOperand(e, cond, cond.Ty.IsValid() ? cond.Ty : Exir::Type::MakeUnsigned(8),
                 x86::rax, slots);
             EMUX_ASM(e.Asm->test(x86::eax, x86::eax));
             EMUX_ASM(e.Asm->jnz(blockLabel(inst.Operands[1].Id)));
@@ -1973,7 +1969,7 @@ void EmitTerminator(
 
             if (value.Kind != Exir::ValueKind::None)
             {
-                const Type type = value.Ty.IsValid() ? value.Ty : inst.ResultTy;
+                const Exir::Type type = value.Ty.IsValid() ? value.Ty : inst.ResultTy;
 
                 if (IsRegion(type))
                 {
@@ -2009,7 +2005,7 @@ void EmitFunction(
     {
         if (liveLocals.contains(local.Id))
         {
-            slots.AllocateLocal(local.Id, static_cast<int>(SlotBytes(local.Ty)));
+            slots.AllocateLocal(local.Id, static_cast<int>(local.AllocBytes()));
         }
     }
 
@@ -2362,9 +2358,9 @@ int AsmJitX64Generator::GenerateModule(
                 ? global.Ty.Bits
                 : 32;
             std::uint32_t bytes = 8;
-            if (global.Ty.IsBuffer() || bits > 64)
+            if (global.AllocBytes() != global.Ty.GetByteSize() || bits > 64)
             {
-                bytes = std::max<std::uint32_t>(1, global.Ty.GetByteSize());
+                bytes = std::max<std::uint32_t>(1, global.AllocBytes());
             }
             else if (bits <= 8)
             {

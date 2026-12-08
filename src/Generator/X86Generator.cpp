@@ -244,18 +244,18 @@ __emux_idiv64:
 
 // Ponto fixo partilha o comportamento de inteiro com sinal; um ponteiro e uma
 // magnitude, por isso trata-se como sem sinal.
-bool SignedLike(const Type& type)
+bool SignedLike(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return repr.IsSigned() || repr.IsFixed();
 }
 
-std::uint32_t WidthOf(const Type& type)
+std::uint32_t WidthOf(const Exir::Type& type)
 {
     return type.IsValid() && type.Bits > 0 ? type.Bits : 32;
 }
 
-std::uint32_t BytesOf(const Type& type)
+std::uint32_t BytesOf(const Exir::Type& type)
 {
     if (!type.IsValid())
     {
@@ -268,12 +268,12 @@ std::uint32_t BytesOf(const Type& type)
 
 // Bytes que um argumento ou resultado ocupa na pilha: o i386 nunca empilha
 // menos de um dword.
-std::uint32_t SlotBytes(const Type& type)
+std::uint32_t SlotBytes(const Exir::Type& type)
 {
     return BytesOf(type) <= 4 ? 4 : 8;
 }
 
-bool IsWide(const Type& type)
+bool IsWide(const Exir::Type& type)
 {
     return WidthOf(type) > 32;
 }
@@ -641,7 +641,7 @@ void X86Generator::IsolateScalar(std::uint32_t bits, bool signedLike, const std:
     out << "    and " << reg << ", " << LowMask(bits) << '\n';
 }
 
-void X86Generator::LoadScalarFrom(const std::string& mem, const Type& type,
+void X86Generator::LoadScalarFrom(const std::string& mem, const Exir::Type& type,
                                   const std::string& reg, std::ostringstream& out) const
 {
     const std::uint32_t bits = WidthOf(type);
@@ -696,7 +696,7 @@ void X86Generator::LoadScalar(const Exir::Value& value, const std::string& reg,
         return;
     }
 
-    const Type type = value.Ty;
+    const Exir::Type type = value.Ty;
     if (WidthOf(type) > 32)
     {
         // Um valor largo lido para um registo de 32 bits e o seu half baixo.
@@ -707,7 +707,7 @@ void X86Generator::LoadScalar(const Exir::Value& value, const std::string& reg,
     LoadScalarFrom(Memory(ValueAddress(value, slots)), type, reg, out);
 }
 
-void X86Generator::LoadWideFrom(const std::string& mem, const Type& type,
+void X86Generator::LoadWideFrom(const std::string& mem, const Exir::Type& type,
                                 const std::string& low, const std::string& high,
                                 std::ostringstream& out) const
 {
@@ -743,7 +743,7 @@ void X86Generator::LoadWide(const Exir::Value& value, const std::string& low,
                             const std::string& high, std::ostringstream& out,
                             StackSlots& slots) const
 {
-    const Type type = value.Ty;
+    const Exir::Type type = value.Ty;
     const std::uint32_t bits = WidthOf(type);
 
     if (value.Kind == Exir::ValueKind::Constant)
@@ -767,7 +767,7 @@ void X86Generator::LoadWide(const Exir::Value& value, const std::string& low,
 X86Generator::Address X86Generator::WideOperand(const Exir::Value& value, std::uint32_t scratch,
                                                 std::ostringstream& out, StackSlots& slots) const
 {
-    const Type type = value.Ty;
+    const Exir::Type type = value.Ty;
 
     if (value.Kind == Exir::ValueKind::Constant)
     {
@@ -837,7 +837,7 @@ void X86Generator::StoreWideAt(const std::string& mem, std::uint32_t bytes,
 void X86Generator::StoreResult(const Exir::Instruction& inst, std::ostringstream& out,
                                StackSlots& slots) const
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     if (!type.IsValid() || type.IsVoid())
     {
         return;
@@ -927,7 +927,7 @@ void X86Generator::EmitGep(std::ostringstream& out, const Exir::Instruction& ins
 void X86Generator::EmitLoad(std::ostringstream& out, const Exir::Instruction& inst,
                             StackSlots& slots)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const Exir::Value& pointer = inst.Operands[0];
 
     Address base;
@@ -958,7 +958,7 @@ void X86Generator::EmitLoad(std::ostringstream& out, const Exir::Instruction& in
 void X86Generator::EmitStore(std::ostringstream& out, const Exir::Instruction& inst,
                              StackSlots& slots)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const Exir::Value& value = inst.Operands[0];
     const Exir::Value& pointer = inst.Operands[1];
 
@@ -1080,7 +1080,7 @@ void X86Generator::EmitMemcmp(std::ostringstream& out, const Exir::Instruction& 
 void X86Generator::EmitArithmetic(std::ostringstream& out, const Exir::Instruction& inst,
                                  StackSlots& slots)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
 
     if (IsWide(type))
     {
@@ -1241,7 +1241,7 @@ void X86Generator::EmitWideDivRem(const Exir::Instruction& inst, const Address& 
                                   const Address& b, bool isSigned, std::ostringstream& out,
                                   StackSlots& slots)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const bool wantsRemainder = inst.Op == Exir::OpCode::URem || inst.Op == Exir::OpCode::SRem;
     const Address dst = ScratchAddress(inst.DstId, slots);
 
@@ -1292,7 +1292,7 @@ void X86Generator::EmitWideDivRem(const Exir::Instruction& inst, const Address& 
 void X86Generator::EmitShift(std::ostringstream& out, const Exir::Instruction& inst,
                              StackSlots& slots)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const Exir::Value& count = inst.Operands[1];
 
     if (IsWide(type))
@@ -1334,7 +1334,7 @@ void X86Generator::EmitShift(std::ostringstream& out, const Exir::Instruction& i
     StoreResult(inst, out, slots);
 }
 
-void X86Generator::EmitWideShift(Exir::OpCode op, const Address& value, const Type& type,
+void X86Generator::EmitWideShift(Exir::OpCode op, const Address& value, const Exir::Type& type,
                                  std::ostringstream& out) const
 {
     out << "    mov eax, dword " << Memory(value) << '\n';
@@ -1432,7 +1432,7 @@ void X86Generator::EmitWideShift(Exir::OpCode op, const Address& value, const Ty
 void X86Generator::EmitUnary(std::ostringstream& out, const Exir::Instruction& inst,
                              StackSlots& slots)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
 
     if (IsWide(type))
     {
@@ -1477,7 +1477,7 @@ void X86Generator::EmitCompare(std::ostringstream& out, const Exir::Instruction&
                                StackSlots& slots)
 {
     // O tipo da comparacao e o dos operandos; ResultTy e so o booleano (u1/u8).
-    const Type type = inst.Operands[0].Ty;
+    const Exir::Type type = inst.Operands[0].Ty;
     const bool equality = inst.Op == Exir::OpCode::CmpEq || inst.Op == Exir::OpCode::CmpNe;
 
     if (IsWide(type))
@@ -1533,8 +1533,8 @@ void X86Generator::EmitCompare(std::ostringstream& out, const Exir::Instruction&
 void X86Generator::EmitConversion(std::ostringstream& out, const Exir::Instruction& inst,
                                   StackSlots& slots)
 {
-    const Type from = inst.Operands[0].Ty;
-    const Type to = inst.ResultTy;
+    const Exir::Type from = inst.Operands[0].Ty;
+    const Exir::Type to = inst.ResultTy;
     const std::uint32_t fromBits = WidthOf(from);
     const std::uint32_t toBits = WidthOf(to);
     const bool toWide = toBits > 32;
@@ -1599,8 +1599,6 @@ void X86Generator::EmitConversion(std::ostringstream& out, const Exir::Instructi
         }
 
         case Exir::OpCode::BitCast:
-        case Exir::OpCode::PtrToInt:
-        case Exir::OpCode::IntToPtr:
         case Exir::OpCode::Conv:
         {
             if (fromWide)
@@ -1714,7 +1712,7 @@ std::string X86Generator::CallTarget(const Exir::Instruction& inst, std::uint32_
         std::vector<std::uint32_t> sizes;
         for (std::size_t i = 0; i < inst.Extra->Arguments.size(); ++i)
         {
-            const Type type = i < function->Parameters.size()
+            const Exir::Type type = i < function->Parameters.size()
                 ? function->Parameters[i].Ty
                 : inst.Extra->Arguments[i].Ty;
             sizes.push_back(SlotBytes(type));
@@ -1809,7 +1807,7 @@ void X86Generator::EmitCall(std::ostringstream& out, const Exir::Instruction& in
     for (std::size_t i = 0; i < inst.Extra->Arguments.size(); ++i)
     {
         const Exir::Value& value = inst.Extra->Arguments[i];
-        Type as = value.Ty;
+        Exir::Type as = value.Ty;
 
         if (callee && i < callee->Parameters.size())
         {
@@ -1940,7 +1938,7 @@ void X86Generator::ReserveSlots(const Exir::Function& function, StackSlots& slot
     {
         if (liveLocals.contains(local.Id))
         {
-            slots.AllocateLocal(local.Id, BytesOf(local.Ty));
+            slots.AllocateLocal(local.Id, static_cast<int>(local.AllocBytes()));
         }
     }
 
@@ -2091,8 +2089,6 @@ void X86Generator::EmitInstruction(std::ostringstream& out, const Exir::Instruct
         case Exir::OpCode::ZExt:
         case Exir::OpCode::SExt:
         case Exir::OpCode::BitCast:
-        case Exir::OpCode::PtrToInt:
-        case Exir::OpCode::IntToPtr:
         case Exir::OpCode::Conv:
             EmitConversion(out, inst, slots);
             return;

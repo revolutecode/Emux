@@ -44,24 +44,8 @@ global Start() i32 {
     return p.a
 }
 
-// case: struct_byval_size_error
-[Case_struct_byval_size_error]
-
-struct Big {
-    a : u32,
-    b : u32,
-    c : u32
-}
-
-global Use(b : Big) i32 {
-    return b.a
-}
-
-global Start() i32 {
-    local x : Big
-    return Use(x)
-}
-
+// Structs maiores que a palavra nativa ja nao sao erro: passam por ponteiro
+// oculto (byval/sret), cobertas por exec_struct_large.
 // case: struct_byval_import_error
 [Case_struct_byval_import_error]
 

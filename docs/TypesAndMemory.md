@@ -8,7 +8,7 @@ Este documento detalha o sistema de tipos fundamentais, blocos estáticos de mem
 
 ### Inteiros
 - **Larguras padrão**: `u8`, `u16`, `u32`, `u64`, `usize` (unsigned) e `i8`, `i16`, `i32`, `i64`, `isize` (signed).
-- **Sub-byte e larguras arbitrárias**: O Emux permite definir larguras arbitrárias de inteiros em tempo de compilação de `1` bit até `UINT32_MAX` bits (ex.: `u1`, `u7`, `u24`, `u128`, `i256`, `u1000000`).
+- **Sub-byte e larguras arbitrárias**: O Emux permite definir larguras arbitrárias de inteiros em tempo de compilação de `1` bit até `65536` bits (ex.: `u1`, `u7`, `u24`, `u128`, `i256`).
 - **Ponto Fixo e Floats**: Tipos `q<bits>.<scale>` (ex: `q16.16`) e floats `f16` a `fN` (múltiplos de 8 bits).
 
 ### Apelidos de Tipos (`using`)
@@ -153,7 +153,7 @@ struct Derived : Base {
 - **Layout e partilha de prefixo**: `Derived` partilha exatamente o início da memória com `Base`. Todos os campos de `Base` ocupam os seus offsets originais (`0 .. Base.SizeBytes - 1`) na região de `Derived`, e os novos campos de `Derived` começam a partir de `Base.SizeBytes` (respeitando alinhamentos). Chamar funções de `Base` ou de `Derived` sobre esse endereço produz o mesmo resultado.
 - **Acesso direto a membros**: Uma instância de `Derived` acede diretamente a todos os campos da base e aos seus próprios (`d.x`, `d.y`, `d.z`).
 - **Atribuição e fatiamento (slice copy)**: `local b : Base = d` copia apenas a fatia inicial (`Base.SizeBytes` bytes) de `Derived` para a variável `Base`, sem erro de tamanho e sem aliasing.
-- **Passagem por valor**: Funções que esperam `Base` por valor aceitam `Derived` (`SumBase(d)`). O compilador carrega o carrier com a largura exata da `Base` esperada pela função, passando uma cópia limpa do prefixo comum.
+- **Passagem por valor**: Funções que esperam `Base` por valor aceitam `Derived` (`SumBase(d)`). O compilador passa apenas os `Base.SizeBytes` iniciais da instância (carrier se couber na palavra nativa, ou cópia por ponteiro oculto se for maior), sem os campos próprios de `Derived`.
 - **Ponteiros polimórficos sem overhead**: `Base*` aceita diretamente um endereço `Derived*` (em variáveis `local p : Base* = &d`, atribuições, retornos e argumentos de função). Leituras e escritas através do ponteiro `Base*` (`p.x`, `p.x = val`) operam sobre o endereço real da instância derivada sem custos de dispatch dinâmico.
 - **Funções de replacement**: Funções escritas sobre o tipo base operam indistintamente sobre instâncias de `Base` ou `Derived`; preservam a identidade da chamada de função regular sobre o endereço partilhado.
 - **Deteção estática de ciclos**: Ciclos na cadeia de herança (`struct A : B` e `struct B : A`) ou bases inexistentes são diagnosticados em comptime com erro explícito.
@@ -204,27 +204,38 @@ local w2 : Wrap = { q, 1 }  // um campo struct pode vir de outra struct compatí
 
 ### Passagem e retorno por valor
 
-Uma struct pode ser passada a uma função e retornada por valor (cópia), desde
-que o seu tamanho não exceda a palavra nativa (8 bytes em x86_64, 4 em x86):
+Uma struct ou um array tipado (`T[N]`) pode ser passado a uma função e retornado
+por valor (cópia), independentemente do tamanho:
 
 ```emux
-global Sum(Pair p) i32 { return p.a + p.b }   // parâmetro por valor
+global Sum(p : Pair) i32 { return p.a + p.b }   // parâmetro por valor
 global Make() Pair { local r : Pair = { 3, 4 } return r }  // retorno por valor
 local q : Pair = Make()                       // copia o resultado
+
+global SumVec(v : i32[4]) i32 { return v[0] + v[3] }  // array por valor
+global MakeVec() i32[4] { local r : i32[4] return r }
+local v : i32[4] = MakeVec()
 ```
 
-- O callee recebe uma **cópia própria**: mutar `p.campo` dentro da função não
-  altera a struct do chamador.
-- Na ABI interna os bytes crus da struct viajam num registo inteiro da palavra
-  nativa (um *carrier*); o acesso a campo continua sobre a região em memória.
-  O carrier é carregado com a largura exata da struct e zero-estendido ao
-  registo, pelo que os bytes de padding ficam a zero.
-- Structs maiores que a palavra nativa **não** são suportadas por valor em
-  parâmetros/retornos (erro de compilação); use um ponteiro (`Pair*`).
-- A ABI nativa (`[[dllimport]]`) não suporta structs por valor em parâmetros nem
-  retornos; use um ponteiro.
-- O inicializador de uma `local` aceita uma chamada que retorna a struct
-  (`local q : Pair = Make()`), copiando o bloco recebido.
+- O callee recebe sempre uma **cópia própria**: mutar um campo ou elemento
+  dentro da função não altera a região do chamador.
+- Agregados até à palavra nativa (8 bytes em x86_64, 4 em x86) usam um
+  *carrier* inteiro, como qualquer escalar do mesmo tamanho: o carrier é
+  carregado com a largura exata da struct e zero-estendido ao registo, pelo que
+  os bytes de padding ficam a zero.
+- Structs acima da palavra e arrays de qualquer tamanho usam um **ponteiro
+  oculto**. Nos parâmetros o chamador passa o endereço de uma região sua e o
+  callee copia-a para a frame (*byval*); no retorno o chamador reserva a região
+  de destino e passa o endereço como último argumento oculto (*sret*), pelo que
+  a IR do retorno é `void` e os acessos seguintes usam a região do chamador.
+- Um array declarado como parâmetro/retorno (`T[N]`) é sempre passado pelo
+  ponteiro oculto, independentemente do tamanho. Um buffer `bN`/`BN` continua a
+  decair para `u8*` como antes; só os arrays tipados mantêm o tipo por valor.
+- A ABI nativa (`[[dllimport]]`) não suporta structs nem arrays por valor em
+  parâmetros ou retornos; use um ponteiro.
+- O inicializador de uma `local` aceita uma chamada que retorna a struct/array
+  (`local q : Pair = Make()`, `local v : i32[4] = MakeVec()`), copiando o bloco
+  recebido.
 
 ### Compatibilidade em chamadas (`[[restrict]]`)
 
@@ -232,9 +243,9 @@ A verificação do argumento de struct numa chamada segue a mesma regra da cópi
 por bloco:
 
 ```emux
-global Sum(Pair p) i32 { return p.a + p.b }          // nominal por omissão
-global Loose(Pair p) i32 { return p.a + p.b }        // aceita equivalente [[unrestrict]]
-global Strict([[restrict]] Pair p) i32 { return p.a + p.b }  // identidade nominal exata
+global Sum(p : Pair) i32 { return p.a + p.b }          // nominal por omissão
+global Loose(p : Pair) i32 { return p.a + p.b }        // aceita equivalente [[unrestrict]]
+global Strict([[restrict]] p : Pair) i32 { return p.a + p.b }  // identidade nominal exata
 ```
 
 - **Por omissão**, o parâmetro aceita uma struct de **identidade nominal** igual
@@ -251,9 +262,10 @@ global Strict([[restrict]] Pair p) i32 { return p.a + p.b }  // identidade nomin
   distingue o caso `[[restrict]]`.
 - Structs distintas sem `[[unrestrict]]` continuam a ser tipos distintos: a
   passagem direta é erro (`Impossible conversion`), tal como na atribuição.
-- A verificação é só em comptime; o carrier por valor (incremento C) é o mesmo
-  nos dois modos, pelo que `[[restrict]]` não altera o código gerado nem o
-  `object_format` — apenas o que o compilador aceita.
+- A verificação é só em comptime; a representação por valor (carrier para
+  structs até à palavra, ponteiro oculto acima disso) é a mesma nos dois modos,
+  pelo que `[[restrict]]` não altera o código gerado — apenas o que o
+  compilador aceita.
 
 ### Conversão para buffer
 
@@ -298,11 +310,15 @@ O acesso a campo é lowered para `addr <base> + offset` seguido de `load`/`store
 do tipo do campo; a cópia usa a cópia de blocos existente. Um literal agregado
 materializa-se como uma sequência de `store` (um por campo, no offset anotado
 pela semântica), recursando em campos struct e usando `memcpy` na cópia de uma
-struct compatível. A passagem/retorno por valor lowers para um `load` do carrier
-inteiro no lado do chamador/retorno e um `store` no slot do parâmetro, reutilizando
-a ABI escalar existente — sem opcodes novos na Exir. Como a ABI gerada para
-parâmetros/retornos de struct muda (carrier por valor em vez de ponteiro), o
-`object_format` sobe para 16.
+struct compatível.
+
+A passagem/retorno por valor tem dois caminhos, ambos sem opcodes novos na Exir:
+structs até à palavra nativa continuam a usar `load`/`store` do carrier inteiro;
+structs maiores e arrays usam `memcpy` mediado por um ponteiro *byval* (parâmetro,
+copiado para uma região própria da frame do callee) ou *sret* (o chamador reserva
+uma região temporária, passa o endereço como último argumento e o callee faz
+`memcpy` para lá antes do `ret void`). Como a ABI gerada muda, o `object_format`
+sobe para 21.
 
 ## 4. Ponteiros e Endereçamento Cru
 

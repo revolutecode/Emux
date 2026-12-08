@@ -42,18 +42,18 @@ constexpr std::uint32_t kScratchRight = 0xFFFFFFFFu;
 constexpr std::uint32_t kScratchCarry = 0xFFFFFFFEu;
 constexpr std::uint32_t kScratchLow   = 0xFFFFFFFDu;
 
-bool SignedLike(const Type& type)
+bool SignedLike(const Exir::Type& type)
 {
-    const Type repr = type.Representation();
+    const Exir::Type repr = type.Representation();
     return repr.IsSigned() || repr.IsFixed();
 }
 
-std::uint32_t WidthOf(const Type& type)
+std::uint32_t WidthOf(const Exir::Type& type)
 {
     return type.IsValid() && type.Bits > 0 ? type.Bits : 32;
 }
 
-std::uint32_t BytesOf(const Type& type)
+std::uint32_t BytesOf(const Exir::Type& type)
 {
     if (!type.IsValid())
     {
@@ -62,12 +62,12 @@ std::uint32_t BytesOf(const Type& type)
     return std::max<std::uint32_t>(type.GetByteSize(), 1);
 }
 
-std::uint32_t SlotBytes(const Type& type)
+std::uint32_t SlotBytes(const Exir::Type& type)
 {
     return BytesOf(type) > 4 ? 8 : 4;
 }
 
-bool IsWide(const Type& type)
+bool IsWide(const Exir::Type& type)
 {
     return WidthOf(type) > 32;
 }
@@ -81,7 +81,7 @@ std::uint64_t LowMask(std::uint32_t bits)
     return (1ull << bits) - 1ull;
 }
 
-std::uint64_t Canonicalize(std::uint64_t imm, const Type& type)
+std::uint64_t Canonicalize(std::uint64_t imm, const Exir::Type& type)
 {
     const std::uint32_t bits = WidthOf(type);
     if (bits >= 64)
@@ -157,8 +157,6 @@ const char* OpName(Exir::OpCode op)
         case Exir::OpCode::ZExt: return "zext";
         case Exir::OpCode::SExt: return "sext";
         case Exir::OpCode::BitCast: return "bitcast";
-        case Exir::OpCode::PtrToInt: return "ptrtoint";
-        case Exir::OpCode::IntToPtr: return "inttoptr";
         case Exir::OpCode::Conv: return "conv";
         case Exir::OpCode::Select: return "select";
         case Exir::OpCode::Call: return "call";
@@ -414,7 +412,7 @@ void IsolateWideIn(Emitter& e, std::uint32_t bits, bool signedLike, const x86::G
     EMUX_ASM(e.Asm->and_(highReg, static_cast<std::uint32_t>((1ull << highBits) - 1ull)));
 }
 
-void LoadScalarFrom(Emitter& e, const x86::Mem& mem, const Type& type, const x86::Gp& dst,
+void LoadScalarFrom(Emitter& e, const x86::Mem& mem, const Exir::Type& type, const x86::Gp& dst,
                     const x86::Gp& scratch)
 {
     const std::uint32_t bytes = BytesOf(type);
@@ -1025,7 +1023,7 @@ void EmitGep(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
 void EmitLoad(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const Exir::Value& pointer = inst.Operands[0];
 
     Address base;
@@ -1060,7 +1058,7 @@ void EmitLoad(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
 void EmitStore(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const Exir::Value& value = inst.Operands[0];
     const Exir::Value& pointer = inst.Operands[1];
 
@@ -1214,7 +1212,7 @@ void EmitWideMultiply(Emitter& e, const Address& a, const Address& b, FunctionSt
 void EmitWideDivRem(Emitter& e, const Exir::Instruction& inst, const Address& a, const Address& b,
                     bool isSigned, FunctionState& state)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     const bool wantsRemainder = inst.Op == Exir::OpCode::URem || inst.Op == Exir::OpCode::SRem;
     const std::int32_t dstOffset = state.Slots.Temp(inst.DstId, 8);
 
@@ -1265,7 +1263,7 @@ void EmitWideDivRem(Emitter& e, const Exir::Instruction& inst, const Address& a,
 
 void EmitBinary(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
 
     if (IsWide(type))
     {
@@ -1399,7 +1397,7 @@ void EmitBinary(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
 void EmitShift(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     if (IsWide(type))
     {
         const Address value = MaterializeWide(e, inst.Operands[0], kScratchLow, state);
@@ -1470,7 +1468,7 @@ void EmitShift(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
 void EmitUnary(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type type = inst.ResultTy;
+    const Exir::Type type = inst.ResultTy;
     if (IsWide(type))
     {
         LoadWide(e, inst.Operands[0], x86::eax, x86::edx, state);
@@ -1497,8 +1495,8 @@ void EmitUnary(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
 void EmitCompare(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type leftType = inst.Operands[0].Ty;
-    const Type rightType = inst.Operands[1].Ty;
+    const Exir::Type leftType = inst.Operands[0].Ty;
+    const Exir::Type rightType = inst.Operands[1].Ty;
 
     if (IsWide(leftType) || IsWide(rightType))
     {
@@ -1591,8 +1589,8 @@ void EmitCompare(Emitter& e, const Exir::Instruction& inst, FunctionState& state
 
 void EmitConversion(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    const Type from = inst.Operands[0].Ty;
-    const Type to = inst.ResultTy;
+    const Exir::Type from = inst.Operands[0].Ty;
+    const Exir::Type to = inst.ResultTy;
     const std::uint32_t fromBits = WidthOf(from);
     const std::uint32_t toBits = WidthOf(to);
     const bool toWide = toBits > 32;
@@ -1644,8 +1642,6 @@ void EmitConversion(Emitter& e, const Exir::Instruction& inst, FunctionState& st
         }
 
         case Exir::OpCode::BitCast:
-        case Exir::OpCode::PtrToInt:
-        case Exir::OpCode::IntToPtr:
         case Exir::OpCode::Conv:
         {
             if (fromWide)
@@ -1698,7 +1694,7 @@ std::string CallTarget(const Emitter& e, const Exir::Instruction& inst, std::uin
         std::vector<std::uint32_t> sizes;
         for (std::size_t i = 0; i < inst.Extra->Arguments.size(); ++i)
         {
-            const Type type = i < function->Parameters.size()
+            const Exir::Type type = i < function->Parameters.size()
                 ? function->Parameters[i].Ty
                 : inst.Extra->Arguments[i].Ty;
             sizes.push_back(SlotBytes(type));
@@ -1782,7 +1778,7 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     for (std::size_t i = 0; i < inst.Extra->Arguments.size(); ++i)
     {
         const Exir::Value& value = inst.Extra->Arguments[i];
-        Type as = value.Ty;
+        Exir::Type as = value.Ty;
         if (callee && i < callee->Parameters.size())
         {
             as = callee->Parameters[i].Ty;
@@ -1948,8 +1944,6 @@ void EmitInstruction(Emitter& e, const Exir::Instruction& inst, FunctionState& s
         case Exir::OpCode::ZExt:
         case Exir::OpCode::SExt:
         case Exir::OpCode::BitCast:
-        case Exir::OpCode::PtrToInt:
-        case Exir::OpCode::IntToPtr:
         case Exir::OpCode::Conv:     EmitConversion(e, inst, state); break;
 
         case Exir::OpCode::Call:     EmitCall(e, inst, state); break;
@@ -1990,7 +1984,7 @@ void ReserveSlots(const Exir::Function& function, FunctionState& state)
     {
         if (liveLocals.contains(local.Id))
         {
-            state.Slots.Local(local.Id, BytesOf(local.Ty));
+            state.Slots.Local(local.Id, local.AllocBytes());
         }
     }
 
@@ -2293,9 +2287,9 @@ int AsmJitX86Generator::GenerateModule(
 
             const std::uint32_t bits = global.Ty.IsValid() ? global.Ty.Bits : 32;
             std::uint32_t bytes = 8;
-            if (global.Ty.IsBuffer() || bits > 64)
+            if (global.AllocBytes() != global.Ty.GetByteSize() || bits > 64)
             {
-                bytes = std::max<std::uint32_t>(1, global.Ty.GetByteSize());
+                bytes = std::max<std::uint32_t>(1, global.AllocBytes());
             }
             else if (bits <= 8) bytes = 1;
             else if (bits <= 16) bytes = 2;

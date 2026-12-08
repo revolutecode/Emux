@@ -1,8 +1,10 @@
-# Exir v3 — Especificação Oficial da Representação Intermediária
+# Exir v3.1 — Especificação Oficial da Representação Intermediária
 
-A **Exir v3** (Emux Intermediate Representation versão 3) é a representação intermediária do compilador Emux.
+A **Exir v3.1** (Emux Intermediate Representation versão 3.1) é a representação intermediária do compilador Emux.
 
 Ela substituiu a Exir v2, eliminando instruções ad-hoc, serialização/parsing de strings intermediárias e coerções de tipos implícitas. Esta especificação descreve apenas o que o front-end emite hoje; instruções reservadas mas ainda não emitidas não fazem parte do contrato atual.
+
+A v3.1 separa a representação de tipos do frontend: a Exir tem tipos próprios (`void`, `uN`, `iN`, `fN`, `qN.s`, `T*`) e não conhece tipos nominais, arrays nem blocos `bN`/`BN`. Uma struct, array ou buffer do frontend é uma **região de memória**: chega ao IR como um endereço (`u8*`) e os tamanhos vivem nos operandos das instruções (`memcpy`, `memset`, `gep`) e nos slots/globais.
 
 ---
 
@@ -10,7 +12,8 @@ Ela substituiu a Exir v2, eliminando instruções ad-hoc, serialização/parsing
 
 1. **Tipagem Estrita (Zero Coerções Ocultas)**:
    - Toda operação binária exige que ambos os operandos sejam estritamente do mesmo tipo (`Type(LHS) == Type(RHS)`).
-   - Conversões de largura (`trunc`, `zext`, `sext`), representação (`bitcast`) ou categorias de ponteiro (`inttoptr`, `ptrtoint`) são **sempre explícitas**.
+   - Conversões de largura (`trunc`, `zext`, `sext`), representação (`bitcast`) ou de classe numérica (`conv`) são **sempre explícitas**.
+   - Ponteiro e inteiro do mesmo tamanho reinterpretam-se como bits: `ptrtoint`/`inttoptr` não existem, usa-se `bitcast`.
 2. **Grafo de Controle de Fluxo Fechado (CFG com Blocos Básicos)**:
    - Funções são compostas exclusivamente por **Blocos Básicos** (`BasicBlock`).
    - Um bloco básico é uma sequência linear de instruções que termina obrigatoriamente com **uma única instrução terminadora** (`br`, `cbr`, `ret`).
@@ -26,7 +29,7 @@ Ela substituiu a Exir v2, eliminando instruções ad-hoc, serialização/parsing
 
 ### 2.1 Memória e Ponteiros
 
-Em Exir v3, **variáveis locais e globais são apenas endereços de memória**. Não existem instruções redundantes como `StoreVar` ou `Zero`.
+Em Exir v3.1, **variáveis locais e globais são apenas endereços de memória**. Não existem instruções redundantes como `StoreVar` ou `Zero`.
 
 #### `addr`
 - **Sintaxe**:
@@ -70,7 +73,7 @@ Em Exir v3, **variáveis locais e globais são apenas endereços de memória**. 
 #### `memcpy`
 - **Sintaxe**: `memcpy %dst_ptr, %src_ptr, %bytes`
 - **O que faz**: Copia `%bytes` contíguos da origem para o destino.
-- **Por que usar**: Atribuições de blocos (`bN`), inicialização de buffers grandes e structs.
+- **Por que usar**: Atribuições de regiões de memória (structs, arrays e buffers) e inicialização de blocos grandes.
 - **Exemplo**:
   ```text
   memcpy %dest_ptr, %origem_ptr, 64
@@ -142,7 +145,7 @@ Todas as operações binárias exigem que ambos os operandos sejam **estritament
 
 A forma textual abaixo é a do sidecar `.exir` que o compilador escreve ao lado do executável (debug/inspecção — não existe parser para esta sintaxe). Todas as conversões levam primeiro o tipo de destino e depois o tipo do operando: `%dst = <op> <T_destino> <T_origem> %val`.
 
-Cinco primitivas preservam o padrão de bits; uma única (`conv`) altera o valor.
+Quatro primitivas preservam o padrão de bits; uma única (`conv`) altera o valor.
 
 #### `trunc`
 - **Sintaxe**: `%dst = trunc <T_destino> <T_origem> %val`
@@ -161,14 +164,8 @@ Cinco primitivas preservam o padrão de bits; uma única (`conv`) altera o valor
 
 #### `bitcast`
 - **Sintaxe**: `%dst = bitcast <T_destino> <T_origem> %val`
-- **O que faz**: Reinterpreta os mesmos bits — é o que `reinterpret_cast` emite, mesmo entre classes numéricas de larguras iguais, e o que ligar endereços/blocos usa.
+- **O que faz**: Reinterpreta os mesmos bits — é o que `reinterpret_cast` emite, mesmo entre classes numéricas de larguras iguais, e o que ligar endereços/inteiros usa (incluindo `u8*` de regiões de memória).
 - **Exemplo**: `%d = bitcast u32 f32 %v`
-
-#### `ptrtoint` / `inttoptr`
-- **Sintaxe**:
-  - `%dst = ptrtoint <Uint> <ptr> %ptr`
-  - `%dst = inttoptr <ptr> <Uint> %int`
-- **O que faz**: Conversão entre endereços de ponteiros e inteiros nativos da arquitetura alvo.
 
 #### `conv`
 - **Sintaxe**: `%dst = conv <T_destino> <T_origem> %val`

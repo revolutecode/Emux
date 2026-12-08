@@ -124,6 +124,7 @@ Histórico:
 | 18 | Mudanca no otimizador: `AstOptimizer` substitui o `IROptimizer` e altera a IR emitida em `-O1+` (2026-11-22) |
 | 19 | Mudanca no otimizador: `ExirOptimizer` substitui o `AstOptimizer` e altera a IR emitida em `-O1+` (2026-11-29) |
 | 20 | Composicao da chave de cache: `linker:` e `generator:` passam a entrar na chave (2026-12-02) |
+| 21 | Agregados por valor de qualquer tamanho: structs acima da palavra nativa e arrays tipados usam ponteiro oculto byval/sret na ABI gerada (2026-12-08) |
 
 O bump de `1` para `2` foi feito precisamente porque a Exir v2 mudou a
 gramática e a semântica da IR guardada nos `.emo`; sem o bump, a cache poderia
@@ -186,6 +187,15 @@ incluir o linker (fase 1 da ideia 9) e o generator (fase 2). Como o NASM emite
 próprio, um objeto do formato 19 não pode ser reaproveitado entre
 configurações. O bump devia ter entrado nos commits das fases; foi corrigido
 num commit posterior.
+
+O bump de `20` para `21` acompanha uma mudança da ABI gerada, não da gramática
+da Exir nem do layout do `.emo`: structs com mais bytes que a palavra nativa e
+arrays tipados `T[N]` deixam de ser rejeitados/decair para ponteiro e passam a
+viajar por um ponteiro oculto. Nos parâmetros o chamador passa uma cópia própria
+(*byval*); no retorno o chamador fornece a região de destino (*sret*) e a
+assinatura IR do callee devolve `void`. Um objeto em cache do formato 20 contém
+código gerado para a convenção antiga (carrier ou ponteiro decaído) e não pode
+ser ligado a chamadores do formato 21, por isso a cache é invalidada.
 
 ## 5. Tags e releases
 
@@ -273,6 +283,8 @@ seguinte.
 
 ## 6. Proibições
 
+- Fazer bump de versão (`compiler` ou `object_format`) com a suite incompleta
+  ou vermelha: qualquer bump exige `tests/suite.json` completamente verde.
 - Editar ou voltar a versionar `include/Emux/Core/Version.hpp`.
 - Escrever a versão à mão em `CMakeLists.txt` ou duplicá-la noutro ficheiro.
 - Criar tag com a árvore suja, fora de `main` ou sem CI verde.
@@ -308,9 +320,10 @@ e publica os binários da tag.
 - Compilador: `0.9.0` (corte de 2026-12-03), que fecha as fases 0–5 da ideia
   9 (pipeline de link, TinyCC, AsmJit x64/x86, objetos ELF e linkers próprios
   PE/ELF).
-- Formato de objeto: `20` (composição da chave de cache com `linker:` e
-  `generator:`; fases 1 e 2 da ideia 9). A gramática da Exir, o layout do
-  `.emo` e a ABI gerada não mudaram.
+- Formato de objeto: `21` (agregados por valor de qualquer tamanho: structs
+  acima da palavra nativa e arrays tipados usam ponteiro oculto *byval*/*sret*
+  na ABI gerada). A gramática da Exir e o layout do `.emo` não mudaram.
+  O formato `20` tinha introduzido `linker:` e `generator:` na chave de cache.
 - Tags publicadas: `v0.2.0` até `v0.9.0`. A `v0.2.1` não tem release: o job de
   CI ficou preso no configure e não publicou artefactos. A `v0.2.2` contém o
   mesmo código e é a primeira release com binários pré-compilados, conforme a

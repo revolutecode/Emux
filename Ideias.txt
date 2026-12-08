@@ -1,16 +1,16 @@
 === Regras de Ideias
 
 Sempre que uma ideia for implementada completamente deve ser removida daqui e documentada em docs/
-A unica exceção para além do caso acima em que ideias serão removidas daqui é se forem abandonadas
+A única exceção para além do caso acima em que ideias serão removidas daqui é se forem abandonadas
 Ideias que planeja-se remover devem ser dadas como deprecadas
-Não é permitida colisão de ideias(coexistência de ideias opostas), mas é permitido questionamento
-Ë considerada resolução de ideias a implementaçao completa, deprecação ou abandono
-Estas regras tem efeito sobre as antigas(antes das regras) e novas, e este arquivo deve ser reformulado com base nisso
+Não é permitida colisão de ideias (coexistência de ideias opostas), mas é permitido questionamento
+É considerada resolução de ideias a implementação completa, deprecação ou abandono
+Estas regras têm efeito sobre as antigas (antes das regras) e novas, e este arquivo deve ser reformulado com base nisso
 docs/ deve ser usado apenas para coisas realmente implementadas, ideias devem estar aqui
-Não é permitido inconsistência/incoerencia nas ideias, elas devem ser clara e objetivas(mesmo se perguntas ou registro)
+Não é permitido inconsistência/incoerência nas ideias; elas devem ser claras e objetivas (mesmo se perguntas ou registo)
 Todo este arquivo deve seguir as regras a partir da data de alteração
-Para persistência de ideias, a remoção de uma ideia daqui deve estar direta ou indiretamente ligada a uma implementação realizada logo significa commit
-Para evitar número indefinido de ideias armazenadas, quando o número de ideia bater 10, as 5+ mais simples devem ser resolvidas até chegar a um número < 10
+Para persistência de ideias, a remoção de uma ideia daqui deve estar direta ou indiretamente ligada a uma implementação realizada, logo, significa commit
+Para evitar número indefinido de ideias armazenadas, quando o número de ideias bater 10, as 5+ mais simples devem ser resolvidas até chegar a um número < 10
 Para evitar armazenamento indefinido de uma ideia, após 3 meses armazenada uma ideia deve ser implementada completamente
 A alteração destas regras que envolva grande remodelação ou perda de ideias atuais não implementadas exige aprovação explícita do utilizador antes de ser aplicada
 No caso de violação destas regras deve envolver um commit com a correção
@@ -18,13 +18,14 @@ As regras são absolutas e entram em vigor no momento de criação/alteração
 
 === Ideias recentes ===
 
-Nota: cada item é uma ideia ainda não implementada. O que já existe está em
-docs/; o histórico das decisões implementadas está em docs/Decisions.md.
+Nota: cada item é uma ideia ainda não implementada completamente. O que já existe
+está em docs/; o histórico das decisões implementadas está em docs/Decisions.md.
 Todas as ideias respeitam a política Zero Runtime Bloat do README: verificação
 em comptime sempre que possível e nenhum runtime oculto nem verificação de
-limites em execução.
+limites em execução. Uma ideia é removida daqui assim que a implementação fica
+completa e a suite fica verde (regra 1).
 
-5. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: adiada]
+5. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: pendente, adiada]
    - Erros e avisos podem ser ligados/desligados por atributo, por exemplo
      exigir que uma função não declare locais ou que use sempre ';'.
    - [[control]] marca uma função que manipula registadores como variáveis,
@@ -60,22 +61,12 @@ limites em execução.
    Consequência: buffers deixam de precisar de tamanho múltiplo de 8, porque o
    acesso deixa de ser só por bytes.
 
-7. Lacunas de linguagem e runtime [criada: 2026-11-15 | estado: em curso]
-   Pequenas/médias:
-   - [x] Escrita larga através de static_cast<T>(buffer + K) = v.
-   - [x] sizeof.
-   - [x] Comparações mistas inteiro/ponteiro, float/fixed e inteiros > 64 bits.
-   - [x] Locais com âmbito de bloco (hoje o âmbito é a função).
-   - [x] Arrays como tipo de elemento de bloco (hoje bN/BN é memória crua).
-   - [x] Prólogo frameless rsp-relative.
-   Grandes (épicos):
-   - [ ] Multithreading, mutex e operações atómicas como operações da linguagem.
-   - [x] Metaprogramação genérica ao estilo C++.
-     Implementado: templates de função com monomorfização explícita
-     (`Nome<T>(...)`), símbolos mangled por tipo (`Modulo::Nome$i32`),
-     vários parâmetros, `T`/`T*`/`T[N]` e instanciação entre módulos.
-     Templates de struct e avaliação em tempo de compilação ficam para
-     uma fase seguinte.
+7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: pendente]
+   - Multithreading, mutex e operações atómicas como operações da linguagem.
+   - As restantes lacunas da ideia original (escrita larga via static_cast,
+     sizeof, comparações mistas, locais com âmbito de bloco, arrays como tipo
+     de elemento de bloco, prólogo frameless e templates de função) foram
+     implementadas e documentadas em docs/Decisions.md e docs/SyntaxAndFlow.md.
 
 8. ABI SysV e runtime portável [criada: 2026-11-15 | estado: pendente]
    A emissão de objetos ELF64 e de um executável ELF64 x86_64 já existe
@@ -86,89 +77,6 @@ limites em execução.
    - Runtime C sem pressupostos MS-x64.
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
-
-10. Módulos reais a partir das secções [Nome] [criada: 2026-12-02 | estado: concluída]
-   - [Nome] passa a ser a identidade do módulo Nome, não apenas decoração
-     sintática. Reabrir [Nome] em vários ficheiros acumula declarações no mesmo
-     módulo; um ficheiro pode continuar a ter várias secções. [Main] continua o
-     módulo de entrada e [nome] mantém a sintaxe atual.
-   - Nível estrutural: a secção [Nome] sobe de "atributo especial" (hoje um
-     Scope com AttrSet) para nó próprio da AST (SectionNode/ModuleNode), com
-     identidade, declarações e atributos próprios. O AttrSet deixa de acumular
-     semântica de escopo; a secção passa a ser nó de primeira classe.
-   - O AttrSet evolui para uma classe maior (novo nome a definir, por exemplo
-     AttrList/AttributeSet) com mais funcionalidades: validação por alvo
-     (função, variável, tipo, campo, parâmetro, secção/módulo), valores
-     tipados, normalização e merge determinístico. O AttrList é imutável após a
-     construção: só o parser de atributos pode alterá-lo, e todas as restantes
-     fases recebem-no como const. O parser de atributos é um componente
-     separado do parser comum, embora trabalhem em conjunto. Pequena quebra de
-     compatibilidade: o atributo [[import(...)]] (import de símbolo/DLL) colide
-     com a keyword import, pelo que é renomeado (por exemplo
-     [[dllimport(...)]] ou [[extern(...)]]), com diagnóstico para o nome antigo
-     e migração documentada.
-   - global é a API pública do módulo; local é privado ao módulo (ou variável
-     local dentro de uma função). O acesso entre módulos usa nomes qualificados
-     Nome::simbolo. Usar um local de outro módulo produz erro explícito de
-     visibilidade, não "símbolo desconhecido".
-   - Amizade entre módulos: um módulo pode declarar explicitamente outros
-     módulos como amigos (forma a definir, por exemplo friend Nome ou
-     [[friend(Nome)]]), concedendo-lhes acesso a símbolos e tipos local do
-     módulo proprietário. A amizade é dirigida (A amigo de B não implica o
-     inverso), faz parte da interface pública para validação e cache, e é
-     verificada na fase de interfaces/visibilidade. Sem declaração de amizade,
-     usar um local de outro módulo continua a ser erro explícito.
-   - import explícito, distinto de #include (que continua textual e não
-     substitui imports). Sem wildcard import nesta primeira versão e sem
-     imports relativos inferidos pelo nome do ficheiro. Importar o mesmo módulo
-     duas vezes é válido (sem duplicação nem erro inconsistente); dependências
-     circulares são rejeitadas com o ciclo no diagnóstico; imports inexistentes
-     e públicos duplicados produzem diagnóstico.
-   - Resolução independente da ordem de sources e da ordem das declarações.
-     Cobre funções, globais, structs, enums, usings e tipos; a privacidade de
-     tipos acompanha global/local; mantém compatibilidade nominal/estrutural e
-     os atributos [[restrict]]/[[unrestrict]].
-   - Pipeline por fases: (1) descoberta (pré-processar todos os fontes,
-     identificar módulos e secções, recolher imports, construir o grafo);
-     (2) registo de interfaces (só API pública: nomes, assinaturas, tipos,
-     convenções de chamada e atributos de ABI; sem corpos); (3) validação
-     (imports, tipos públicos, duplicados, visibilidade, ciclos e
-     dependências/projetos inexistentes); (4) análise semântica dos corpos e
-     resolução de nomes qualificados; (5) lowering/codegen por módulo, com os
-     símbolos externos derivados do grafo (não de backends), nomes finais
-     determinísticos e sem colisões entre módulos; (6) link resolve externos,
-     deteta públicos em falta e produz executável ou biblioteca conforme
-     project.json.
-   - Representação explícita de módulo no pipeline (nome, ficheiros, imports,
-     símbolos/tipos públicos e privados, externos necessários, dependências e
-     interface hash), com IDs/tipos estruturados em vez de strings soltas,
-     mantendo FrontendContext, SemanticContext, Module, Lowering, Exir, cache
-     e geradores coerentes.
-   - Cache incremental: interface pública separada do corpo privado. Mudar só o
-     corpo não invalida consumidores; mudar a interface invalida os módulos
-     dependentes. Expor API segura para invalidar por interface e reaproveitar
-     objetos .emo já existentes quando for seguro.
-   - Compatibilidade: a fase inicial aceita código atual sem import explícito.
-     Evitar mudar ABI, object_format, layout Exir ou sintaxe de tipos; quebras
-     necessárias vão em commit isolado com atualização de version.json e
-     VERSIONING.md.
-   - Testes: módulo num ficheiro; módulo dividido por vários ficheiros; chamada
-     antes da declaração; chamada e tipo entre módulos; local externo; import
-     inexistente; público duplicado; dependência circular; sources invertidas;
-     dependência de interface; cache após mudança privada e após mudança
-     pública; módulo com structs/enums/usings; ABI x86/x64; projeto executable
-     e static-library.
-   - Documentação: README, docs/SyntaxAndFlow.md, docs/TypesAndMemory.md (se os
-     tipos forem afetados), docs/Decisions.md e novo docs/Modules.md, com
-     exemplos de programa multi-ficheiro com módulos.
-   - Progresso: ideia concluída. Fases 1, 2 e 3 concluídas (`SectionNode`,
-     `[[dllimport]]`, agregação multi-ficheiro por módulo, `import`/`friend`,
-     ciclos permitidos, enforcement `E0231`/`E0221`, amizade dirigida, cache
-     incremental por interface de módulo, STD e suite 76/76 migradas e
-     documentadas em `docs/Modules.md`). Fase final: `AttrList` imutável com
-     parser de atributos separado (`AttrParser`), valores tipados e validação
-     por alvo; projetos `type: "library"` geram `<base>.a` sem entrada, sem
-     stub e sem runtime, validados pela suite (77/77).
 
 11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: aprovada]
    - Em vez de manter o runtime numérico em C (`runtime/emux_rt.c`) compilado
@@ -217,24 +125,54 @@ limites em execução.
        de plataforma.
 
 12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
-  - Reescrever todo o frontend do Emux compiler em Emux
-  - Manter generator, linker ou qualquer coisa dependente de libs C++/C em C/C++
-  - Devido a complexidade da ideia, isso exige resolução de algumas ideias acima
-  - Essa reescrita complicará pois exigirá escrever estruturas que no C++ são libs prontas (como vector)
-    - Talvez usar libs C
-  - Enquanto facilitará BigInt e os tipos nativos/resolviveis em comptime(poderão ser mais abrangentes)
+   - Reescrever todo o frontend do Emux compiler em Emux.
+   - Manter generator, linker ou qualquer coisa dependente de libs C++/C em C/C++.
+   - Devido a complexidade da ideia, isso exige resolução de algumas ideias acima.
+   - Essa reescrita complicará pois exigirá escrever estruturas que no C++ são
+     libs prontas (como vector).
+     - Talvez usar libs C.
+   - Enquanto facilitará BigInt e os tipos nativos/resolvíveis em comptime
+     (poderão ser mais abrangentes).
 
+13. Quebra de sintaxe: parâmetros `nome : tipo` [criada: 2026-12-07 | concluída: 2026-12-07]
+   - Parâmetros de função passam de `tipo nome` para `nome : tipo`, alinhando
+     com a sintaxe dos campos de struct (`nome : tipo`).
+   - A migração do parser, std/, runtime/, tests/ e exemplos foi feita e a suite
+     ficou completamente verde.
+   - Regra nova de versionamento: qualquer bump (compiler ou object_format) só
+     é permitido com a suite completamente verde.
+
+14. Exir V3.1: tipos próprios e independência do frontend [criada: 2026-12-07 | concluída: 2026-12-08]
+   - Representação de tipos da Exir própria (classe ou enum), separada dos tipos
+     do frontend.
+   - Redução dos tipos da Exir: remover bN/BN (bloco/buffer), mantendo ponteiros,
+     inteiros arbitrários, flutuantes arbitrários e os tipos com utilidade real.
+   - Reduzir a dependência do frontend, para permitir reutilizar a Exir mesmo
+     depois de reescrever todo o frontend (direção da ideia 12) e noutros
+     projetos de linguagem.
+   - Remover instruções redundantes: `inttoptr` e `ptrtoint` passam a usar
+     `bitcast`.
+   - Fase 2 concluída: arrays e buffers corrigidos e parâmetros/retornos por valor
+     alargados a structs e arrays de qualquer tamanho. Structs até à palavra
+     nativa usam o carrier; os maiores e os arrays usam ponteiro oculto
+     (byval/sret). `object_format` sobe para 21.
+
+15. Representação explícita e projetos como módulos [criada: 2026-12-07 | estado: pendente]
+   - Representação explícita completa de módulo: símbolos públicos/privados,
+     externos necessários e interface hash por módulo.
+   - Projetos como módulos separados: hoje as dependências são fundidas em
+     `sources`; a separação por projeto entra com o grafo de projetos.
 
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-11 (runtime numérico em Exir), 8 (ABI SysV, runtime portável e alvo ELF no
-CLI), 10 (módulos reais, independente do backend).
-A ideia 5 (diagnósticos configuráveis e [[control]]) fica adiada por decisão de
-2026-12-03; as alterações parciais foram abandonadas.
-A ideia 9 foi concluída na 0.9.0 (fases 0 a 5) e removida; o registo fica em
-docs/Decisions.md.
-As ideias 6 e 7 são transversais e avançam à medida que os itens acima entram.
+13 (sintaxe dos parâmetros) e 14 (Exir V3.1) estão concluídas; a ordem
+restante começa em 11 (runtime numérico em Exir), 8 (ABI SysV, runtime
+portável e alvo ELF no CLI), 6 (indexação por bit).
+A ideia 5 fica adiada por decisão de 2026-12-03.
+A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
+As ideias transversais e as lacunas restantes avançam à medida que estes itens
+entram.
 
 === Ideias deprecadas ===
 

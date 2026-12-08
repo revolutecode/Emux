@@ -30,10 +30,55 @@ inline bool IsStructValue(const Type& type)
     return type.IsNominal() && type.IsBuffer();
 }
 
+// Array tipado (anonimo ou escondido num using). Ao contrario dos buffers crus,
+// um array pode ser passado/retornado por valor sem decair.
+inline bool IsArrayValue(const Type& type)
+{
+    return type.Representation().IsArray();
+}
+
+// Agregado por valor: struct ou array. Os buffers crus continuam a decair para
+// ponteiro (decisao registada em Decisions.md).
+inline bool IsAggregateValue(const Type& type)
+{
+    return IsStructValue(type) || IsArrayValue(type);
+}
+
+// Agregados que nao cabem na palavra nativa viajam por ponteiro oculto:
+// o chamador passa uma copia propria (byval) e o retorno usa o ponteiro do
+// chamador (sret). Structs ate a palavra mantem o carrier inteiro; arrays usam
+// sempre o caminho por ponteiro para nao dependerem do carrier.
+inline bool AggregateUsesPointer(const Type& type, std::uint32_t pointerBits)
+{
+    if (!IsAggregateValue(type))
+    {
+        return false;
+    }
+
+    if (IsArrayValue(type))
+    {
+        return true;
+    }
+
+    return type.GetByteSize() > pointerBits / 8;
+}
+
 inline Type StructCarrier(std::uint32_t pointerBits)
 {
     return Type::MakeUnsigned(pointerBits);
 }
+
+// Materializa o endereco de um slot local como ponteiro para o tipo do
+// frontend. Regioes (struct/array) chegam ao IR como u8*, por isso o 'addr'
+// aponta para o primeiro byte da regiao.
+ExprResult AddressOfLocal(LoweringContext& ctx, std::uint32_t slotId, const Type& type);
+
+// Copia 'bytes' de 'src' para 'dst' (ambos ponteiros ja materializados).
+void EmitRegionCopy(
+    LoweringContext& ctx,
+    const Exir::Value& dst,
+    const Exir::Value& src,
+    std::uint32_t bytes);
 
 // Converte um valor para o tipo pedido, emitindo instrucoes de cast explicitas (zext, sext, trunc, etc.).
 ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& ctx);
@@ -77,6 +122,7 @@ ExprResult EmitGep(
 
 // Bytes de um elemento do tipo apontado; 1 para ponteiros opacos/blocos.
 std::uint32_t PointerElementSize(const Type& pointerType);
+std::uint32_t PointerElementSize(const Exir::Type& pointerType);
 
 // Avalia um no da AST e devolve o Exir::Value correspondente.
 ExprResult GetValue(Node& node, LoweringContext& ctx);

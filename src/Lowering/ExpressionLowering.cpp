@@ -19,6 +19,10 @@ namespace Emux
 namespace ExpressionLowering
 {
 
+using LoweringDetail::FromExirType;
+using LoweringDetail::ToExirPointer;
+using LoweringDetail::ToExirType;
+
 namespace
 {
 
@@ -66,12 +70,12 @@ ExprResult Normalize(const ExprResult& value, const Type& type, LoweringContext&
     const std::uint32_t dstId = ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Trunc;
-    inst.ResultTy = type;
+    inst.ResultTy = ToExirType(type);
     inst.DstId = dstId;
     inst.Operands[0] = value.Val;
     ctx.Emit(std::move(inst));
 
-    return ExprResult{ Exir::Value::MakeTemp(dstId, type), false };
+    return ExprResult{ Exir::Value::MakeTemp(dstId, ToExirType(type)), false };
 }
 
 // O imediato de um Value tem 64 bits: um tipo cuja representacao ocupa mais
@@ -168,7 +172,7 @@ static ExprResult MaterializeConstant(const BigInt& stored, const Type& type, Lo
             imm |= std::uint64_t(pattern[i]) << (8 * i);
         }
 
-        return ExprResult{ Exir::Value::MakeConstant(imm, type), false };
+        return ExprResult{ Exir::Value::MakeConstant(imm, ToExirType(type)), false };
     }
 
     const std::vector<std::uint8_t> bytes =
@@ -179,20 +183,20 @@ static ExprResult MaterializeConstant(const BigInt& stored, const Type& type, Lo
 
     Exir::Instruction addr;
     addr.Op = Exir::OpCode::Addr;
-    addr.ResultTy = Type::MakePointer(type, ctx.pointerBits);
+    addr.ResultTy = ToExirPointer(type, ctx.pointerBits);
     addr.DstId = addrId;
-    addr.Operands[0] = Exir::Value::MakeGlobal(globalId, type);
+    addr.Operands[0] = Exir::Value::MakeGlobal(globalId, ToExirType(type));
     ctx.Emit(std::move(addr));
 
     const std::uint32_t valId = ctx.NewTempId();
     Exir::Instruction load;
     load.Op = Exir::OpCode::Load;
-    load.ResultTy = type;
+    load.ResultTy = ToExirType(type);
     load.DstId = valId;
     load.Operands[0] = Exir::Value::MakeTemp(addrId, addr.ResultTy);
     ctx.Emit(std::move(load));
 
-    return ExprResult{ Exir::Value::MakeTemp(valId, type), false };
+    return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(type)), false };
 }
 
 ExprResult MakeNumericConstant(const BigInt& value, const Type& type, LoweringContext& ctx)
@@ -244,14 +248,14 @@ ExprResult EmitBinaryInst(Exir::OpCode op, const ExprResult& left, const ExprRes
     const std::uint32_t dstId = ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = op;
-    inst.ResultTy = resultTy;
+    inst.ResultTy = ToExirType(resultTy);
     inst.DstId = dstId;
     inst.Operands[0] = left.Val;
     inst.Operands[1] = right.Val;
     ctx.Emit(std::move(inst));
 
     return Normalize(
-        ExprResult{ Exir::Value::MakeTemp(dstId, resultTy), false }, resultTy, ctx);
+        ExprResult{ Exir::Value::MakeTemp(dstId, ToExirType(resultTy)), false }, resultTy, ctx);
 }
 
 namespace
@@ -262,13 +266,13 @@ ExprResult EmitUnaryInst(Exir::OpCode op, const ExprResult& operand, const Type&
     const std::uint32_t dstId = ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = op;
-    inst.ResultTy = resultTy;
+    inst.ResultTy = ToExirType(resultTy);
     inst.DstId = dstId;
     inst.Operands[0] = operand.Val;
     ctx.Emit(std::move(inst));
 
     return Normalize(
-        ExprResult{ Exir::Value::MakeTemp(dstId, resultTy), false }, resultTy, ctx);
+        ExprResult{ Exir::Value::MakeTemp(dstId, ToExirType(resultTy)), false }, resultTy, ctx);
 }
 
 // O decaimento de um bloco e um unico 'addr' tipado como u8*, quer a regiao
@@ -281,7 +285,7 @@ Exir::Value DecayBuffer(const VariableCallNode& varCall, LoweringContext& ctx)
     Exir::Value target;
     if (auto slotOpt = ctx.FindLocalSlot(name); slotOpt.has_value())
     {
-        target = Exir::Value::MakeLocal(*slotOpt, varCall.EvaluatedType);
+        target = Exir::Value::MakeLocal(*slotOpt, ToExirType(varCall.EvaluatedType));
     }
     else
     {
@@ -292,15 +296,55 @@ Exir::Value DecayBuffer(const VariableCallNode& varCall, LoweringContext& ctx)
     const std::uint32_t addrId = ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Addr;
-    inst.ResultTy = ptrTy;
+    inst.ResultTy = ToExirType(ptrTy);
     inst.DstId = addrId;
     inst.Operands[0] = target;
     ctx.Emit(std::move(inst));
 
-    return Exir::Value::MakeTemp(addrId, ptrTy);
+    return Exir::Value::MakeTemp(addrId, ToExirType(ptrTy));
 }
 
 } // namespace
+
+ExprResult AddressOfLocal(
+    LoweringContext& ctx,
+    std::uint32_t slotId,
+    const Type& type
+)
+{
+    const Type ptrTy = Type::MakePointer(type, ctx.pointerBits);
+
+    const std::uint32_t addrId = ctx.NewTempId();
+    Exir::Instruction inst;
+    inst.Op = Exir::OpCode::Addr;
+    inst.ResultTy = ToExirPointer(type, ctx.pointerBits);
+    inst.DstId = addrId;
+    inst.Operands[0] = Exir::Value::MakeLocal(slotId, ToExirType(type));
+    ctx.Emit(std::move(inst));
+
+    return ExprResult{ Exir::Value::MakeTemp(addrId, ToExirType(ptrTy)), false };
+}
+
+void EmitRegionCopy(
+    LoweringContext& ctx,
+    const Exir::Value& dst,
+    const Exir::Value& src,
+    std::uint32_t bytes
+)
+{
+    if (bytes == 0)
+    {
+        return;
+    }
+
+    Exir::Instruction inst;
+    inst.Op = Exir::OpCode::Memcpy;
+    inst.Operands[0] = dst;
+    inst.Operands[1] = src;
+    inst.Operands[2] = Exir::Value::MakeConstant(
+        bytes, Exir::Type::MakeUnsigned(ctx.pointerBits));
+    ctx.Emit(std::move(inst));
+}
 
 Exir::OpCode MapBinaryOp(BinaryOperation operation, const Type& type)
 {
@@ -334,16 +378,17 @@ Exir::OpCode MapBinaryOp(BinaryOperation operation, const Type& type)
 
 ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& ctx)
 {
-    if (value.Val.Ty == target)
+    if (value.Val.Ty == ToExirType(target))
     {
         return value;
     }
 
     if (value.Val.Kind == Exir::ValueKind::Constant)
     {
-        const Type sourceRepr = value.Val.Ty.Representation();
+        const Type sourceType = FromExirType(value.Val.Ty);
+        const Type sourceRepr = sourceType.Representation();
         const Type targetRepr = target.Representation();
-        const NumericClass sourceClass = GetNumericClass(value.Val.Ty);
+        const NumericClass sourceClass = GetNumericClass(sourceType);
         const NumericClass targetClass = GetNumericClass(target);
 
         // Entre inteiros (e para tudo o que nao e numero) o padrao de bits
@@ -359,7 +404,8 @@ ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& 
         {
             if (!NeedsWideStorage(targetRepr))
             {
-                return ExprResult{ Exir::Value::MakeConstant(value.Val.Imm, target), false };
+                return ExprResult{
+                    Exir::Value::MakeConstant(value.Val.Imm, ToExirType(target)), false };
             }
 
             // Um immediato nao guarda mais de 64 bits; o valor reescreve-se no
@@ -379,21 +425,13 @@ ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& 
     Exir::Instruction inst;
 
     inst.DstId = dstId;
-    inst.ResultTy = target;
+    inst.ResultTy = ToExirType(target);
     inst.Operands[0] = value.Val;
 
-    if (target.IsPointer() && value.Val.Ty.IsInteger())
+    if (target.IsPointer() || value.Val.Ty.IsPointer() || target.IsBuffer())
     {
-        inst.Op = Exir::OpCode::IntToPtr;
-    }
-    else if (target.IsInteger() && value.Val.Ty.IsPointer())
-    {
-        inst.Op = Exir::OpCode::PtrToInt;
-    }
-    else if (target.IsPointer() || value.Val.Ty.IsPointer() ||
-             target.IsBuffer() || value.Val.Ty.IsBuffer())
-    {
-        // Enderecos e blocos sao padroes de bits: nao ha conversao numerica.
+        // Enderecos, blocos e inteiros do mesmo tamanho sao padroes de bits:
+        // nao ha conversao numerica e ponteiro <-> inteiro tambem e bitcast.
         inst.Op = Exir::OpCode::BitCast;
     }
     else if (target.IsInteger() && value.Val.Ty.IsInteger())
@@ -413,7 +451,7 @@ ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& 
         }
     }
     else if (target.IsValid() && value.Val.Ty.IsValid() &&
-             GetNumericClass(target) == GetNumericClass(value.Val.Ty))
+             GetNumericClass(target) == GetNumericClass(FromExirType(value.Val.Ty)))
     {
         // Mesmo padrao de bits, classe numerica diferente so por nome.
         inst.Op = Exir::OpCode::BitCast;
@@ -425,10 +463,16 @@ ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& 
     }
 
     ctx.Emit(std::move(inst));
-    return ExprResult{ Exir::Value::MakeTemp(dstId, target), false };
+    return ExprResult{ Exir::Value::MakeTemp(dstId, ToExirType(target)), false };
 }
 
 std::uint32_t PointerElementSize(const Type& pointerType)
+{
+    const auto pointee = pointerType.Pointee();
+    return pointee ? pointee->GetByteSize() : 1;
+}
+
+std::uint32_t PointerElementSize(const Exir::Type& pointerType)
 {
     const auto pointee = pointerType.Pointee();
     return pointee ? pointee->GetByteSize() : 1;
@@ -452,7 +496,7 @@ ExprResult EmitGep(
         {
             rawIndex = ExprResult{
                 Exir::Value::MakeConstant(
-                    std::uint64_t{ 0 } - rawIndex.Val.Imm, addrType),
+                    std::uint64_t{ 0 } - rawIndex.Val.Imm, ToExirType(addrType)),
                 false
             };
         }
@@ -465,15 +509,15 @@ ExprResult EmitGep(
     const std::uint32_t dstId = ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Gep;
-    inst.ResultTy = resultType;
+    inst.ResultTy = ToExirType(resultType);
     inst.DstId = dstId;
     inst.Operands[0] = base.Val;
     inst.Operands[1] = rawIndex.Val;
     inst.Operands[2] = Exir::Value::MakeConstant(
-        elementSize == 0 ? 1 : elementSize, addrType);
+        elementSize == 0 ? 1 : elementSize, ToExirType(addrType));
     ctx.Emit(std::move(inst));
 
-    return ExprResult{ Exir::Value::MakeTemp(dstId, resultType), false };
+    return ExprResult{ Exir::Value::MakeTemp(dstId, ToExirType(resultType)), false };
 }
 
 namespace
@@ -522,7 +566,8 @@ ExprResult LowerBufferComparison(BinaryNode& node, LoweringContext& ctx)
                       node.Operation == BinaryOperation::Ne)))
     {
         return ExprResult{
-            Exir::Value::MakeConstant(TieSatisfies(node.Operation, tie) ? 1 : 0, boolTy),
+            Exir::Value::MakeConstant(
+                TieSatisfies(node.Operation, tie) ? 1 : 0, ToExirType(boolTy)),
             false
         };
     }
@@ -531,30 +576,31 @@ ExprResult LowerBufferComparison(BinaryNode& node, LoweringContext& ctx)
     const std::uint32_t cmpId = ctx.NewTempId();
     Exir::Instruction cmpInst;
     cmpInst.Op = Exir::OpCode::Memcmp;
-    cmpInst.ResultTy = cmpTy;
+    cmpInst.ResultTy = ToExirType(cmpTy);
     cmpInst.DstId = cmpId;
     cmpInst.Operands[0] = left.Val;
     cmpInst.Operands[1] = right.Val;
     cmpInst.Operands[2] = Exir::Value::MakeConstant(
-        common, Type::MakeUnsigned(ctx.pointerBits));
+        common, Exir::Type::MakeUnsigned(ctx.pointerBits));
     ctx.Emit(std::move(cmpInst));
 
-    ExprResult outcome{ Exir::Value::MakeTemp(cmpId, cmpTy), false };
+    ExprResult outcome{ Exir::Value::MakeTemp(cmpId, ToExirType(cmpTy)), false };
     if (tie != 0)
     {
         outcome = EmitBinaryInst(
             Exir::OpCode::Mul, outcome,
-            ExprResult{ Exir::Value::MakeConstant(2, cmpTy), false }, cmpTy, ctx);
+            ExprResult{ Exir::Value::MakeConstant(2, ToExirType(cmpTy)), false }, cmpTy, ctx);
         outcome = EmitBinaryInst(
             Exir::OpCode::Add, outcome,
             ExprResult{ Exir::Value::MakeConstant(
-                static_cast<std::uint64_t>(static_cast<std::int64_t>(tie)), cmpTy), false },
+                static_cast<std::uint64_t>(static_cast<std::int64_t>(tie)),
+                ToExirType(cmpTy)), false },
             cmpTy, ctx);
     }
 
     return EmitBinaryInst(
         MapBinaryOp(node.Operation, cmpTy), outcome,
-        ExprResult{ Exir::Value::MakeConstant(0, cmpTy), false }, boolTy, ctx);
+        ExprResult{ Exir::Value::MakeConstant(0, ToExirType(cmpTy)), false }, boolTy, ctx);
 }
 
 bool IsBlockComparison(BinaryNode& node)
@@ -572,8 +618,10 @@ bool IsBlockComparison(BinaryNode& node)
         case BinaryOperation::Gt:
         case BinaryOperation::Le:
         case BinaryOperation::Ge:
-            return node.Children[0]->EvaluatedType.IsBuffer() &&
-                   node.Children[1]->EvaluatedType.IsBuffer();
+            return (node.Children[0]->EvaluatedType.IsBuffer() ||
+                    node.Children[0]->EvaluatedType.IsArray()) &&
+                   (node.Children[1]->EvaluatedType.IsBuffer() ||
+                    node.Children[1]->EvaluatedType.IsArray());
         default:
             return false;
     }
@@ -594,7 +642,8 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
         Exir::LocalSlot slot;
         slot.Id = resSlot;
         slot.Name = "__sc_" + std::to_string(resSlot);
-        slot.Ty = resTy;
+        slot.Ty = ToExirType(resTy);
+        slot.ByteSize = resTy.IsValid() ? resTy.GetByteSize() : 0;
         ctx.CurrentFunction->Locals.push_back(std::move(slot));
 
         Exir::BasicBlock* evalRightBb = ctx.CreateBlock("and.rhs");
@@ -618,15 +667,15 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(resTy, ctx.pointerBits);
+            addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
             addrInst.DstId = addrId;
-            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, resTy);
+            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
             ctx.Emit(std::move(addrInst));
 
             Exir::Instruction storeInst;
             storeInst.Op = Exir::OpCode::Store;
-            storeInst.ResultTy = resTy;
-            storeInst.Operands[0] = Exir::Value::MakeConstant(0, resTy);
+            storeInst.ResultTy = ToExirType(resTy);
+            storeInst.Operands[0] = Exir::Value::MakeConstant(0, ToExirType(resTy));
             storeInst.Operands[1] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
             ctx.Emit(std::move(storeInst));
 
@@ -647,14 +696,14 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(resTy, ctx.pointerBits);
+            addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
             addrInst.DstId = addrId;
-            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, resTy);
+            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
             ctx.Emit(std::move(addrInst));
 
             Exir::Instruction storeInst;
             storeInst.Op = Exir::OpCode::Store;
-            storeInst.ResultTy = resTy;
+            storeInst.ResultTy = ToExirType(resTy);
             storeInst.Operands[0] = valToStore.Val;
             storeInst.Operands[1] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
             ctx.Emit(std::move(storeInst));
@@ -670,20 +719,20 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
         const std::uint32_t addrId = ctx.NewTempId();
         Exir::Instruction addrInst;
         addrInst.Op = Exir::OpCode::Addr;
-        addrInst.ResultTy = Type::MakePointer(resTy, ctx.pointerBits);
+        addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
         addrInst.DstId = addrId;
-        addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, resTy);
+        addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
         ctx.Emit(std::move(addrInst));
 
         const std::uint32_t loadId = ctx.NewTempId();
         Exir::Instruction loadInst;
         loadInst.Op = Exir::OpCode::Load;
-        loadInst.ResultTy = resTy;
+        loadInst.ResultTy = ToExirType(resTy);
         loadInst.DstId = loadId;
         loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
         ctx.Emit(std::move(loadInst));
 
-        return ExprResult{ Exir::Value::MakeTemp(loadId, resTy), false };
+        return ExprResult{ Exir::Value::MakeTemp(loadId, ToExirType(resTy)), false };
     }
 
     // Curto-circuito para LogicalOr (||)
@@ -694,7 +743,8 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
         Exir::LocalSlot slot;
         slot.Id = resSlot;
         slot.Name = "__sc_" + std::to_string(resSlot);
-        slot.Ty = resTy;
+        slot.Ty = ToExirType(resTy);
+        slot.ByteSize = resTy.IsValid() ? resTy.GetByteSize() : 0;
         ctx.CurrentFunction->Locals.push_back(std::move(slot));
 
         Exir::BasicBlock* evalRightBb = ctx.CreateBlock("or.rhs");
@@ -718,15 +768,15 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(resTy, ctx.pointerBits);
+            addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
             addrInst.DstId = addrId;
-            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, resTy);
+            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
             ctx.Emit(std::move(addrInst));
 
             Exir::Instruction storeInst;
             storeInst.Op = Exir::OpCode::Store;
-            storeInst.ResultTy = resTy;
-            storeInst.Operands[0] = Exir::Value::MakeConstant(1, resTy);
+            storeInst.ResultTy = ToExirType(resTy);
+            storeInst.Operands[0] = Exir::Value::MakeConstant(1, ToExirType(resTy));
             storeInst.Operands[1] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
             ctx.Emit(std::move(storeInst));
 
@@ -747,14 +797,14 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(resTy, ctx.pointerBits);
+            addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
             addrInst.DstId = addrId;
-            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, resTy);
+            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
             ctx.Emit(std::move(addrInst));
 
             Exir::Instruction storeInst;
             storeInst.Op = Exir::OpCode::Store;
-            storeInst.ResultTy = resTy;
+            storeInst.ResultTy = ToExirType(resTy);
             storeInst.Operands[0] = valToStore.Val;
             storeInst.Operands[1] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
             ctx.Emit(std::move(storeInst));
@@ -770,20 +820,20 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
         const std::uint32_t addrId = ctx.NewTempId();
         Exir::Instruction addrInst;
         addrInst.Op = Exir::OpCode::Addr;
-        addrInst.ResultTy = Type::MakePointer(resTy, ctx.pointerBits);
+        addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
         addrInst.DstId = addrId;
-        addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, resTy);
+        addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
         ctx.Emit(std::move(addrInst));
 
         const std::uint32_t loadId = ctx.NewTempId();
         Exir::Instruction loadInst;
         loadInst.Op = Exir::OpCode::Load;
-        loadInst.ResultTy = resTy;
+        loadInst.ResultTy = ToExirType(resTy);
         loadInst.DstId = loadId;
         loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
         ctx.Emit(std::move(loadInst));
 
-        return ExprResult{ Exir::Value::MakeTemp(loadId, resTy), false };
+        return ExprResult{ Exir::Value::MakeTemp(loadId, ToExirType(resTy)), false };
     }
 
     if (IsBlockComparison(node))
@@ -794,8 +844,9 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
     ExprResult left = GetValue(leftNode, ctx);
     ExprResult right = GetValue(rightNode, ctx);
 
-    // Fatiamento de buffer (avanco ou truncamento de cauda)
-    if (leftNode.EvaluatedType.IsBuffer() && rightNode.EvaluatedType.IsInteger())
+    // Fatiamento de buffer/array (avanco ou truncamento de cauda)
+    if ((leftNode.EvaluatedType.IsBuffer() || leftNode.EvaluatedType.IsArray()) &&
+        rightNode.EvaluatedType.IsInteger())
     {
         if (node.Operation == BinaryOperation::Add)
         {
@@ -819,7 +870,7 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
     {
         const ExprResult ptrOperand = leftIsPointer ? left : right;
         const ExprResult offset = leftIsPointer ? right : left;
-        const Type ptrTy = ptrOperand.Val.Ty;
+        const Type ptrTy = FromExirType(ptrOperand.Val.Ty);
 
         return EmitGep(
             ptrOperand,
@@ -831,14 +882,16 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
     }
 
     // Aritmetica e logica
-    const Type resultType = node.EvaluatedType.IsValid() ? node.EvaluatedType : left.Val.Ty;
+    const Type resultType = node.EvaluatedType.IsValid()
+        ? node.EvaluatedType
+        : FromExirType(left.Val.Ty);
 
     // O tipo da conta e o dos operandos, nao o do resultado: uma comparacao
     // devolve um booleano mas compara na largura dos lados.
-    Type operandType = left.Val.Ty;
+    Type operandType = FromExirType(left.Val.Ty);
     if (right.Val.Ty.Representation().Bits > operandType.Representation().Bits)
     {
-        operandType = right.Val.Ty;
+        operandType = FromExirType(right.Val.Ty);
     }
 
     const Exir::OpCode op = MapBinaryOp(node.Operation, operandType);
@@ -871,7 +924,8 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
         // Negacao logica canonica: xor u1 %val, 1
         const Type u1Type = Type::MakeUnsigned(1);
         child = Coerce(child, u1Type, ctx);
-        const ExprResult one = ExprResult{ Exir::Value::MakeConstant(1, u1Type), false };
+        const ExprResult one = ExprResult{
+            Exir::Value::MakeConstant(1, ToExirType(u1Type)), false };
         return EmitBinaryInst(Exir::OpCode::Xor, child, one, u1Type, ctx);
     }
 
@@ -898,11 +952,11 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
         const std::uint32_t valId = ctx.NewTempId();
         Exir::Instruction loadInst;
         loadInst.Op = Exir::OpCode::Load;
-        loadInst.ResultTy = valueType;
+        loadInst.ResultTy = ToExirType(valueType);
         loadInst.DstId = valId;
         loadInst.Operands[0] = child.Val;
         ctx.Emit(std::move(loadInst));
-        return ExprResult{ Exir::Value::MakeTemp(valId, valueType), true };
+        return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(valueType)), true };
     }
 
     if (node.Operation == UnaryOperation::AddressOf)
@@ -920,9 +974,10 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
                 const std::uint32_t addrId = ctx.NewTempId();
                 Exir::Instruction addrInst;
                 addrInst.Op = Exir::OpCode::Addr;
-                addrInst.ResultTy = Type::MakePointer(ty, ctx.pointerBits);
+                addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
                 addrInst.DstId = addrId;
-                addrInst.Operands[0] = Exir::Value::MakeLocal(slotId, ty);
+                addrInst.Operands[0] = Exir::Value::MakeLocal(
+                    slotId, ToExirType(ty));
                 ctx.Emit(std::move(addrInst));
 
                 return ExprResult{ Exir::Value::MakeTemp(addrId, addrInst.ResultTy), false };
@@ -934,7 +989,7 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(ty, ctx.pointerBits);
+            addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
             addrInst.DstId = addrId;
             addrInst.Operands[0] = ctx.MakeGlobalValue(globalId, ty);
             ctx.Emit(std::move(addrInst));
@@ -944,12 +999,16 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
     }
 
     const Exir::OpCode op = (node.Operation == UnaryOperation::Neg) ? Exir::OpCode::Neg : Exir::OpCode::Not;
-    return EmitUnaryInst(op, child, child.Val.Ty, ctx);
+    return EmitUnaryInst(op, child, FromExirType(child.Val.Ty), ctx);
 }
 
 ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
 {
-    const bool structRet = IsStructValue(node.EvaluatedType);
+    // Agregados por valor: structs ate a palavra nativa viajam no carrier
+    // inteiro; structs maiores e arrays usam o ponteiro oculto (byval/sret).
+    const bool aggregateRet = IsAggregateValue(node.EvaluatedType);
+    const bool hiddenRet = AggregateUsesPointer(node.EvaluatedType, ctx.pointerBits);
+    const bool carrierRet = aggregateRet && !hiddenRet;
     const Type retCarrier = StructCarrier(ctx.pointerBits);
 
     // A assinatura conhecida do callee decide o tipo de cada parametro. A
@@ -972,24 +1031,33 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         const auto& argNode = node.Children[i];
         ExprResult arg = GetValue(*argNode, ctx);
 
-        // Struct por valor: GetValue devolve o endereco da regiao; passa os
-        // bytes crus como carrier inteiro (o callee fica com uma copia propria).
-        // Replacement (ideia 2): se a funcao espera uma struct base, carrega
-        // apenas o carrier da struct esperada pelo callee.
-        if (argNode && IsStructValue(argNode->EvaluatedType))
+        // O parametro declarado pelo callee manda; o tipo anotado no argumento
+        // e a alternativa quando a assinatura nao e conhecida.
+        Type paramTy = argNode ? argNode->EvaluatedType : Type{};
+        if (signature && i < signature->ParameterTypes.size())
         {
-            Type structType = argNode->EvaluatedType;
-            if (signature && i < signature->ParameterTypes.size() &&
-                IsStructValue(signature->ParameterTypes[i]))
+            paramTy = signature->ParameterTypes[i];
+        }
+
+        if (IsAggregateValue(paramTy))
+        {
+            // Replacement (ideia 2): se a funcao espera uma struct base, o
+            // carrier e lido com o tamanho da struct esperada.
+            if (AggregateUsesPointer(paramTy, ctx.pointerBits))
             {
-                structType = signature->ParameterTypes[i];
+                // GetValue ja devolve o endereco da regiao de origem (u8*); o
+                // callee copia-a para a sua propria frame.
             }
-            arg = LoadStructCarrier(arg.Val, structType, ctx);
+            else
+            {
+                // Struct pequena: GetValue devolve o endereco da regiao e os
+                // bytes crus viajam como carrier inteiro.
+                arg = LoadStructCarrier(arg.Val, paramTy, ctx);
+            }
         }
         else if (signature && i < signature->ParameterTypes.size())
         {
-            const Type& paramTy = signature->ParameterTypes[i];
-            if (NeedsArgumentConversion(arg.Val.Ty, paramTy))
+            if (NeedsArgumentConversion(FromExirType(arg.Val.Ty), paramTy))
             {
                 arg = Coerce(arg, paramTy, ctx);
             }
@@ -998,10 +1066,34 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         args.push_back(arg.Val);
     }
 
-    const std::uint32_t dstId = node.EvaluatedType.IsVoid() ? 0 : ctx.NewTempId();
+    // Retorno oculto: o chamador reserva uma regiao propria na frame e passa o
+    // seu endereco como ultimo argumento. A regiao fica acessivel depois da
+    // chamada como qualquer bloco (endereco do primeiro byte).
+    std::uint32_t sretSlotId = 0;
+    if (hiddenRet)
+    {
+        sretSlotId = ctx.NewRegionLocal(node.EvaluatedType.GetByteSize());
+
+        const Type ptrTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
+        const std::uint32_t addrId = ctx.NewTempId();
+        Exir::Instruction addrInst;
+        addrInst.Op = Exir::OpCode::Addr;
+        addrInst.ResultTy = ToExirType(ptrTy);
+        addrInst.DstId = addrId;
+        addrInst.Operands[0] = Exir::Value::MakeLocal(
+            sretSlotId, ToExirType(Type::MakeUnsigned(8)));
+        ctx.Emit(std::move(addrInst));
+
+        args.push_back(Exir::Value::MakeTemp(addrId, addrInst.ResultTy));
+    }
+
+    const bool noResult = node.EvaluatedType.IsVoid() || hiddenRet;
+    const std::uint32_t dstId = noResult ? 0 : ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Call;
-    inst.ResultTy = structRet ? retCarrier : node.EvaluatedType;
+    inst.ResultTy = hiddenRet
+        ? Exir::Type::MakeVoid()
+        : ToExirType(carrierRet ? retCarrier : node.EvaluatedType);
     inst.DstId = dstId;
 
     std::string callee = LoweringContext::ReplaceDoublePoints(node.Name.Text);
@@ -1030,21 +1122,38 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         return ExprResult{ Exir::Value::MakeNone(), false };
     }
 
-    if (structRet)
+    if (hiddenRet)
+    {
+        // Devolve o endereco da regiao do chamador onde o callee escreveu.
+        const Type ptrTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
+        const std::uint32_t addrId = ctx.NewTempId();
+        Exir::Instruction addrInst;
+        addrInst.Op = Exir::OpCode::Addr;
+        addrInst.ResultTy = ToExirType(ptrTy);
+        addrInst.DstId = addrId;
+        addrInst.Operands[0] = Exir::Value::MakeLocal(
+            sretSlotId, ToExirType(Type::MakeUnsigned(8)));
+        ctx.Emit(std::move(addrInst));
+
+        return ExprResult{ Exir::Value::MakeTemp(addrId, addrInst.ResultTy), false };
+    }
+
+    if (carrierRet)
     {
         // O carrier recebido (slot de palavra) e a propria regiao da struct;
         // devolve o endereco para acesso a campo / copia, como qualquer bloco.
         const std::uint32_t addrId = ctx.NewTempId();
         Exir::Instruction addrInst;
         addrInst.Op = Exir::OpCode::Addr;
-        addrInst.ResultTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
+        addrInst.ResultTy = Exir::Type::MakePointer(
+            Exir::Type::MakeUnsigned(8), ctx.pointerBits);
         addrInst.DstId = addrId;
-        addrInst.Operands[0] = Exir::Value::MakeTemp(dstId, retCarrier);
+        addrInst.Operands[0] = Exir::Value::MakeTemp(dstId, ToExirType(retCarrier));
         ctx.Emit(std::move(addrInst));
         return ExprResult{ Exir::Value::MakeTemp(addrId, addrInst.ResultTy), false };
     }
 
-    return ExprResult{ Exir::Value::MakeTemp(dstId, node.EvaluatedType), false };
+    return ExprResult{ Exir::Value::MakeTemp(dstId, ToExirType(node.EvaluatedType)), false };
 }
 
 ExprResult LoadStructCarrier(const Exir::Value& addr, const Type& structType, LoweringContext& ctx)
@@ -1053,11 +1162,11 @@ ExprResult LoadStructCarrier(const Exir::Value& addr, const Type& structType, Lo
     const std::uint32_t valId = ctx.NewTempId();
     Exir::Instruction loadInst;
     loadInst.Op = Exir::OpCode::Load;
-    loadInst.ResultTy = carrier;
+    loadInst.ResultTy = ToExirType(carrier);
     loadInst.DstId = valId;
     loadInst.Operands[0] = addr;
     ctx.Emit(std::move(loadInst));
-    return ExprResult{ Exir::Value::MakeTemp(valId, carrier), false };
+    return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(carrier)), false };
 }
 
 ExprResult GetValue(Node& node, LoweringContext& ctx)
@@ -1085,7 +1194,8 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                 const std::uint32_t addrId = ctx.NewTempId();
                 Exir::Instruction addrInst;
                 addrInst.Op = Exir::OpCode::Addr;
-                addrInst.ResultTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
+                addrInst.ResultTy = Exir::Type::MakePointer(
+                    Exir::Type::MakeUnsigned(8), ctx.pointerBits);
                 addrInst.DstId = addrId;
                 addrInst.Operands[0] = Exir::Value::MakeGlobal(strGlobalId, addrInst.ResultTy);
                 ctx.Emit(std::move(addrInst));
@@ -1145,35 +1255,67 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                 const std::uint32_t slotId = *slotOpt;
                 const Type ty = ctx.FindLocalType(name).IsValid() ? ctx.FindLocalType(name) : varCall.EvaluatedType;
 
+                // Regioes (buffer/array) decai para o endereco: nao ha load.
+                if (ty.IsBuffer() || ty.IsArray())
+                {
+                    const std::uint32_t addrId = ctx.NewTempId();
+                    Exir::Instruction addrInst;
+                    addrInst.Op = Exir::OpCode::Addr;
+                    addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+                    addrInst.DstId = addrId;
+                    addrInst.Operands[0] = Exir::Value::MakeLocal(
+                        slotId, ToExirType(ty));
+                    ctx.Emit(std::move(addrInst));
+
+                    return ExprResult{ Exir::Value::MakeTemp(
+                        addrId, ToExirPointer(ty, ctx.pointerBits)), false };
+                }
+
                 // addr ptr, %local
                 const std::uint32_t addrId = ctx.NewTempId();
                 Exir::Instruction addrInst;
                 addrInst.Op = Exir::OpCode::Addr;
-                addrInst.ResultTy = Type::MakePointer(ty, ctx.pointerBits);
+                addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
                 addrInst.DstId = addrId;
-                addrInst.Operands[0] = Exir::Value::MakeLocal(slotId, ty);
+                addrInst.Operands[0] = Exir::Value::MakeLocal(
+                    slotId, ToExirType(ty));
                 ctx.Emit(std::move(addrInst));
 
                 // load <T>, %addr
                 const std::uint32_t valId = ctx.NewTempId();
                 Exir::Instruction loadInst;
                 loadInst.Op = Exir::OpCode::Load;
-                loadInst.ResultTy = ty;
+                loadInst.ResultTy = ToExirType(ty);
                 loadInst.DstId = valId;
                 loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
                 ctx.Emit(std::move(loadInst));
 
-                return ExprResult{ Exir::Value::MakeTemp(valId, ty), true };
+                return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(ty)), true };
             }
 
             // Global
             const std::uint32_t globalId = ctx.FindOrImportGlobal(name).value_or(0);
             const Type ty = varCall.EvaluatedType;
 
+            // Regioes (buffer/array) decai para o endereco: nao ha load.
+            if (ty.IsBuffer() || ty.IsArray())
+            {
+                const std::uint32_t addrId = ctx.NewTempId();
+                Exir::Instruction addrInst;
+                addrInst.Op = Exir::OpCode::Addr;
+                addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+                addrInst.DstId = addrId;
+                addrInst.Operands[0] = ctx.MakeGlobalValue(globalId, ty);
+                ctx.Emit(std::move(addrInst));
+
+                return ExprResult{ Exir::Value::MakeTemp(
+                    addrId, ToExirPointer(ty, ctx.pointerBits)), false };
+            }
+
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(ty, ctx.pointerBits);
+            addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
             addrInst.DstId = addrId;
             addrInst.Operands[0] = ctx.MakeGlobalValue(globalId, ty);
             ctx.Emit(std::move(addrInst));
@@ -1181,12 +1323,12 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             const std::uint32_t valId = ctx.NewTempId();
             Exir::Instruction loadInst;
             loadInst.Op = Exir::OpCode::Load;
-            loadInst.ResultTy = ty;
+            loadInst.ResultTy = ToExirType(ty);
             loadInst.DstId = valId;
             loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
             ctx.Emit(std::move(loadInst));
 
-            return ExprResult{ Exir::Value::MakeTemp(valId, ty), true };
+            return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(ty)), true };
         }
 
         case NodeType::Binary:
@@ -1215,19 +1357,20 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                     const std::uint32_t loadId = ctx.NewTempId();
                     Exir::Instruction loadInst;
                     loadInst.Op = Exir::OpCode::Load;
-                    loadInst.ResultTy = castNode.EvaluatedType;
+                    loadInst.ResultTy = ToExirType(castNode.EvaluatedType);
                     loadInst.DstId = loadId;
                     loadInst.Operands[0] = inner.Val;
                     ctx.Emit(std::move(loadInst));
 
-                    return ExprResult{ Exir::Value::MakeTemp(loadId, castNode.EvaluatedType), false };
+                    return ExprResult{
+                        Exir::Value::MakeTemp(loadId, ToExirType(castNode.EvaluatedType)), false };
                 }
 
                 // Um 'reinterpret_cast' nao converte valores: copia o padrao
                 // de bits, mesmo entre classes numericas diferentes.
                 if (castNode.Kind == CastKind::Reinterpret)
                 {
-                    if (inner.Val.Ty == castNode.EvaluatedType)
+                    if (inner.Val.Ty == ToExirType(castNode.EvaluatedType))
                     {
                         return inner;
                     }
@@ -1235,13 +1378,13 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                     const std::uint32_t castId = ctx.NewTempId();
                     Exir::Instruction castInst;
                     castInst.Op = Exir::OpCode::BitCast;
-                    castInst.ResultTy = castNode.EvaluatedType;
+                    castInst.ResultTy = ToExirType(castNode.EvaluatedType);
                     castInst.DstId = castId;
                     castInst.Operands[0] = inner.Val;
                     ctx.Emit(std::move(castInst));
 
                     return ExprResult{
-                        Exir::Value::MakeTemp(castId, castNode.EvaluatedType), false
+                        Exir::Value::MakeTemp(castId, ToExirType(castNode.EvaluatedType)), false
                     };
                 }
 
@@ -1271,7 +1414,7 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
 
             // Um elemento que e ele proprio uma regiao (array/struct) decai para
             // o endereco, tal como um bloco em contexto de valor.
-            if (elemType.IsBuffer())
+            if (elemType.IsBuffer() || elemType.IsArray())
             {
                 return ExprResult{ effectiveAddr.Val, false };
             }
@@ -1279,12 +1422,12 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             const std::uint32_t valId = ctx.NewTempId();
             Exir::Instruction loadInst;
             loadInst.Op = Exir::OpCode::Load;
-            loadInst.ResultTy = elemType;
+            loadInst.ResultTy = ToExirType(elemType);
             loadInst.DstId = valId;
             loadInst.Operands[0] = effectiveAddr.Val;
             ctx.Emit(std::move(loadInst));
 
-            return ExprResult{ Exir::Value::MakeTemp(valId, elemType), true };
+            return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(elemType)), true };
         }
 
         case NodeType::MemberAccess:
@@ -1295,9 +1438,9 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             Type fieldTy = member.EvaluatedType;
             if (!fieldTy.IsValid()) fieldTy = Type::MakeUnsigned(8);
 
-            // Um campo que e ele proprio uma regiao (struct/bloco) decai para
+            // Um campo que e ele proprio uma regiao (struct/bloco/array) decai para
             // o endereco, tal como um bloco em contexto de valor.
-            if (fieldTy.IsBuffer())
+            if (fieldTy.IsBuffer() || fieldTy.IsArray())
             {
                 return ExprResult{ addr.Val, false };
             }
@@ -1305,12 +1448,12 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             const std::uint32_t valId = ctx.NewTempId();
             Exir::Instruction loadInst;
             loadInst.Op = Exir::OpCode::Load;
-            loadInst.ResultTy = fieldTy;
+            loadInst.ResultTy = ToExirType(fieldTy);
             loadInst.DstId = valId;
             loadInst.Operands[0] = addr.Val;
             ctx.Emit(std::move(loadInst));
 
-            return ExprResult{ Exir::Value::MakeTemp(valId, fieldTy), true };
+            return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(fieldTy)), true };
         }
 
         default:
@@ -1334,12 +1477,14 @@ ExprResult GetAddress(Node& node, LoweringContext& ctx)
             const std::uint32_t addrId = ctx.NewTempId();
             Exir::Instruction addrInst;
             addrInst.Op = Exir::OpCode::Addr;
-            addrInst.ResultTy = Type::MakePointer(ty, ctx.pointerBits);
+            addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
             addrInst.DstId = addrId;
-            addrInst.Operands[0] = Exir::Value::MakeLocal(slotId, ty);
+            addrInst.Operands[0] = Exir::Value::MakeLocal(
+                slotId, ToExirType(ty));
             ctx.Emit(std::move(addrInst));
 
-            return ExprResult{ Exir::Value::MakeTemp(addrId, Type::MakePointer(ty, ctx.pointerBits)), false };
+            return ExprResult{ Exir::Value::MakeTemp(
+                addrId, ToExirPointer(ty, ctx.pointerBits)), false };
         }
 
         // Global
@@ -1349,12 +1494,13 @@ ExprResult GetAddress(Node& node, LoweringContext& ctx)
         const std::uint32_t addrId = ctx.NewTempId();
         Exir::Instruction addrInst;
         addrInst.Op = Exir::OpCode::Addr;
-        addrInst.ResultTy = Type::MakePointer(ty, ctx.pointerBits);
+        addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
         addrInst.DstId = addrId;
         addrInst.Operands[0] = ctx.MakeGlobalValue(globalId, ty);
         ctx.Emit(std::move(addrInst));
 
-        return ExprResult{ Exir::Value::MakeTemp(addrId, Type::MakePointer(ty, ctx.pointerBits)), false };
+        return ExprResult{ Exir::Value::MakeTemp(
+            addrId, ToExirPointer(ty, ctx.pointerBits)), false };
     }
 
     if (node.GetType() == NodeType::Cast)
@@ -1380,7 +1526,8 @@ ExprResult GetAddress(Node& node, LoweringContext& ctx)
         {
             const Type addrType = Type::MakeUnsigned(ctx.pointerBits);
             ExprResult offset = ExprResult{
-                Exir::Value::MakeConstant(member.FieldOffsetBytes, addrType), false
+                Exir::Value::MakeConstant(
+                    member.FieldOffsetBytes, ToExirType(addrType)), false
             };
             // O offset de um campo ja vem em bytes: escala 1, nao sizeof(campo).
             baseAddr = EmitGep(

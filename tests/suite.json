@@ -41,6 +41,15 @@
       ]
     },
     {
+      "name": "exec_struct_large",
+      "path": "cases/exec_struct_large.ex",
+      "exit": 237,
+      "opt": [
+        0,
+        2
+      ]
+    },
+    {
       "name": "exec_enum",
       "path": "cases/exec_enum.ex",
       "exit": 86
@@ -490,8 +499,7 @@
         "Cannot assign 'B' to struct 'Case_struct_nominal_error::a' of type 'A'; distinct struct types need [[unrestrict]] for structural equivalence.",
         "Aggregate has 1 element(s) but struct 'Case_struct_aggregate_count_error::Pair' has 2 field(s).",
         "Constant value does not fit in type 'u16' for field 'a'.",
-        "Parametro 'b' de 'Case_struct_byval_size_error::Use' nao pode ser 'Big' por valor; structs com mais de 8 bytes nao sao suportados em parametros. Use um ponteiro.",
-        "Parametro 'p' de 'Case_struct_byval_import_error::Native' nao pode ser 'Pair'; a ABI nativa nao suporta structs por valor em parametros. Use um ponteiro.",
+        "Parametro 'p' de 'Case_struct_byval_import_error::Native' nao pode ser 'Pair'; a ABI nativa nao suporta structs ou arrays por valor em parametros. Use um ponteiro.",
         "Parametro [[restrict]] de 'Case_struct_restrict_layout_error::Take' exige a struct nominal 'A'; 'B' nao e exatamente esse tipo (structs apenas com o mesmo layout ou literais anonimos sao rejeitados).",
         "Um literal agregado anonimo nao e aceite como argumento da struct 'Pair' em 'Case_struct_restrict_aggregate_error::Sum' (parametro [[restrict]] exige identidade nominal); declare uma local desse tipo e passe-a.",
         "Buffer 'Case_struct_to_buffer_error::s' of 4 bytes does not fit in local 'Case_struct_to_buffer_error::buf' of 2 bytes.",

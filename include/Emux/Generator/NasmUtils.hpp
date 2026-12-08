@@ -1,10 +1,10 @@
 #pragma once
 
 #include "Emux/CLI/Arguments.hpp"
-#include "Emux/Compiler/Type/Type.hpp"
 #include "Emux/Core/Abi.hpp"
 #include <cstdint>
 #include <cstddef>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,8 +27,6 @@ std::string Mangled(std::string_view name, uint32_t size, Abi abi, Architecture 
 std::string Exported(std::string_view name, Architecture arch);
 
 std::string NasmSize(int bits);
-
-std::pair<std::string, Type> ParseDecl(std::string_view input, uint32_t pointerBits = 64);
 
 template<typename T = int>
 T ConvertString(std::string_view str)
