@@ -532,6 +532,17 @@
       ]
     },
     {
+      "name": "err_structure",
+      "path": "cases/err_structure.ex",
+      "errors": [
+        "error"
+      ],
+      "messages": [
+        "Field 'x' is already defined in struct 'Case_struct_duplicate_field_error::Dup'.",
+        "Template parameter 'T' is already defined in function 'Case_template_duplicate_param_error::Identity'."
+      ]
+    },
+    {
       "name": "err_enum",
       "path": "cases/err_enum.ex",
       "errors": [

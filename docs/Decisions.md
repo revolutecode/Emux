@@ -2165,3 +2165,33 @@ Validacao:
   `err_type_expression`, que confirma que `typeof(1)`, `i(auto)` e `A || B`
   chegam a semantica como expressoes diferidas e sao recusados com uma
   mensagem clara).
+
+## 2026-12-09 - Ideia 16 (fase 3.3): `SemanticAnalyzer(1)`
+
+Contexto: antes de resolver tipos (que exige as tabelas de todos os modulos),
+existem regras que dependem apenas da forma da AST. Essas regras passam a ter
+uma passagem propria, por modulo, para que os erros estruturais apareçam cedo e
+sem depender de tipos resolvidos.
+
+Decisoes:
+- `SemanticAnalyzer::AnalyzeStructure` percorre a AST de cada modulo antes da
+  agregacao. So valida regras estruturais e nao consulta `SemanticContext`,
+  `TypeContext` nem o grafo de modulos.
+- Regras novas nesta fase:
+  - campo duplicado numa struct (`E0217`);
+  - parametro de template duplicado numa funcao generica (`E0202`).
+- O walker reutiliza o mesmo padrao do `TypeAnalyzer(1)`: blocos, `if`,
+  `while` e `for` expoem os filhos em campos proprios e sao visitados
+  explicitamente; os restantes nos sao percorridos por `Children`.
+- Se houver erro estrutural, a pipeline para antes da semantica de tipos. No
+  `TestRunner` o comportamento e o mesmo: `TypeAnalyzer(1)` e
+  `SemanticAnalyzer(1)` correm antes de `SemanticAnalyzer::Analyze`, tal como
+  em `CompileProject`.
+- Regras que precisam de tipos ou de tabelas (atribuicoes, chamadas, `break`
+  fora de ciclo, etc.) continuam no `SemanticAnalyzer(2)`.
+
+Validacao:
+- `cmake --build build/debug --parallel 4`.
+- `build/debug/emux.exe --test tests/suite.json`: suite verde (96/96; novo caso
+  `err_structure`, que confirma o diagnostico de campos duplicados e de
+  parametros de template duplicados).

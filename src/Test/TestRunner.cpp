@@ -7,6 +7,7 @@
 #include <Emux/Compiler/Preprocessor/Preprocessor.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
+#include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 #include <Emux/Core/Logger.hpp>
 #include <Emux/Generator/NumericRuntime.hpp>
@@ -619,8 +620,16 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
 
         if (!context.Diagnostics.HasErrors() && context.AST)
         {
-            SemanticContext projectInterface;
-            SemanticAnalyzer::Analyze(modules, projectInterface, context.Diagnostics, ptrBits);
+            // Espelha a pipeline real: TypeAnalyzer(1) e SemanticAnalyzer(1)
+            // correm antes da semantica que resolve tipos.
+            TypeAnalyzer::AnalyzeAll(modules, ptrBits);
+            SemanticAnalyzer::AnalyzeStructure(modules, context.Diagnostics);
+
+            if (!context.Diagnostics.HasErrors())
+            {
+                SemanticContext projectInterface;
+                SemanticAnalyzer::Analyze(modules, projectInterface, context.Diagnostics, ptrBits);
+            }
         }
 
         bool passed = false;

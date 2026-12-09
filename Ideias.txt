@@ -199,6 +199,11 @@ completa e a suite fica verde (regra 1).
      da fonte aceita `typeof(...)`, `<classe>(auto)` e `A || B`; o ternário, o
      `where` e o constrangimento implícito ficam para o ComptimeResolver, que
      tem contexto para os desambiguar.
+   - Fase 3.3 concluída: SemanticAnalyzer(1) valida a estrutura por módulo,
+     antes de qualquer tipo resolvido. Campos duplicados em structs (E0217) e
+     parâmetros de template duplicados (E0202) passam a ser diagnosticados. O
+     TestRunner corre TypeAnalyzer(1) e SemanticAnalyzer(1) antes da semântica
+     completa, como a pipeline real.
 
 === Ordem de implementação ===
 

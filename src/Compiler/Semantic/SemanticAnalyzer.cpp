@@ -3,6 +3,8 @@
 #include <Emux/Compiler/AST/ASTClone.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
+#include <Emux/Compiler/AST/ControlFlowNodes.hpp>
+#include <Emux/Compiler/AST/FunctionNode.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
@@ -6037,7 +6039,116 @@ void DistributeExportsToModules(std::vector<Module>& modules, const SemanticCont
     }
 }
 
+// SemanticAnalyzer(1): percorre a AST de um modulo e valida apenas regras
+// estruturais, sem precisar de tipos resolvidos nem de outras tabelas.
+void ValidateStructureNode(Node& node, Diagnostics& diagnostics)
+{
+    switch (node.GetType())
+    {
+        case NodeType::Struct:
+        {
+            auto& structNode = static_cast<StructNode&>(node);
+            std::unordered_set<std::string> fieldNames;
+
+            for (const StructFieldDecl& field : structNode.Fields)
+            {
+                if (!fieldNames.insert(field.Name.Text).second)
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0217_DuplicateField,
+                        DiagnosticLevel::Error,
+                        field.Name.Location,
+                        "Field '" + field.Name.Text + "' is already defined in struct '" +
+                        structNode.Name.Text + "'."
+                    );
+                }
+            }
+            break;
+        }
+
+        case NodeType::Function:
+        {
+            auto& function = static_cast<FunctionNode&>(node);
+            std::unordered_set<std::string> templateParams;
+
+            for (const Token& parameter : function.TemplateParams)
+            {
+                if (!templateParams.insert(parameter.Text).second)
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0202_RedeclaredSymbol,
+                        DiagnosticLevel::Error,
+                        parameter.Location,
+                        "Template parameter '" + parameter.Text +
+                        "' is already defined in function '" + function.Name.Text + "'."
+                    );
+                }
+            }
+            break;
+        }
+
+        case NodeType::Block:
+        {
+            auto& block = static_cast<BlockNode&>(node);
+            for (auto& statement : block.Statements)
+            {
+                if (statement) ValidateStructureNode(*statement, diagnostics);
+            }
+            return;
+        }
+
+        case NodeType::If:
+        {
+            auto& ifNode = static_cast<IfNode&>(node);
+            if (ifNode.Condition) ValidateStructureNode(*ifNode.Condition, diagnostics);
+            if (ifNode.Then) ValidateStructureNode(*ifNode.Then, diagnostics);
+            if (ifNode.Else) ValidateStructureNode(*ifNode.Else, diagnostics);
+            return;
+        }
+
+        case NodeType::While:
+        {
+            auto& whileNode = static_cast<WhileNode&>(node);
+            if (whileNode.Condition) ValidateStructureNode(*whileNode.Condition, diagnostics);
+            if (whileNode.Body) ValidateStructureNode(*whileNode.Body, diagnostics);
+            return;
+        }
+
+        case NodeType::For:
+        {
+            auto& forNode = static_cast<ForNode&>(node);
+            if (forNode.Init) ValidateStructureNode(*forNode.Init, diagnostics);
+            if (forNode.Condition) ValidateStructureNode(*forNode.Condition, diagnostics);
+            if (forNode.Step) ValidateStructureNode(*forNode.Step, diagnostics);
+            if (forNode.Body) ValidateStructureNode(*forNode.Body, diagnostics);
+            return;
+        }
+
+        default:
+            break;
+    }
+
+    for (auto& child : node.Children)
+    {
+        if (child) ValidateStructureNode(*child, diagnostics);
+    }
+}
+
 } // namespace
+
+void SemanticAnalyzer::AnalyzeStructure(
+    const std::vector<Module>& modules,
+    Diagnostics& diagnostics
+)
+{
+    for (const Module& module : modules)
+    {
+        if (module.Frontend.AST)
+        {
+            ValidateStructureNode(*module.Frontend.AST, diagnostics);
+        }
+    }
+}
 
 bool SemanticAnalyzer::Analyze(
     std::vector<Module>& modules,

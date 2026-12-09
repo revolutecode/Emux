@@ -114,6 +114,15 @@ public:
     // Segunda fase: analisa corpos e chamadas usando as tabelas globais.
     void AnalyzeBodies();
 
+    // SemanticAnalyzer(1): validacao estrutural por modulo, antes de qualquer
+    // resolucao de tipos. So olha para regras que dependem apenas da forma da
+    // AST (campos duplicados em structs, parametros de template duplicados).
+    // Nao emite diagnosticos de tipo; esses pertencem ao SemanticAnalyzer(2).
+    static void AnalyzeStructure(
+        const std::vector<Module>& modules,
+        Diagnostics& diagnostics
+    );
+
     // Analisa toda a colecao de modulos em conjunto (tipos, simbolos exportados
     // e corpos), preenchendo projectInterface sem recriar analisadores por fase.
     // requireEntryPoint=false e usado por projetos do tipo 'library', que nao

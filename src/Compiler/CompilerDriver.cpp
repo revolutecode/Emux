@@ -1255,6 +1255,11 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     // guarda todas as expressoes no TypeContext antes da semantica.
     TypeAnalyzer::AnalyzeAll(modules, PointerBits(project.arch));
 
+    // SemanticAnalyzer(1): validacao estrutural por modulo, sem tipos
+    // resolvidos. Corre antes da agregacao de modulos.
+    SemanticAnalyzer::AnalyzeStructure(modules, diagnostics);
+    if (diagnostics.HasErrors()) return false;
+
     SemanticContext projectInterface;
     if (!RunSemantic(modules, project, diagnostics, projectInterface)) return false;
 
