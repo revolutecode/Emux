@@ -167,7 +167,7 @@ completa e a suite fica verde (regra 1).
    - Projetos como módulos separados: hoje as dependências são fundidas em
      `sources`; a separação por projeto entra com o grafo de projetos.
 
-16. Metaprogramação completa e análise em fases [criada: 2026-12-09 | estado: aprovada]
+16. Metaprogramação completa e análise em fases [criada: 2026-12-09 | estado: em curso]
    - Expressões de tipo: `typeof(...)` (por enquanto só em contexto de tipo);
      `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` (classe de tipo com
      qualquer largura); alternância `T || U` (decisão em tempo de compilação:
@@ -194,16 +194,35 @@ completa e a suite fica verde (regra 1).
      2. ComptimeResolver decide condições/rotas de execução em tempo de
      compilação. SemanticAnalyzer(1)/(2) validam a lógica antes e depois de os
      tipos estarem resolvidos.
-   - Fase 3.2 concluída: TypeAnalyzer(1), TypeContext e TypeExpression; a
-     classificação de tipos por módulo já alimenta o SemanticAnalyzer. O parser
-     da fonte aceita `typeof(...)`, `<classe>(auto)` e `A || B`; o ternário, o
-     `where` e o constrangimento implícito ficam para o ComptimeResolver, que
-     tem contexto para os desambiguar.
-   - Fase 3.3 concluída: SemanticAnalyzer(1) valida a estrutura por módulo,
-     antes de qualquer tipo resolvido. Campos duplicados em structs (E0217) e
-     parâmetros de template duplicados (E0202) passam a ser diagnosticados. O
-     TestRunner corre TypeAnalyzer(1) e SemanticAnalyzer(1) antes da semântica
-     completa, como a pipeline real.
+
+   --- Fases da ideia 16 (ordem: TypeAnalyzer(1) → SemanticAnalyzer(1) →
+   ModuleAnalyzer → TypeAnalyzer(2) → ComptimeResolver → SemanticAnalyzer(2)) ---
+
+   - Fase 3.1 (tipos de projeto): concluída em 2026-12-09 (commit 2e5043f).
+     `static`/`executable`/`dynamic`/`interface`; `dynamic` recusado com E0408;
+     `interface` só como dependência.
+   - Fase 3.2 (TypeAnalyzer(1), TypeContext e expressões de tipo): concluída
+     em 2026-12-09 (commit 7b04836). `TypeExpression`/`TypeExpressionParser`,
+     `TypeContext` por módulo, `TypeAnalyzer(1)` resolve primitivos/ponteiros/
+     arrays literais; nomes/`typeof`/`||`/ternário/`where`/constraint ficam
+     diferidos. Parser aceita `typeof(...)`, `<classe>(auto)` e `A || B`. Suite
+     95/95 verde.
+   - Fase 3.3 (SemanticAnalyzer(1)): concluída em 2026-12-09 (commit b595348 /
+     0628c0f). Validação estrutural por módulo antes de tipos resolvidos:
+     campos duplicados em structs (E0217) e parâmetros de template duplicados
+     (E0202). `SemanticAnalyzer` dividido em `ComptimeValue` (decisões de
+     valor/largura/dobra), `SemanticSupport` (funções sem estado),
+     `SemanticTypes` (tipos por módulo), `ModuleAnalyzer` (agregação entre
+     módulos) e `SemanticAnalyzer` (análise por módulo). Suite 96/96 verde.
+   - Fase 3.4 (ModuleAnalyzer): em curso. Agregação entre módulos (grafo de
+     imports/amigos, visibilidade, exports, validação de chamadas e entrada)
+     extraída do `SemanticAnalyzer` em classes próprias.
+   - Fase 3.5 (TypeAnalyzer(2) + ComptimeResolver): pendente. Resolve tipos
+     diferidos e templates; remove `MakeTemplateParam`/`IsTemplateParam` da
+     classe `Type`; decide condições/rotas de execução em tempo de compilação
+     (`||`, ternário, `where`, constraint implícito `T > 32`).
+   - Fase 3.6 (SemanticAnalyzer(2)): pendente. Valida lógica depois de tipos
+     resolvidos (atribuições, chamadas, break/continue, etc.).
 
 === Ordem de implementação ===
 
