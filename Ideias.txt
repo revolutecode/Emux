@@ -138,29 +138,6 @@ completa e a suite fica verde (regra 1).
    - Enquanto facilitará BigInt e os tipos nativos/resolvíveis em comptime
      (poderão ser mais abrangentes).
 
-13. Quebra de sintaxe: parâmetros `nome : tipo` [criada: 2026-12-07 | concluída: 2026-12-07]
-   - Parâmetros de função passam de `tipo nome` para `nome : tipo`, alinhando
-     com a sintaxe dos campos de struct (`nome : tipo`).
-   - A migração do parser, std/, runtime/, tests/ e exemplos foi feita e a suite
-     ficou completamente verde.
-   - Regra nova de versionamento: qualquer bump (compiler ou object_format) só
-     é permitido com a suite completamente verde.
-
-14. Exir V3.1: tipos próprios e independência do frontend [criada: 2026-12-07 | concluída: 2026-12-08]
-   - Representação de tipos da Exir própria (classe ou enum), separada dos tipos
-     do frontend.
-   - Redução dos tipos da Exir: remover bN/BN (bloco/buffer), mantendo ponteiros,
-     inteiros arbitrários, flutuantes arbitrários e os tipos com utilidade real.
-   - Reduzir a dependência do frontend, para permitir reutilizar a Exir mesmo
-     depois de reescrever todo o frontend (direção da ideia 12) e noutros
-     projetos de linguagem.
-   - Remover instruções redundantes: `inttoptr` e `ptrtoint` passam a usar
-     `bitcast`.
-   - Fase 2 concluída: arrays e buffers corrigidos e parâmetros/retornos por valor
-     alargados a structs e arrays de qualquer tamanho. Structs até à palavra
-     nativa usam o carrier; os maiores e os arrays usam ponteiro oculto
-     (byval/sret). `object_format` sobe para 21.
-
 15. Representação explícita e projetos como módulos [criada: 2026-12-07 | estado: pendente]
    - Representação explícita completa de módulo: símbolos públicos/privados,
      externos necessários e interface hash por módulo.
@@ -227,7 +204,8 @@ completa e a suite fica verde (regra 1).
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-13 (sintaxe dos parâmetros) e 14 (Exir V3.1) estão concluídas. O foco atual é
+As ideias 13 (sintaxe dos parâmetros) e 14 (Exir V3.1) foram concluídas e
+removidas deste arquivo (documentadas em docs/Decisions.md). O foco atual é
 a ideia 16 (metaprogramação e fases de análise), que avança primeiro por ser
 a base das restantes. Depois retomam 11 (runtime numérico em Exir, com VLAs e
 injeção do projeto interface), 8 (ABI SysV, runtime portável e alvo ELF no
