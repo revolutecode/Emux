@@ -3,7 +3,7 @@
 #include "Emux/Compiler/Diagnostic.hpp"
 #include "Emux/Compiler/Parser/OptionalToken.hpp"
 #include "Emux/Compiler/Token.hpp"
-#include "Emux/Compiler/Type/Type.hpp"
+#include "Emux/Compiler/Semantic/Type.hpp"
 #include "Emux/Compiler/SourceLocation.hpp"
 #include "Emux/Compiler/TokenType.hpp"
 #include <Emux/Compiler/Parser/Parser.hpp>
@@ -14,7 +14,7 @@
 #include <Emux/Compiler/AST/AssignmentNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
 #include <Emux/Compiler/AST/SizeofNode.hpp>
-#include <Emux/Compiler/Type/TypeParser.hpp>
+#include <Emux/Compiler/Semantic/TypeParser.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>

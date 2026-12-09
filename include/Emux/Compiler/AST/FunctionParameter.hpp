@@ -1,7 +1,7 @@
 #pragma once
 #include <Emux/Compiler/AttrList.hpp>
 #include <Emux/Compiler/Token.hpp>
-#include <Emux/Compiler/Type/Type.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
 
 namespace Emux
 {

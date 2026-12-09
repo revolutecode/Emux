@@ -1,4 +1,4 @@
-#include "Emux/Compiler/Type/TypeContext.hpp"
+#include "Emux/Compiler/Semantic/TypeContext.hpp"
 
 #include <cctype>
 #include <utility>

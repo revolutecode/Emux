@@ -1,4 +1,4 @@
-#include "Emux/Compiler/Type/TypeAnalyzer.hpp"
+#include "Emux/Compiler/Semantic/TypeAnalyzer.hpp"
 
 #include <optional>
 #include <string>
@@ -14,9 +14,9 @@
 #include "Emux/Compiler/AST/StructNode.hpp"
 #include "Emux/Compiler/AST/UsingNode.hpp"
 #include "Emux/Compiler/Module.hpp"
-#include "Emux/Compiler/Type/TypeContext.hpp"
-#include "Emux/Compiler/Type/TypeExpressionParser.hpp"
-#include "Emux/Compiler/Type/TypeParser.hpp"
+#include "Emux/Compiler/Semantic/TypeContext.hpp"
+#include "Emux/Compiler/Semantic/TypeExpressionParser.hpp"
+#include "Emux/Compiler/Semantic/TypeParser.hpp"
 
 namespace Emux
 {

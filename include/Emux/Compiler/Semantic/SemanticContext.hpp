@@ -13,8 +13,8 @@
 #include "Emux/Compiler/Semantic/FunctionSignature.hpp"
 #include "Emux/Compiler/Semantic/ImportInfo.hpp"
 #include "Emux/Compiler/SourceLocation.hpp"
-#include "Emux/Compiler/Type/Type.hpp"
-#include "Emux/Compiler/Type/StructLayout.hpp"
+#include "Emux/Compiler/Semantic/Type.hpp"
+#include "Emux/Compiler/Semantic/StructLayout.hpp"
 #include "Emux/Utilities/BigInt.hpp"
 
 namespace Emux

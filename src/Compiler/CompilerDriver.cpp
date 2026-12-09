@@ -34,7 +34,7 @@
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
-#include <Emux/Compiler/Type/TypeAnalyzer.hpp>
+#include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 
 #include <algorithm>
 #include <cctype>

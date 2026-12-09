@@ -7,8 +7,8 @@
 #include <string_view>
 #include <unordered_map>
 
-#include "Emux/Compiler/Type/Type.hpp"
-#include "Emux/Compiler/Type/TypeExpression.hpp"
+#include "Emux/Compiler/Semantic/Type.hpp"
+#include "Emux/Compiler/Semantic/TypeExpression.hpp"
 
 namespace Emux
 {

@@ -19,8 +19,8 @@
 #include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
-#include <Emux/Compiler/Type/Type.hpp>
-#include <Emux/Compiler/Type/TypeContext.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
+#include <Emux/Compiler/Semantic/TypeContext.hpp>
 #include <cstdint>
 #include <memory>
 #include <optional>

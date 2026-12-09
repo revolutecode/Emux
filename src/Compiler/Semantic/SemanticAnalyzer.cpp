@@ -11,7 +11,7 @@
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
-#include <Emux/Compiler/Type/TypeParser.hpp>
+#include <Emux/Compiler/Semantic/TypeParser.hpp>
 #include <Emux/Utilities/BigInt.hpp>
 #include <Emux/Utilities/NumericLiteral.hpp>
 

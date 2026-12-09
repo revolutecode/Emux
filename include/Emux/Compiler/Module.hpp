@@ -2,7 +2,7 @@
 
 #include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
-#include <Emux/Compiler/Type/TypeContext.hpp>
+#include <Emux/Compiler/Semantic/TypeContext.hpp>
 #include <Emux/Exir/Exir.hpp>
 
 #include <cstdint>

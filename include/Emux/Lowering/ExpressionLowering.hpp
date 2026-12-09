@@ -3,7 +3,7 @@
 #include "Emux/Lowering/LoweringContext.hpp"
 #include "Emux/Compiler/AST/BinaryNode.hpp"
 #include "Emux/Compiler/AST/Node.hpp"
-#include "Emux/Compiler/Type/Type.hpp"
+#include "Emux/Compiler/Semantic/Type.hpp"
 #include "Emux/Exir/Exir.hpp"
 
 #include <cstdint>

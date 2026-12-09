@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Emux/Compiler/Type/Type.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
 #include <Emux/Core/Abi.hpp>
 
 #include <Emux/Compiler/SourceLocation.hpp>

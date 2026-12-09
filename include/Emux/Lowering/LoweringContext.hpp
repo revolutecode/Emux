@@ -2,7 +2,7 @@
 
 #include "Emux/Compiler/Semantic/FunctionSignature.hpp"
 #include "Emux/Compiler/SourceLocation.hpp"
-#include "Emux/Compiler/Type/Type.hpp"
+#include "Emux/Compiler/Semantic/Type.hpp"
 #include "Emux/Exir/Exir.hpp"
 #include "Emux/Lowering/ExirTypeAdapter.hpp"
 

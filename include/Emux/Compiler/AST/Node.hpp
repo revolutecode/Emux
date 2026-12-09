@@ -5,7 +5,7 @@
 #include <Emux/Compiler/AST/NodePtr.hpp>
 #include <Emux/Compiler/SourceLocation.hpp>
 #include <Emux/Compiler/Token.hpp>
-#include <Emux/Compiler/Type/Type.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
 #include <Emux/Utilities/BigInt.hpp>
 #include <optional>
 #include <vector>

@@ -1,4 +1,4 @@
-#include "Emux/Compiler/Type/TypeExpressionParser.hpp"
+#include "Emux/Compiler/Semantic/TypeExpressionParser.hpp"
 
 #include <cctype>
 #include <charconv>

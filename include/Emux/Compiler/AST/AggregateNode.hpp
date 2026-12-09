@@ -4,7 +4,7 @@
 #include <vector>
 
 #include <Emux/Compiler/AST/Node.hpp>
-#include <Emux/Compiler/Type/Type.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
 
 namespace Emux
 {

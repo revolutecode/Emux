@@ -2154,6 +2154,10 @@ Decisoes:
 - A passagem corre em `CompileProject` depois de `AggregateModules` e antes de
   `RunSemantic`. Nao emite diagnosticos: nomes desconhecidos continuam a ser
   reportados pela semantica.
+- A pasta `Compiler/Type/` foi eliminada. `Type`, `StructLayout`, `TypeParser`,
+  `TypeExpression`, `TypeExpressionParser`, `TypeContext` e `TypeAnalyzer`
+  vivem agora em `Compiler/Semantic/`, porque a analise de tipos e parte da
+  semantica e nao um subsistema separado.
 
 Validacao:
 - `cmake --build build/debug --parallel 4`.

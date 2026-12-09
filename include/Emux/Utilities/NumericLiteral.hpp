@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Emux/Compiler/Type/Type.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
 #include <Emux/Utilities/BigInt.hpp>
 #include <cstdint>
 #include <optional>
