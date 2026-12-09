@@ -427,6 +427,31 @@
       "build": true
     },
     {
+      "name": "project_static_library_alias",
+      "path": "projects/math_lib_alias/project.json",
+      "build": true
+    },
+    {
+      "name": "err_project_dynamic",
+      "path": "projects/reject_dynamic/project.json",
+      "errors": [
+        "E0408"
+      ],
+      "messages": [
+        "not supported yet"
+      ]
+    },
+    {
+      "name": "err_project_interface_direct",
+      "path": "projects/reject_interface/project.json",
+      "errors": [
+        "E0408"
+      ],
+      "messages": [
+        "can only be injected as a dependency"
+      ]
+    },
+    {
       "name": "err_lexer",
       "path": "cases/err_lexer.ex",
       "errors": [

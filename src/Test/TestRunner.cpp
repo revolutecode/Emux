@@ -786,11 +786,62 @@ TestResult TestRunner::RunBuildTest(const TestItem& item, Emux::Architecture arc
 
         compileSuccess = driver.CompileProject(project, compileDiags);
 
-        // Bibliotecas produzem <base>.a; executaveis PE produzem <base>.exe;
+        // Projetos podem falhar por configuracao invalida (ex.: tipos
+        // 'dynamic'/'interface' recusados). Nesse caso o teste de diagnostico
+        // verifica os codigos e mensagens esperados, sem artefacto.
+        if (item.directive.kind == ExpectationKind::Diagnostic)
+        {
+            std::vector<std::string> missingCodes;
+            for (const auto& code : item.directive.expectedDiagnostics)
+            {
+                if (!compileDiags.HasCode(code)) missingCodes.push_back(code);
+            }
+
+            std::vector<std::string> missingMessages;
+            for (const auto& expected : item.directive.expectedMessages)
+            {
+                bool found = false;
+                for (const auto& diag : compileDiags.All())
+                {
+                    if (diag.message.find(expected) != std::string::npos)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) missingMessages.push_back(expected);
+            }
+
+            if (!compileSuccess && compileDiags.HasErrors() &&
+                missingCodes.empty() && missingMessages.empty())
+            {
+                result.passed = true;
+                result.message = "Expected project configuration error reported";
+            }
+            else
+            {
+                result.passed = false;
+                result.message = "Expected a project configuration error";
+                if (compileSuccess || !compileDiags.HasErrors())
+                {
+                    result.message += " (configuration was accepted)";
+                }
+                for (const auto& missing : missingMessages)
+                    result.message += "\n    - missing message: " + missing;
+                for (const auto& missing : missingCodes)
+                    result.message += "\n    - missing diagnostic: " + missing;
+            }
+
+            auto end = std::chrono::high_resolution_clock::now();
+            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return result;
+        }
+
+        // Projetos estaticos produzem <base>.a; executaveis PE produzem <base>.exe;
         // executaveis ELF usam o caminho de saida tal como pedido.
         fs::path artifact = outPath;
         artifact.replace_extension();
-        if (project.type == "library")
+        if (project.type == "static")
         {
             artifact += ".a";
         }
@@ -1047,6 +1098,12 @@ TestResult TestRunner::RunSingleTest(const TestItem& item)
 {
     if (item.directive.kind == ExpectationKind::Diagnostic)
     {
+        // Erros de configuracao de projeto (project.json) sao validados pelo
+        // pipeline de build, nao pela analise de um ficheiro .ex isolado.
+        if (item.path.extension() == ".json")
+        {
+            return RunBuildTest(item, Emux::Architecture::X86_64, 0);
+        }
         return RunDiagnosticTest(item);
     }
 

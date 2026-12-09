@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "math_lib_alias",
+        "type": "library",
+        "sources": ["../math_lib/math.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/math_lib_alias"
+    }
+}

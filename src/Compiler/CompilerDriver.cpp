@@ -165,6 +165,41 @@ void PrintToolLog(const fs::path& logPath)
     }
 }
 
+// Normaliza o tipo de projeto para um dos quatro tipos canonicos:
+// 'executable', 'static', 'dynamic' ou 'interface'. Os nomes antigos
+// 'static-library', 'static_library' e 'library' continuam a ser aceites como
+// alias de 'static'. Devolve vazio quando o tipo e valido; caso contrario
+// devolve a mensagem de diagnostico. `asDependency` distingue a compilacao
+// direta (onde 'interface' e recusado) do uso como dependencia injetada.
+std::string NormalizeProjectType(std::string& type, bool asDependency)
+{
+    std::transform(type.begin(), type.end(), type.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (type == "static-library" || type == "static_library" || type == "library")
+    {
+        type = "static";
+    }
+
+    if (type != "executable" && type != "static" && type != "dynamic" && type != "interface")
+    {
+        return "Invalid project type '" + type +
+            "'. Expected 'executable', 'static', 'dynamic' or 'interface'.";
+    }
+
+    if (type == "dynamic")
+    {
+        return "Project type 'dynamic' is not supported yet.";
+    }
+
+    if (!asDependency && type == "interface")
+    {
+        return "Project type 'interface' can only be injected as a dependency of an executable or static project.";
+    }
+
+    return {};
+}
+
 bool MergeDependentProject(
     Config::Project& target,
     const fs::path& rawPath,
@@ -191,6 +226,17 @@ bool MergeDependentProject(
     if (!loaded)
     {
         outError = "Failed to load " + label + " at " + configPath.string();
+        return false;
+    }
+
+    // O tipo do projeto dependente e validado antes de fundir as fontes:
+    // 'interface' e 'static' entram por injecao de modulos; 'dynamic' ainda
+    // nao e suportado.
+    std::string dependencyType = loaded->type;
+    std::string typeError = NormalizeProjectType(dependencyType, true);
+    if (!typeError.empty())
+    {
+        outError = label + ": " + typeError;
         return false;
     }
 
@@ -744,12 +790,12 @@ bool CollectLinkObjects(
             ? ObjectFormat::Elf
             : ObjectFormat::Coff;
 
-    // Bibliotecas estáticas não têm stub de entrada nem runtime embutido: o
+    // Projetos estáticos não têm stub de entrada nem runtime embutido: o
     // arquivo deve conter apenas os objetos dos módulos. O consumidor fornece
     // a entrada e liga o runtime, evitando símbolos __emux_* duplicados.
-    const bool isLibrary = project.type == "library";
+    const bool isStatic = project.type == "static";
 
-    if (!isLibrary)
+    if (!isStatic)
     {
         if (project.linker == LinkerKind::Builtin && project.arch == Architecture::X86_64)
         {
@@ -828,7 +874,7 @@ bool CollectLinkObjects(
             objects.push_back(rtObj);
         }
 
-    } // !isLibrary
+    } // !isStatic
 
     for (const Module& module : modules)
     {
@@ -917,12 +963,10 @@ bool CompilerDriver::PrepareProject(Config::Project& project, Diagnostics& diagn
     }
 
     std::string type = project.type;
-    std::transform(type.begin(), type.end(), type.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (type == "static-library" || type == "static_library" || type == "library") type = "library";
-    if (type != "executable" && type != "library")
+    const std::string typeError = NormalizeProjectType(type, false);
+    if (!typeError.empty())
     {
-        diagnostics.Add(DiagnosticCode::E0408_InvalidProjectConfig, DiagnosticLevel::Fatal, SourceLocation{},
-            "Invalid project type '" + project.type + "'. Expected 'executable' or 'library'.");
+        diagnostics.Add(DiagnosticCode::E0408_InvalidProjectConfig, DiagnosticLevel::Fatal, SourceLocation{}, typeError);
         return false;
     }
     project.type = type;
@@ -988,7 +1032,7 @@ bool CompilerDriver::RunSemantic(
         projectInterface,
         diagnostics,
         PointerBits(project.arch),
-        project.type != "library"
+        project.type != "static"
     );
 }
 
@@ -1001,7 +1045,7 @@ bool CompilerDriver::PrepareBuildLayout(
 )
 {
     layout.Base = StripOutputExtension(project.output);
-    layout.ExePath = project.type == "library"
+    layout.ExePath = project.type == "static"
         ? fs::path(layout.Base.string() + ".a")
         : (project.target == TargetFormat::Elf ? project.output : fs::path(layout.Base.string() + ".exe"));
     layout.ArchName = ArchName(project.arch);
@@ -1109,13 +1153,13 @@ bool CompilerDriver::RunLink(
     Diagnostics& diagnostics
 )
 {
-    // Um projeto do tipo 'library' não tem função de entrada: o ponto 'Start'
+    // Um projeto do tipo 'static' não tem função de entrada: o ponto 'Start'
     // só é exigido para executáveis. Resolver a entrada antes de saber o tipo
     // fazia uma biblioteca estática falhar com E0405.
-    const bool isLibrary = project.type == "library";
+    const bool isStatic = project.type == "static";
 
     std::optional<std::string> entry;
-    if (!isLibrary)
+    if (!isStatic)
     {
         entry = ResolveEntrySymbol(projectInterface, project.arch, diagnostics);
         if (!entry) return false;
@@ -1124,7 +1168,7 @@ bool CompilerDriver::RunLink(
     WriteDebugExirSidecar(layout.Base, modules);
 
     const std::vector<std::string> libraries = CollectLinkLibraries(projectInterface);
-    const std::string linkKey = ComputeLinkKey(layout, project, isLibrary ? "" : *entry, libraries, modules);
+    const std::string linkKey = ComputeLinkKey(layout, project, isStatic ? "" : *entry, libraries, modules);
     const fs::path stampPath = layout.CacheRoot / "link.stamp";
 
     const bool needLink = m_Options.forceRebuild || compiledCount > 0 ||
@@ -1136,7 +1180,7 @@ bool CompilerDriver::RunLink(
     }
 
     std::vector<fs::path> objects;
-    if (!CollectLinkObjects(modules, project, layout, m_Options.runtimeCacheDir, isLibrary ? "" : *entry, objects, diagnostics))
+    if (!CollectLinkObjects(modules, project, layout, m_Options.runtimeCacheDir, isStatic ? "" : *entry, objects, diagnostics))
         return false;
 
     if (!m_Options.quiet) Logger::Info("Linking " + layout.ExePath.string() + ".");
@@ -1158,7 +1202,7 @@ bool CompilerDriver::RunLink(
         (project.linker == LinkerKind::Tcc || project.linker == LinkerKind::Builtin) && project.arch == Architecture::X86_64 && project.target == TargetFormat::Pe;
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
-    request.CreateArchive = project.type == "library";
+    request.CreateArchive = project.type == "static";
 
     std::unique_ptr<ILinker> linker;
     if (project.linker == LinkerKind::Tcc)

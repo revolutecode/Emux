@@ -174,10 +174,15 @@ Já implementado nesta fase:
   (`section`, `function`, `variable`, `type`, `struct`, `field`, `parameter`) e
   merge determinístico por localização. O parsing de `[[...]]` vive no
   componente separado `AttrParser`, usado pelo `Parser`.
-- **Projetos `type: "library"`**: a compilação produz um arquivo estático
-  (`<base>.a`) apenas com os objetos dos módulos. Bibliotecas não exigem
-  função de entrada e não incluem o stub `emux_entry` nem o runtime numérico
-  (o consumidor fornece ambos), evitando símbolos `__emux_*` duplicados.
+- **Projetos por tipo (`executable`, `static`, `dynamic`, `interface`)**: o tipo
+  canónico `static` (com os aliases `static-library`, `static_library` e
+  `library`) produz um arquivo estático (`<base>.a`) apenas com os objetos dos
+  módulos; continua a dispensar função de entrada e não inclui o stub
+  `emux_entry` nem o runtime numérico, evitando duplicação de símbolos
+  `__emux_*`. O tipo `dynamic` é reconhecido mas recusado com "not supported
+  yet" até ser implementado. O tipo `interface` designa módulos Emux que são
+  injetados no projeto consumidor; só é válido como dependência, pelo que a
+  compilação direta produz um erro de configuração explícito.
 
 ## 9. Exemplo completo
 

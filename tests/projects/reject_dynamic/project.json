@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "reject_dynamic",
+        "type": "dynamic",
+        "sources": ["../math_lib/math.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/reject_dynamic"
+    }
+}

@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "reject_interface",
+        "type": "interface",
+        "sources": ["../math_lib/math.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "../../out/reject_interface"
+    }
+}

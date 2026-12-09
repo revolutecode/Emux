@@ -123,6 +123,9 @@ completa e a suite fica verde (regra 1).
      * (D) Separação de plataforma: rotinas de ABI/SO como `___chkstk_ms`
        (sonda de pilha Win64) não pertencem à Exir e continuam no linker/stub
        de plataforma.
+   - Progresso: fase 3.1 (tipos de projeto `executable`/`static`/`dynamic`/
+     `interface`) concluída em 2026-12-09; faltam VLAs (3.2) e a injeção do
+     projeto `interface` com o runtime em Exir (3.3).
 
 12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
    - Reescrever todo o frontend do Emux compiler em Emux.

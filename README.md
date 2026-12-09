@@ -108,6 +108,17 @@ Para compilar o projeto:
 ./emux --config project.json
 ```
 
+Tipos de projeto (`project.type`):
+- `executable` (omissão): produz um executável e exige a função de entrada.
+- `static`: produz um arquivo estático `<base>.a` com os objetos dos módulos,
+  sem stub de entrada nem runtime. Os nomes antigos `static-library`,
+  `static_library` e `library` continuam aceites como alias.
+- `dynamic`: reservado para bibliotecas dinâmicas; por agora é recusado com um
+  diagnóstico explícito ("not supported yet").
+- `interface`: módulos Emux injetados no consumidor (usado pelo runtime). Só
+  faz sentido como dependência; compilar um projeto `interface` diretamente é
+  um erro de configuração.
+
 ---
 
 ## Exemplo de Código

@@ -2081,3 +2081,40 @@ Validacao:
 - `exec_struct_large.ex` tambem validado com `--generator asmjit --linker
   builtin` (exit 237). O caminho x86 nao foi executado nesta maquina porque o
   linker tcc apenas suporta x86_64 e faltam as bibliotecas MinGW de 32 bits.
+
+## 2026-12-09 - Ideia 11 (fase 3.1): Tipos de projeto `executable`/`static`/`dynamic`/`interface`
+
+Contexto: a Fase 3 da ideia 11 vai substituir o runtime numerico em C por modulos
+Emux injetados no consumidor. Antes de mexer no runtime, o modelo de projetos
+precisava de distinguir quatro naturezas de artefacto, em vez do par
+`executable`/`library`.
+
+Decisoes:
+- Nomes canonicos: `executable`, `static`, `dynamic` e `interface`. O antigo
+  `library` passa a ser um alias de `static`, em conjunto com `static-library`
+  e `static_library`. A comparacao e case-insensitive e normaliza sempre para o
+  nome canonico antes do resto do pipeline.
+- `static` mantem o comportamento anterior: produz `<base>.a` com os objetos dos
+  modulos, sem stub `emux_entry` e sem runtime numerico, e nao exige funcao de
+  entrada.
+- `dynamic` e reconhecido como tipo valido mas recusado com o diagnostico
+  "Project type 'dynamic' is not supported yet." (E0408). Assim a sintaxe fica
+  reservada sem prometer suporte inexistente.
+- `interface` designa um projeto cujos modulos sao injetados no consumidor
+  (Emux-Emux). Como a injecao ainda nao esta implementada nesta sub-fase,
+  compilar um projeto `interface` diretamente falha com uma mensagem explicita:
+  so pode ser usado como dependencia de um projeto `executable` ou `static`.
+- As dependencias validam o tipo antes de fundir as fontes: `dynamic` e
+  recusado; `interface` e `static` continuam a entrar por fusao de modulos
+  (o mecanismo atual de dependencias). Um tipo desconhecido produz E0408 com a
+  lista dos quatro tipos aceites.
+- O TestRunner passa a aceitar testes de diagnostico sobre `project.json`
+  (erros de configuracao validados pelo pipeline de build, nao pela analise de
+  um `.ex` isolado).
+
+Validacao:
+- `cmake --build build/debug --parallel 4`.
+- `build/debug/emux.exe --test tests/suite.json`: suite verde (94/94; novos casos
+  `project_static_library_alias`, `err_project_dynamic`,
+  `err_project_interface_direct`; `project_static_library` migrado para
+  `type: "static"`).
