@@ -2190,6 +2190,33 @@ Decisoes:
 - Regras que precisam de tipos ou de tabelas (atribuicoes, chamadas, `break`
   fora de ciclo, etc.) continuam no `SemanticAnalyzer(2)`.
 
+- O `SemanticAnalyzer` (+6000 linhas) foi dividido para deixar claro o que e
+  analise semantica e o que e decisao de valor/agregacao:
+  - `Compiler/Semantic/Comptime.{hpp,cpp}`: classe `ComptimeValue` com estado
+    (valor BigInt + tipo alvo) e metodos (`fits`, `wrapped`, `apply`, `unary`,
+    `minimalType`, `Fold`, `IsNullPointer`). Concentra tudo o que decide
+    valores, larguras e dobra de constantes. As funcoes livres antigas
+    (`FitsLiteral`, `EvaluateConstExpr`, `FoldConstant`, etc.) sao mantidas
+    como wrappers finos sobre a classe para nao quebrar chamadas.
+  - `Compiler/Semantic/SemanticSupport.{hpp,cpp}`: funcoes de apoio sem
+    estado (`TopLevelNodes`, `ScopePrefixOf`, `ModuleOfSymbol`,
+    `IsStructType`/`FindStruct`/`StructsCompatible`, `DecayBufferOrArray`,
+    `RegisterBuiltinTypes`, `SymbolVisibleTo`).
+  - `Compiler/Semantic/SemanticTypes.{hpp,cpp}`: logica de tipos por
+    modulo (`ResolveType`, `ComputeStructLayout`, `IsStructType`,
+    `FindStruct`, `StructsCompatible`, `NaturalFieldAlign`, etc.).
+  - `Compiler/Semantic/ModuleAnalyzer.{hpp,cpp}`: agregacao entre modulos
+    (`ValidateModuleGraph`, `InitModuleSemantics`, `CollectTypesAndScopes`,
+    `DistributeTypesAndScopes`, `Configure*Visibility`, `CollectModuleExports`,
+    `DistributeExportsToModules`, `ValidateModuleCalls`,
+    `ValidateProjectSemantic`).
+  - `Compiler/Semantic/SemanticAnalyzer.{hpp,cpp}`: fica apenas com a
+    analise de cada modulo (`Register*`, `Analyze*`, `AnalyzeStructure`,
+    `Analyze`) e delega a agregacao ao `ModuleAnalyzer`.
+  - Nenhuma dessas partes toma decisoes de otimizaçao ou escolhe caminhos de
+    execucao: isso pertence ao `ComptimeResolver` (futuro) e ao
+    `ExirOptimizer`.
+
 Validacao:
 - `cmake --build build/debug --parallel 4`.
 - `build/debug/emux.exe --test tests/suite.json`: suite verde (96/96; novo caso
