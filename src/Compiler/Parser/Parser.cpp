@@ -160,6 +160,97 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
 
     Token type = base->get();
 
+    // typeof(expr): o texto da expressao e guardado tal como escrito entre
+    // parenteses. A resolucao e adiada (TypeAnalyzer(2)/ComptimeResolver).
+    if (type.Text == "typeof" && Check(TokenType::LeftParen))
+    {
+        int depth = 0;
+        bool closed = false;
+
+        auto appendToken = [](std::string& out, const Token& token)
+        {
+            if (token.Type == TokenType::NewLine)
+            {
+                out.push_back(' ');
+                return;
+            }
+
+            if (!out.empty())
+            {
+                const char last = out.back();
+                const char first = token.Text.empty() ? '\0' : token.Text.front();
+                if ((std::isalnum(static_cast<unsigned char>(last)) || last == '_') &&
+                    (std::isalnum(static_cast<unsigned char>(first)) || first == '_'))
+                {
+                    out.push_back(' ');
+                }
+            }
+
+            if (token.Type == TokenType::String)
+            {
+                out.push_back('"');
+                for (const char c : token.Text)
+                {
+                    if (c == '"' || c == '\\')
+                    {
+                        out.push_back('\\');
+                    }
+                    out.push_back(c);
+                }
+                out.push_back('"');
+                return;
+            }
+
+            out += token.Text;
+        };
+
+        while (!IsAtEnd())
+        {
+            const Token& token = Current();
+            if (token.Type == TokenType::LeftParen)
+            {
+                ++depth;
+            }
+            else if (token.Type == TokenType::RightParen)
+            {
+                --depth;
+            }
+
+            appendToken(type.Text, token);
+            Advance();
+
+            if (depth == 0)
+            {
+                closed = true;
+                break;
+            }
+        }
+
+        if (!closed)
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                type.Location,
+                "Expected ')' after typeof expression."
+            );
+            return std::nullopt;
+        }
+    }
+    // i(auto), u(auto), f(auto), q(auto), b(auto): classe de tipo com largura
+    // livre. A largura concreta e decidida pela resolucao em comptime.
+    else if (type.Text.size() == 1 &&
+        std::string_view("uUiIfFqQbB").find(type.Text[0]) != std::string_view::npos &&
+        Check(TokenType::LeftParen) &&
+        Peek(1).Type == TokenType::Identifier &&
+        Peek(1).Text == "auto" &&
+        Peek(2).Type == TokenType::RightParen)
+    {
+        Advance(); // '('
+        Advance(); // 'auto'
+        Advance(); // ')'
+        type.Text += "(auto)";
+    }
+
     // Ponto fixo q<bits>.<scale>: o lexer separa o '.' do numero.
     if ((type.Text.starts_with("q") || type.Text.starts_with("Q")) &&
         Check(TokenType::Dot) &&
@@ -216,6 +307,22 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
         {
             return std::nullopt;
         }
+    }
+
+    // Alternancia de tipos A || B: decisao em tempo de compilacao (o resultado
+    // e A ou B, nunca uma uniao). Fica como expressao diferida ate ao
+    // ComptimeResolver.
+    while (Check(TokenType::LogicalOr))
+    {
+        Advance();
+
+        auto right = ParseTypeToken(message);
+        if (!right.has_value())
+        {
+            return std::nullopt;
+        }
+
+        type.Text = "(" + type.Text + " || " + right->Text + ")";
     }
 
     return type;

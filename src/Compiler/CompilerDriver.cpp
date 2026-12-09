@@ -34,6 +34,7 @@
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
+#include <Emux/Compiler/Type/TypeAnalyzer.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -1249,6 +1250,10 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     std::vector<Module> modules;
     if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;
     if (diagnostics.HasErrors()) return false;
+
+    // Primeira passagem de tipos, por modulo: classifica os tipos obvios e
+    // guarda todas as expressoes no TypeContext antes da semantica.
+    TypeAnalyzer::AnalyzeAll(modules, PointerBits(project.arch));
 
     SemanticContext projectInterface;
     if (!RunSemantic(modules, project, diagnostics, projectInterface)) return false;

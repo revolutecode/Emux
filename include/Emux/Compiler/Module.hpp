@@ -2,6 +2,7 @@
 
 #include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
+#include <Emux/Compiler/Type/TypeContext.hpp>
 #include <Emux/Exir/Exir.hpp>
 
 #include <cstdint>
@@ -25,6 +26,9 @@ struct Module
 
     // Frontend: fontes, tokens, AST e escopos locais ao ficheiro.
     FrontendContext Frontend;
+
+    // Tipos classificados pela primeira passagem do TypeAnalyzer (por modulo).
+    TypeContext Types;
 
     // Tabelas semanticas do modulo.
     SemanticContext Semantic;

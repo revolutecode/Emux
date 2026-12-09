@@ -124,8 +124,9 @@ completa e a suite fica verde (regra 1).
        (sonda de pilha Win64) não pertencem à Exir e continuam no linker/stub
        de plataforma.
    - Progresso: fase 3.1 (tipos de projeto `executable`/`static`/`dynamic`/
-     `interface`) concluída em 2026-12-09; faltam VLAs (3.2) e a injeção do
-     projeto `interface` com o runtime em Exir (3.3).
+     `interface`) concluída em 2026-12-09. A continuação (VLAs e injeção do
+     projeto `interface`) fica para depois da ideia 16, que substitui o plano
+     anterior de 3.2/3.3 por uma divisão em fases de análise.
 
 12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
    - Reescrever todo o frontend do Emux compiler em Emux.
@@ -166,12 +167,48 @@ completa e a suite fica verde (regra 1).
    - Projetos como módulos separados: hoje as dependências são fundidas em
      `sources`; a separação por projeto entra com o grafo de projetos.
 
+16. Metaprogramação completa e análise em fases [criada: 2026-12-09 | estado: aprovada]
+   - Expressões de tipo: `typeof(...)` (por enquanto só em contexto de tipo);
+     `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` (classe de tipo com
+     qualquer largura); alternância `T || U` (decisão em tempo de compilação:
+     o resultado é T ou U, nunca uma união); ternário explícito
+     `(cond ? T : A)`; constrangimento `T where T > 32`; comparações e
+     condições de tipo. Um using e um template também podem receber
+     expressões.
+   - `if` (e qualquer statement) cuja condição seja uma expressão de tipo é
+     resolvido em tempo de compilação. `T || U` pode gerar funções/variáveis
+     diferentes por ramo, embora a fonte pareça a mesma.
+   - Funções, tipos e condições podem ser avaliados em comptime sempre que
+     possível.
+   - Nenhum tipo diferido chega ao Lowering nem aos generators.
+   - Fluxo de análise em fases (1 = por módulo; 2 = todos os módulos):
+     TypeAnalyzer(1) → SemanticAnalyzer(1) → ModuleAnalyzer →
+     TypeAnalyzer(2) → ComptimeResolver → SemanticAnalyzer(2) →
+     Lowering → ExirOptimizer → Codegen.
+   - TypeAnalyzer(1) reconhece os tipos óbvios e guarda-os num TypeContext; os
+     tipos desconhecidos ou complexos ficam marcados como diferidos,
+     preservando a expressão escrita. TypeAnalyzer(2) resolve os diferidos e os
+     templates, altura em que `MakeTemplateParam`/`IsTemplateParam` saem da
+     classe `Type` (que passa a ser apenas um contentor de tipos).
+   - ModuleAnalyzer agrega a informação dos vários módulos e prepara as fases
+     2. ComptimeResolver decide condições/rotas de execução em tempo de
+     compilação. SemanticAnalyzer(1)/(2) validam a lógica antes e depois de os
+     tipos estarem resolvidos.
+   - Fase 3.2 concluída: TypeAnalyzer(1), TypeContext e TypeExpression; a
+     classificação de tipos por módulo já alimenta o SemanticAnalyzer. O parser
+     da fonte aceita `typeof(...)`, `<classe>(auto)` e `A || B`; o ternário, o
+     `where` e o constrangimento implícito ficam para o ComptimeResolver, que
+     tem contexto para os desambiguar.
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-13 (sintaxe dos parâmetros) e 14 (Exir V3.1) estão concluídas; a ordem
-restante começa em 11 (runtime numérico em Exir), 8 (ABI SysV, runtime
-portável e alvo ELF no CLI), 6 (indexação por bit).
+13 (sintaxe dos parâmetros) e 14 (Exir V3.1) estão concluídas. O foco atual é
+a ideia 16 (metaprogramação e fases de análise), que avança primeiro por ser
+a base das restantes. Depois retomam 11 (runtime numérico em Exir, com VLAs e
+injeção do projeto interface), 8 (ABI SysV, runtime portável e alvo ELF no
+CLI) e 6 (indexação por bit). A ideia 15 (representação explícita e projetos
+como módulos) entra com o grafo de projetos.
 A ideia 5 fica adiada por decisão de 2026-12-03.
 A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
 As ideias transversais e as lacunas restantes avançam à medida que estes itens

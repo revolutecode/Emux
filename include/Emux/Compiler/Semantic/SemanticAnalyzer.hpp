@@ -20,6 +20,7 @@
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Type/Type.hpp>
+#include <Emux/Compiler/Type/TypeContext.hpp>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -81,7 +82,8 @@ public:
         Program& program,
         SemanticContext& semantic,
         Diagnostics& diagnostics,
-        std::uint32_t pointerBits = 64
+        std::uint32_t pointerBits = 64,
+        TypeContext* types = nullptr
     );
 
     // Estado partilhado de instanciacao. O Analyze preenche-o antes de
@@ -304,6 +306,9 @@ private:
     SemanticContext& m_Semantic;
     Diagnostics& m_Diagnostics;
     std::uint32_t m_PointerBits = 64;
+    // Contexto de tipos do modulo (TypeAnalyzer(1)); opcional para chamadas
+    // antigas que ainda nao o fornecem.
+    TypeContext* m_Types = nullptr;
     std::optional<Type> m_CurrentReturnType;
     std::string m_CurrentFunctionName;
     std::string m_CurrentScopePrefix;

@@ -870,12 +870,14 @@ SemanticAnalyzer::SemanticAnalyzer(
     Program& program,
     SemanticContext& semantic,
     Diagnostics& diagnostics,
-    std::uint32_t pointerBits
+    std::uint32_t pointerBits,
+    TypeContext* types
 ):
     m_Program(program),
     m_Semantic(semantic),
     m_Diagnostics(diagnostics),
-    m_PointerBits(pointerBits)
+    m_PointerBits(pointerBits),
+    m_Types(types)
 {
 }
 
@@ -1070,6 +1072,18 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
     {
         text.remove_prefix(1);
     }
+
+    // TypeAnalyzer(1): se o tipo e obvio e independente de contexto, o
+    // TypeContext ja tem a resposta (incluindo ponteiros/arrays literais).
+    if (m_Types)
+    {
+        if (const TypeAnalysis* analysis = m_Types->Find(text);
+            analysis && analysis->IsResolved())
+        {
+            return analysis->Resolved;
+        }
+    }
+
     while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
     {
         text.remove_suffix(1);
@@ -6055,7 +6069,8 @@ bool SemanticAnalyzer::Analyze(
             *module.Frontend.AST,
             module.Semantic,
             diagnostics,
-            pointerBits));
+            pointerBits,
+            &module.Types));
         analyzers.back()->SetTemplateWorld(&templateWorld);
         templateWorld.Analyzers[module.Name] = analyzers.back().get();
     }

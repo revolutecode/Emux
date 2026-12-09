@@ -2118,3 +2118,46 @@ Validacao:
   `project_static_library_alias`, `err_project_dynamic`,
   `err_project_interface_direct`; `project_static_library` migrado para
   `type: "static"`).
+
+## 2026-12-09 - Ideia 16 (fase 3.2): `TypeAnalyzer(1)`, `TypeContext` e expressoes de tipo
+
+Contexto: a metaprogramacao por expressoes de tipo passa a ser analisada em
+fases. A primeira fase corre por modulo, antes de qualquer tabela semantica,
+para classificar os tipos obvios e preservar a forma das expressoes diferidas.
+
+Decisoes:
+- `TypeExpression` e a representacao sintatica de um tipo escrito na fonte.
+  Suporta `Name`, `AnyWidth` (`u(auto)`, `i(auto)`, `f(auto)`, `q(auto)` e
+  `b(auto)`), `Typeof`, `Pointer`, `Array`, `Alternate` (`A || B`),
+  `Conditional` (`cond ? A : B`), `Where` (`A where cond`) e `Constraint`
+  (`T > 32` implicito).
+- `TypeExpressionParser` decompoe o texto de um tipo nas formas acima. Nao
+  resolve nomes, nao avalia condicoes e nao verifica larguras: apenas
+  classifica. A avaliacao pertence ao `TypeAnalyzer(2)` e ao
+  `ComptimeResolver`.
+- `TypeContext` vive por modulo (`Module::Types`). Cada entrada guarda a
+  expressao, o tipo resolvido (quando existe) e o estado `Resolved`/`Deferred`,
+  com chave no texto normalizado (espacos colapsados).
+- `TypeAnalyzer(1)` reconhece apenas tipos independentes de contexto:
+  primitivos, ponteiros e arrays de tamanho literal sobre primitivos. Usings,
+  structs, templates, `typeof`, `||`, ternarios, `where` e constrangimentos
+  ficam `Deferred`; nenhum deles chega ao `Lowering` sem resolucao posterior.
+- O `SemanticAnalyzer` consulta o `TypeContext` em `ResolveType` antes do
+  `TypeParser`. Como o contexto so contem tipos obvios, o comportamento
+  existente (incluindo `MakeTemplateParam`/`IsTemplateParam`, que saem apenas na
+  fase 3.5) mantem-se.
+- O parser da fonte aceita `typeof(expr)`, `<classe>(auto)` e `A || B` em
+  posicoes de tipo. O ternario, o `where` e o constrangimento implicito na
+  fonte ficam para o `ComptimeResolver`: exigem contexto de expressao e o
+  delimitador `>` dos argumentos de template torna a leitura ambigua nesta
+  fase.
+- A passagem corre em `CompileProject` depois de `AggregateModules` e antes de
+  `RunSemantic`. Nao emite diagnosticos: nomes desconhecidos continuam a ser
+  reportados pela semantica.
+
+Validacao:
+- `cmake --build build/debug --parallel 4`.
+- `build/debug/emux.exe --test tests/suite.json`: suite verde (95/95; novo caso
+  `err_type_expression`, que confirma que `typeof(1)`, `i(auto)` e `A || B`
+  chegam a semantica como expressoes diferidas e sao recusados com uma
+  mensagem clara).

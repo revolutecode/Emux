@@ -625,6 +625,18 @@
       ]
     },
     {
+      "name": "err_type_expression",
+      "path": "cases/err_type_expression.ex",
+      "errors": [
+        "error"
+      ],
+      "messages": [
+        "Unknown or invalid type 'typeof(1)'.",
+        "Unknown or invalid type 'i(auto)'.",
+        "Unknown or invalid type '(u8 || u16)'."
+      ]
+    },
+    {
       "name": "err_entry",
       "path": "cases/err_entry.ex",
       "errors": [
