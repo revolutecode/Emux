@@ -1,9 +1,12 @@
-// case: comptime_types (exit 52)
+// case: comptime_types (exit 92)
 // Testa resolucao de tipos em tempo de compilacao (ComptimeResolver):
-// typeof(expr), A || B (fallback em comptime), e 'if' com condicoes de
-// tipo em funcoes genericas (onde apenas o ramo escolhido e analisado).
+// typeof(expr), bitsof(T/expr), A || B, [[pattern]] using Integer = (i || u)(auto),
+// [[const]] using MinorInteger = u(auto), e 'if' com condicoes de tipo.
 
 [Main]
+
+using Integer = (i || u)(auto)
+[[const]] using MinorInteger = u(auto)
 
 global PickWidth<T>(x : T) i32 {
     if (T > 32) {
@@ -14,13 +17,29 @@ global PickWidth<T>(x : T) i32 {
 }
 
 global ClassifySigned<T>(x : T) i32 {
-    if (T == i(auto)) {
-        if (sizeof(T) >= 8) {
+    if (typeof(x) == i(auto)) {
+        if (bitsof(T) >= 64) {
             return 20
         }
         return 12
     } else {
         return 3
+    }
+}
+
+global CheckTypeofWidth<T>(x : T) i32 {
+    if (typeof(x) > 32) {
+        return 12
+    } else {
+        return 4
+    }
+}
+
+global IsIntFamily<T>(x : T) i32 {
+    if (T == Integer) {
+        return 8
+    } else {
+        return 0
     }
 }
 
@@ -34,6 +53,11 @@ global Start() i32 {
     local same : typeof(base + 1) = 7
     local alt : u8 || u16 = 3
     local fb : MissingType || u16 = 2
+    local bits : i32 = bitsof(u12) + bitsof(base) - 36
+
+    local m1 : MinorInteger = 10
+    local m2 : MinorInteger = 300
+    local mBits : i32 = bitsof(MinorInteger) - m1
 
     local a : i32 = PickWidth<i64>(1)
     local b : i32 = PickWidth<i32>(1)
@@ -41,7 +65,13 @@ global Start() i32 {
     local d : i32 = ClassifySigned<u32>(1)
     local e : i32 = FallbackType<i32>(1)
     local f : i32 = FallbackType<i64>(1)
+    local g : i32 = CheckTypeofWidth<i64>(1)
+    local h : i32 = CheckTypeofWidth<i16>(1)
+    local i1 : i32 = IsIntFamily<i32>(1)
+    local i2 : i32 = IsIntFamily<u64>(1)
+    local i3 : i32 = IsIntFamily<f32>(1.0)
 
-    // 7 + 3 + 2 + 10 + 5 + 20 + 3 + 4 + 8 = 62 -> 62 - 10 = 52
-    return same + alt + fb + a + b + c + d + e + f - 10
+    // 7 + 3 + 2 + 8 + (16 - 10 = 6) + 10 + 5 + 20 + 3 + 4 + 8 + 12 + 4 + 8 + 8 + 0 = 108? Wait:
+    // 7+3+2+8+6+10+5+20+3+4+8+12+4+8+8+0 = 108 -> 108 - 16 = 92
+    return same + alt + fb + bits + mBits + a + b + c + d + e + f + g + h + i1 + i2 + i3 - 16
 }

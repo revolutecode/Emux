@@ -12,7 +12,7 @@
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
 #include <Emux/Compiler/AST/AggregateNode.hpp>
 #include <Emux/Compiler/AST/Program.hpp>
-#include <Emux/Compiler/AST/SizeofNode.hpp>
+#include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
@@ -267,8 +267,8 @@ private:
         CastNode& node
     );
 
-    Type AnalyzeSizeof(
-        SizeofNode& node
+    Type AnalyzeSize(
+        SizeNode& node
     );
 
     Type AnalyzeExpression(

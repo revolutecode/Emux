@@ -25,7 +25,7 @@ enum class NodeType
     Aggregate,
     Cast,
     // sizeof(Type) / sizeof(expr): constante inteira de compilacao.
-    Sizeof,
+    Size,
     Enum,
     // Declaracao de struct (tipo nominal com layout de campos).
     Struct,

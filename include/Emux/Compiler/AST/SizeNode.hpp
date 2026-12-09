@@ -11,20 +11,21 @@ namespace Emux
 // parenteses tem forma de tipo; caso contrario guarda a expressao em Children[0].
 // A analise semantica resolve a largura e preenche FoldedValue com o numero de
 // bytes, pelo que o lowering nunca precisa de descer ao no.
-class SizeofNode final : public Node
+class SizeNode final : public Node
 {
 public:
-    explicit SizeofNode(
+    explicit SizeNode(
         const SourceLocation& location,
         std::unique_ptr<Node> operand = nullptr
     )
-        : Node(NodeType::Sizeof, location)
+        : Node(NodeType::Size, location)
     {
         if (operand) Children.push_back(std::move(operand));
     }
 
-    // Texto do tipo quando a forma e sizeof(Type); vazio na forma de expressao.
+    // Texto do tipo quando a forma e sizeof(Type)/bitsof(Type); vazio na forma de expressao.
     Token Type;
+    bool IsBitsof = false;
 };
 
 } // namespace Emux

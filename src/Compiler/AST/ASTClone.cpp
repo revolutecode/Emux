@@ -17,7 +17,7 @@
 #include <Emux/Compiler/AST/Program.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/SectionNode.hpp>
-#include <Emux/Compiler/AST/SizeofNode.hpp>
+#include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/TernaryNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
@@ -185,11 +185,12 @@ std::unique_ptr<Node> CloneNode(const Node& node)
             return CloneWithCommon(node, std::move(clone));
         }
 
-        case NodeType::Sizeof:
+        case NodeType::Size:
         {
-            const auto& sizeofNode = static_cast<const SizeofNode&>(node);
-            auto clone = std::make_unique<SizeofNode>(location);
-            clone->Type = sizeofNode.Type;
+            const auto& sizeNode = static_cast<const SizeNode&>(node);
+            auto clone = std::make_unique<SizeNode>(location);
+            clone->Type = sizeNode.Type;
+            clone->IsBitsof = sizeNode.IsBitsof;
             return CloneWithCommon(node, std::move(clone));
         }
 

@@ -1,7 +1,7 @@
 // case: section_attr_func (exit 3)
 // Um atributo de funcao aplicado a seccao propaga-se as funcoes do escopo.
-// [[noframe] Main] exige que as funcoes nao criem locais; Start nao cria.
-[[noframe] Case_section_attr_func]
+// [[frame(off)] Main] exige que as funcoes nao criem locais; Start nao cria.
+[[frame(off)] Case_section_attr_func]
 
 global Start() i32 {
     return 3

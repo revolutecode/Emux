@@ -1,8 +1,14 @@
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 
 #include <Emux/Compiler/AttrList.hpp>
+#include <Emux/Compiler/AST/ControlFlowNodes.hpp>
+#include <Emux/Compiler/AST/DeclarationNode.hpp>
 #include <Emux/Compiler/AST/EnumNode.hpp>
+#include <Emux/Compiler/AST/FunctionNode.hpp>
+#include <Emux/Compiler/AST/LiteralNode.hpp>
+#include <Emux/Compiler/AST/SectionNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
+#include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 #include <Emux/Compiler/Semantic/ComptimeResolver.hpp>
@@ -63,6 +69,160 @@ std::uint32_t ParseAlignValue(std::string_view text)
     return value;
 }
 
+bool ContainsAnyWidth(const TypeExpression& expr)
+{
+    if (expr.Kind == TypeExpressionKind::AnyWidth) return true;
+    if (expr.Left && ContainsAnyWidth(*expr.Left)) return true;
+    if (expr.Right && ContainsAnyWidth(*expr.Right)) return true;
+    return false;
+}
+
+bool CollectAnyWidthClasses(const TypeExpression& expr, std::string& classes)
+{
+    if (expr.Kind == TypeExpressionKind::AnyWidth && !expr.Text.empty())
+    {
+        classes.push_back(static_cast<char>(
+            std::tolower(static_cast<unsigned char>(expr.Text[0]))));
+        return true;
+    }
+    if (expr.Kind == TypeExpressionKind::Alternate && expr.Left && expr.Right)
+    {
+        return CollectAnyWidthClasses(*expr.Left, classes) &&
+            CollectAnyWidthClasses(*expr.Right, classes);
+    }
+    return false;
+}
+
+std::uint32_t MinBitsForSigned(std::int64_t val)
+{
+    for (std::uint32_t bits : { 8u, 16u, 32u })
+    {
+        const std::int64_t minV = -(1ll << (bits - 1));
+        const std::int64_t maxV = (1ll << (bits - 1)) - 1;
+        if (val >= minV && val <= maxV) return bits;
+    }
+    return 64u;
+}
+
+std::uint32_t MinBitsForUnsigned(std::uint64_t val)
+{
+    for (std::uint32_t bits : { 8u, 16u, 32u })
+    {
+        const std::uint64_t maxV = (1ull << bits) - 1;
+        if (val <= maxV) return bits;
+    }
+    return 64u;
+}
+
+void ScanDeclInitializers(
+    const Node* node,
+    std::string_view fullName,
+    std::string_view simpleName,
+    bool& sawNegative,
+    std::uint64_t& maxUnsigned,
+    std::int64_t& minSigned,
+    std::int64_t& maxSigned
+)
+{
+    if (!node) return;
+
+    auto matchAliasName = [&](std::string_view text) -> bool
+    {
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+        return text == fullName || text == simpleName;
+    };
+
+    switch (node->GetType())
+    {
+        case NodeType::Declaration:
+        {
+            const auto& decl = static_cast<const DeclarationNode&>(*node);
+            if (matchAliasName(decl.Type.Text) && !decl.Children.empty() && decl.Children[0])
+            {
+                const Node* init = decl.Children[0].get();
+                bool neg = false;
+                if (init->GetType() == NodeType::Unary)
+                {
+                    const auto& un = static_cast<const UnaryNode&>(*init);
+                    if (un.Operation == UnaryOperation::Neg && !un.Children.empty())
+                    {
+                        neg = true;
+                        init = un.Children[0].get();
+                    }
+                }
+                if (init && init->GetType() == NodeType::Literal)
+                {
+                    const auto& lit = static_cast<const LiteralNode&>(*init);
+                    if (lit.Value.Type == TokenType::Number)
+                    {
+                        std::uint64_t mag = 0;
+                        const auto& s = lit.Value.Text;
+                        const auto res = std::from_chars(s.data(), s.data() + s.size(), mag);
+                        if (res.ec == std::errc{} && res.ptr == s.data() + s.size())
+                        {
+                            if (neg)
+                            {
+                                sawNegative = true;
+                                const std::int64_t sv = -static_cast<std::int64_t>(mag);
+                                if (sv < minSigned) minSigned = sv;
+                            }
+                            else
+                            {
+                                if (mag > maxUnsigned) maxUnsigned = mag;
+                                if (mag <= static_cast<std::uint64_t>(INT64_MAX))
+                                {
+                                    const std::int64_t sv = static_cast<std::int64_t>(mag);
+                                    if (sv > maxSigned) maxSigned = sv;
+                                }
+                                else
+                                {
+                                    maxSigned = INT64_MAX;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
+        case NodeType::Block:
+        {
+            const auto& block = static_cast<const BlockNode&>(*node);
+            for (const auto& stmt : block.Statements)
+                ScanDeclInitializers(stmt.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+            return;
+        }
+        case NodeType::If:
+        {
+            const auto& ifn = static_cast<const IfNode&>(*node);
+            ScanDeclInitializers(ifn.Then.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+            ScanDeclInitializers(ifn.Else.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+            return;
+        }
+        case NodeType::While:
+        {
+            const auto& wn = static_cast<const WhileNode&>(*node);
+            ScanDeclInitializers(wn.Body.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+            return;
+        }
+        case NodeType::For:
+        {
+            const auto& fn = static_cast<const ForNode&>(*node);
+            ScanDeclInitializers(fn.Init.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+            ScanDeclInitializers(fn.Body.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+            return;
+        }
+        default:
+            break;
+    }
+
+    for (const auto& child : node->Children)
+    {
+        ScanDeclInitializers(child.get(), fullName, simpleName, sawNegative, maxUnsigned, minSigned, maxSigned);
+    }
+}
+
 } // namespace
 
 std::optional<Type> SemanticAnalyzer::ResolveAlias(
@@ -94,6 +254,61 @@ std::optional<Type> SemanticAnalyzer::ResolveAlias(
 
     auto underlying = ResolveType(definition->second.Target, definition->second.Scope);
     m_ResolvingAliases.erase(key);
+
+    if (!underlying.has_value() || !underlying->IsValid())
+    {
+        const TypeExpression expr = TypeExpressionParser::Parse(definition->second.Target);
+        std::string classes;
+        if (ContainsAnyWidth(expr) && CollectAnyWidthClasses(expr, classes) &&
+            (definition->second.IsConst || expr.Kind == TypeExpressionKind::AnyWidth))
+        {
+            const auto sep = key.rfind("::");
+            const std::string_view simple = sep == std::string::npos
+                ? std::string_view(key)
+                : std::string_view(key).substr(sep + 2);
+
+            bool sawNegative = false;
+            std::uint64_t maxUnsigned = 0;
+            std::int64_t minSigned = 0;
+            std::int64_t maxSigned = 0;
+            ScanDeclInitializers(
+                &m_Program, key, simple, sawNegative, maxUnsigned, minSigned, maxSigned);
+
+            char chosen = classes.front();
+            if (sawNegative && classes.find('i') != std::string::npos)
+            {
+                chosen = 'i';
+            }
+            else if (!sawNegative && classes.find('u') != std::string::npos && classes.size() > 1)
+            {
+                chosen = 'u';
+            }
+
+            switch (chosen)
+            {
+                case 'i':
+                {
+                    const std::uint32_t bits = std::max(
+                        MinBitsForSigned(minSigned), MinBitsForSigned(maxSigned));
+                    underlying = Type::MakeSigned(bits);
+                    break;
+                }
+                case 'u':
+                {
+                    underlying = Type::MakeUnsigned(MinBitsForUnsigned(maxUnsigned));
+                    break;
+                }
+                case 'f':
+                    underlying = Type::MakeFloat(32);
+                    break;
+                case 'b':
+                    underlying = Type::MakeBuffer(1);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
 
     if (!underlying.has_value() || !underlying->IsValid())
     {
@@ -340,11 +555,73 @@ ComptimeResolver::Context SemanticAnalyzer::MakeComptimeContext(
         return ResolveType(name, scope);
     };
 
+    ctx.ResolveTypePattern = [this, scope](std::string_view name) -> std::optional<TypeExpression>
+    {
+        const std::string base(name);
+        const TypeAliasDefinition* found = nullptr;
+
+        if (!scope.empty())
+        {
+            if (auto it = m_Semantic.TypeAliases.find(scope + "::" + base);
+                it != m_Semantic.TypeAliases.end())
+            {
+                found = &it->second;
+            }
+        }
+        if (!found)
+        {
+            if (auto it = m_Semantic.TypeAliases.find(base);
+                it != m_Semantic.TypeAliases.end())
+            {
+                found = &it->second;
+            }
+        }
+        if (!found)
+        {
+            for (const auto& [k, def] : m_Semantic.TypeAliases)
+            {
+                const auto sep = k.rfind("::");
+                const std::string_view simple = sep == std::string::npos
+                    ? std::string_view(k)
+                    : std::string_view(k).substr(sep + 2);
+                if (simple == base)
+                {
+                    if (found) return std::nullopt;
+                    found = &def;
+                }
+            }
+        }
+
+        if (!found || found->IsConst) return std::nullopt;
+        const TypeExpression expr = TypeExpressionParser::Parse(found->Target);
+        if (ContainsAnyWidth(expr))
+        {
+            return expr;
+        }
+        return std::nullopt;
+    };
+
     ctx.EvaluateTypeof = [this, scope](std::string_view exprText) -> std::optional<Type>
     {
         NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, scope);
         if (!expr) return std::nullopt;
         const Type t = AnalyzeExpression(*expr);
+        if (!t.IsValid()) return std::nullopt;
+        return t;
+    };
+
+    ctx.AnalyzeNodeType = [this, scope](const Node* node) -> std::optional<Type>
+    {
+        if (!node) return std::nullopt;
+        if (node->GetType() == NodeType::VariableCall)
+        {
+            const auto& var = static_cast<const VariableCallNode&>(*node);
+            if (const auto t = ResolveType(var.Name.Text, scope); t && t->IsValid())
+            {
+                return t;
+            }
+        }
+        const Type t = AnalyzeExpression(*const_cast<Node*>(node));
         if (!t.IsValid()) return std::nullopt;
         return t;
     };
@@ -420,7 +697,7 @@ void SemanticAnalyzer::RegisterStructs()
         info.Packed = node.Attrs.Has(AttrId::Packed);
         info.IsExported = node.IsExported;
         info.Unrestricted =
-            node.Attrs.Has(AttrId::Unrestrict) && !node.Attrs.Has(AttrId::Restrict);
+            node.Attrs.BoolValue(AttrId::Restrict) == false;
         // Replacement (ideia 2): regista o nome da base se houver ':'
         if (node.BaseName.has_value())
         {

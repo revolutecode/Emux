@@ -14,7 +14,7 @@
 #include <Emux/Compiler/AST/FunctionCallNode.hpp>
 #include <Emux/Compiler/AST/AssignmentNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
-#include <Emux/Compiler/AST/SizeofNode.hpp>
+#include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/Semantic/TypeParser.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
@@ -152,14 +152,48 @@ OptionalToken Parser::Consume(
 
 std::optional<Token> Parser::ParseTypeToken(std::string_view message)
 {
-    auto base = Consume(TokenType::Identifier, message);
-
-    if (!base.has_value())
+    Token type;
+    if (Check(TokenType::LeftParen))
     {
-        return std::nullopt;
-    }
+        const SourceLocation parenLoc = Current().Location;
+        Advance(); // '('
+        SkipNewLines();
+        auto inner = ParseTypeToken(message);
+        if (!inner.has_value())
+        {
+            return std::nullopt;
+        }
+        SkipNewLines();
+        if (!Consume(TokenType::RightParen, "Expected ')' in type expression."))
+        {
+            return std::nullopt;
+        }
+        type = *inner;
+        type.Location = parenLoc;
+        type.Text = "(" + inner->Text + ")";
 
-    Token type = base->get();
+        if (Check(TokenType::LeftParen) &&
+            Peek(1).Type == TokenType::Identifier &&
+            Peek(1).Text == "auto" &&
+            Peek(2).Type == TokenType::RightParen)
+        {
+            Advance(); // '('
+            Advance(); // 'auto'
+            Advance(); // ')'
+            type.Text += "(auto)";
+        }
+    }
+    else
+    {
+        auto base = Consume(TokenType::Identifier, message);
+
+        if (!base.has_value())
+        {
+            return std::nullopt;
+        }
+
+        type = base->get();
+    }
 
     // typeof(expr): o texto da expressao e guardado tal como escrito entre
     // parenteses. A resolucao e adiada (TypeAnalyzer(2)/ComptimeResolver).
@@ -989,6 +1023,7 @@ void Parser::ParseUsing(
     AttrListBuilder usingAttrs;
     usingAttrs.Merge(usingNode->Attrs);
     usingAttrs.Merge(m_Pending.Build());
+    m_Pending = AttrListBuilder{};
     usingNode->Attrs = usingAttrs.Build();
 
     usingNode->Name = scopedToken;
@@ -1776,11 +1811,10 @@ std::unique_ptr<Node> Parser::ParsePrimary()
         return ParseCast();
     }
 
-    // 3b. sizeof(Type) / sizeof(expr): a forma de tipo e reconhecida aqui;
-    // a resolucao de um nome ambiguo fica para a analise semantica.
-    if (Check(TokenType::Sizeof))
+    // 3b. sizeof(Type) / sizeof(expr) e bitsof(Type) / bitsof(expr)
+    if (Check(TokenType::Sizeof) || Check(TokenType::Bitsof))
     {
-        return ParseSizeof();
+        return ParseSize();
     }
 
     // 4. Identificadores (Variáveis e Chamadas de Função)
@@ -2797,12 +2831,14 @@ std::unique_ptr<Node> Parser::ParseCast()
     );
 }
 
-std::unique_ptr<Node> Parser::ParseSizeof()
+std::unique_ptr<Node> Parser::ParseSize()
 {
     const SourceLocation location = Current().Location;
-    Advance(); // Consome 'sizeof'.
+    const bool isBitsof = Current().Type == TokenType::Bitsof;
+    const std::string opName = isBitsof ? "bitsof" : "sizeof";
+    Advance(); // Consome 'sizeof' ou 'bitsof'.
 
-    if (!Consume(TokenType::LeftParen, "Expected '(' after 'sizeof'."))
+    if (!Consume(TokenType::LeftParen, "Expected '(' after '" + opName + "'."))
     {
         Synchronize();
         return nullptr;
@@ -2870,17 +2906,18 @@ std::unique_ptr<Node> Parser::ParseSizeof()
         Advance(); // Consome ')'.
         --m_ParenDepth;
 
-        auto node = std::make_unique<SizeofNode>(location);
+        auto node = std::make_unique<SizeNode>(location);
         node->Type = std::move(typeToken);
+        node->IsBitsof = isBitsof;
         return node;
     }
 
-    // Nao era um tipo isolado: reparsa como sizeof(expr), sem emitir
+    // Nao era um tipo isolado: reparsa como sizeof(expr)/bitsof(expr), sem emitir
     // diagnosticos durante a tentativa especulativa acima.
     m_Position = start;
     auto operand = ParseExpression(0);
 
-    if (!Consume(TokenType::RightParen, "Expected ')' after 'sizeof' operand."))
+    if (!Consume(TokenType::RightParen, "Expected ')' after '" + opName + "' operand."))
     {
         --m_ParenDepth;
         Synchronize();
@@ -2894,7 +2931,9 @@ std::unique_ptr<Node> Parser::ParseSizeof()
         return nullptr;
     }
 
-    return std::make_unique<SizeofNode>(location, std::move(operand));
+    auto node = std::make_unique<SizeNode>(location, std::move(operand));
+    node->IsBitsof = isBitsof;
+    return node;
 }
 
 void Parser::ParseIR(Node& node)

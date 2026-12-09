@@ -265,6 +265,23 @@ bool ParseCount(std::string_view text, std::uint32_t& out)
     return true;
 }
 
+TypeExpression ApplyAutoWidth(TypeExpression expr)
+{
+    if (expr.Kind == TypeExpressionKind::Name &&
+        expr.Text.size() == 1 &&
+        IsAnyWidthClass(expr.Text[0]))
+    {
+        return TypeExpression::MakeAnyWidth(expr.Text);
+    }
+    if (expr.Kind == TypeExpressionKind::Alternate && expr.Left && expr.Right)
+    {
+        return TypeExpression::MakeAlternate(
+            ApplyAutoWidth(*expr.Left),
+            ApplyAutoWidth(*expr.Right));
+    }
+    return expr;
+}
+
 } // namespace
 
 TypeExpression TypeExpressionParser::Parse(std::string_view text)
@@ -376,6 +393,36 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
     if (TryParseAnyWidth(text, anyWidth))
     {
         return anyWidth;
+    }
+
+    // (i || u)(auto): distribui (auto) pelas alternativas da esquerda.
+    if (text.size() > 6 && text.back() == ')')
+    {
+        int depth = 0;
+        std::size_t matchOpen = npos;
+        for (std::size_t i = text.size(); i > 0; --i)
+        {
+            const char c = text[i - 1];
+            if (c == ')') ++depth;
+            else if (c == '(')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    matchOpen = i - 1;
+                    break;
+                }
+            }
+        }
+        if (matchOpen != npos && matchOpen > 0)
+        {
+            const std::string_view suffix = Trim(
+                text.substr(matchOpen + 1, text.size() - matchOpen - 2));
+            if (EqualsIgnoreCase(suffix, "auto"))
+            {
+                return ApplyAutoWidth(Parse(text.substr(0, matchOpen)));
+            }
+        }
     }
 
     return TypeExpression::MakeName(std::string(text));

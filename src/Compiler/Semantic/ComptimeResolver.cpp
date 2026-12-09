@@ -3,7 +3,7 @@
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/FunctionCallNode.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
-#include <Emux/Compiler/AST/SizeofNode.hpp>
+#include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
 #include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
@@ -162,24 +162,29 @@ std::optional<std::int64_t> EvaluateIntText(
         return *lit;
     }
 
-    // sizeof(T) -> bytes
-    if (text.size() > 7 && text.substr(0, 6) == "sizeof")
+    // sizeof(T) -> bytes, bitsof(T) -> bits
+    for (const bool isBitsof : { false, true })
     {
-        std::size_t open = 6;
-        while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])))
+        const std::string_view kw = isBitsof ? "bitsof" : "sizeof";
+        if (text.size() > kw.size() + 2 && text.substr(0, kw.size()) == kw)
         {
-            ++open;
-        }
-        if (open < text.size() && text[open] == '(' && text.back() == ')')
-        {
-            const std::string_view inner = Trim(text.substr(open + 1, text.size() - open - 2));
-            const TypeExpression innerExpr = TypeExpressionParser::Parse(inner);
-            if (const auto resolved = ComptimeResolver::ResolveTypeExpression(innerExpr, ctx))
+            std::size_t open = kw.size();
+            while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])))
             {
-                if (resolved->IsValid())
+                ++open;
+            }
+            if (open < text.size() && text[open] == '(' && text.back() == ')')
+            {
+                const std::string_view inner = Trim(text.substr(open + 1, text.size() - open - 2));
+                const TypeExpression innerExpr = TypeExpressionParser::Parse(inner);
+                if (const auto resolved = ComptimeResolver::ResolveTypeExpression(innerExpr, ctx))
                 {
-                    usedTypeInfo = true;
-                    return static_cast<std::int64_t>(resolved->GetByteSize());
+                    if (resolved->IsValid())
+                    {
+                        usedTypeInfo = true;
+                        return static_cast<std::int64_t>(
+                            isBitsof ? resolved->Bits : resolved->GetByteSize());
+                    }
                 }
             }
         }
@@ -261,6 +266,12 @@ bool ApplyBinaryComparison(BinaryOperation op, std::int64_t lhs, std::int64_t rh
     }
 }
 
+std::string_view StripScopePrefix(std::string_view name)
+{
+    const std::size_t sep = name.rfind("::");
+    return sep == npos ? name : name.substr(sep + 2);
+}
+
 std::optional<TypeExpression> ExtractTypePatternFromNode(
     const Node* node,
     const ComptimeResolver::Context& ctx
@@ -271,6 +282,13 @@ std::optional<TypeExpression> ExtractTypePatternFromNode(
     if (node->GetType() == NodeType::VariableCall)
     {
         const auto& var = static_cast<const VariableCallNode&>(*node);
+        if (ctx.ResolveTypePattern)
+        {
+            if (ctx.ResolveTypePattern(var.Name.Text).has_value())
+            {
+                return TypeExpression::MakeName(var.Name.Text);
+            }
+        }
         if (ctx.ResolveName)
         {
             if (const auto t = ctx.ResolveName(var.Name.Text); t && t->IsValid())
@@ -283,14 +301,26 @@ std::optional<TypeExpression> ExtractTypePatternFromNode(
 
     if (node->GetType() == NodeType::FunctionCall)
     {
-        auto stripScope = [](std::string_view name) -> std::string_view
-        {
-            const std::size_t sep = name.rfind("::");
-            return sep == npos ? name : name.substr(sep + 2);
-        };
-
         const auto& call = static_cast<const FunctionCallNode&>(*node);
-        const std::string_view fnName = stripScope(call.Name.Text);
+        const std::string_view fnName = StripScopePrefix(call.Name.Text);
+
+        if (fnName == "typeof" && call.Children.size() == 1 && call.Children[0])
+        {
+            if (ctx.AnalyzeNodeType)
+            {
+                if (const auto t = ctx.AnalyzeNodeType(call.Children[0].get()); t && t->IsValid())
+                {
+                    if (!t->Name.empty())
+                    {
+                        return TypeExpression::MakeName(t->Name);
+                    }
+                    // Tipo anonimo/primitivo: devolve um padrao com a classe ou nome.
+                    return TypeExpression::MakeName(t->DisplayName());
+                }
+            }
+            return std::nullopt;
+        }
+
         if (fnName.size() == 1 &&
             std::string_view("uUiIfFqQbB").find(fnName[0]) != std::string_view::npos &&
             call.Children.size() == 1 &&
@@ -298,7 +328,7 @@ std::optional<TypeExpression> ExtractTypePatternFromNode(
             call.Children[0]->GetType() == NodeType::VariableCall)
         {
             const auto& arg = static_cast<const VariableCallNode&>(*call.Children[0]);
-            if (EqualsIgnoreCase(stripScope(arg.Name.Text), "auto"))
+            if (EqualsIgnoreCase(StripScopePrefix(arg.Name.Text), "auto"))
             {
                 return TypeExpression::MakeAnyWidth(std::string(fnName));
             }
@@ -328,16 +358,40 @@ std::optional<std::int64_t> ExtractComptimeIntFromNode(
             return std::nullopt;
         }
 
-        case NodeType::Sizeof:
+        case NodeType::Size:
         {
-            const auto& sizeOf = static_cast<const SizeofNode&>(*node);
-            const TypeExpression expr = TypeExpressionParser::Parse(sizeOf.Type.Text);
-            if (const auto resolved = ComptimeResolver::ResolveTypeExpression(expr, ctx))
+            const auto& sizeOf = static_cast<const SizeNode&>(*node);
+            std::optional<Type> resolved;
+            if (!sizeOf.Children.empty() && sizeOf.Children[0] && ctx.AnalyzeNodeType)
             {
-                if (resolved->IsValid())
+                resolved = ctx.AnalyzeNodeType(sizeOf.Children[0].get());
+            }
+            else
+            {
+                const TypeExpression expr = TypeExpressionParser::Parse(sizeOf.Type.Text);
+                resolved = ComptimeResolver::ResolveTypeExpression(expr, ctx);
+            }
+            if (resolved && resolved->IsValid())
+            {
+                usedTypeInfo = true;
+                return static_cast<std::int64_t>(
+                    sizeOf.IsBitsof ? resolved->Bits : resolved->GetByteSize());
+            }
+            return std::nullopt;
+        }
+
+        case NodeType::FunctionCall:
+        {
+            const auto& call = static_cast<const FunctionCallNode&>(*node);
+            if (StripScopePrefix(call.Name.Text) == "typeof" &&
+                call.Children.size() == 1 &&
+                call.Children[0] &&
+                ctx.AnalyzeNodeType)
+            {
+                if (const auto t = ctx.AnalyzeNodeType(call.Children[0].get()); t && t->IsValid())
                 {
                     usedTypeInfo = true;
-                    return static_cast<std::int64_t>(resolved->GetByteSize());
+                    return static_cast<std::int64_t>(t->Bits);
                 }
             }
             return std::nullopt;
@@ -511,6 +565,20 @@ bool ComptimeResolver::MatchesTypePattern(
     if (pattern.Kind == TypeExpressionKind::AnyWidth)
     {
         return !pattern.Text.empty() && MatchAnyWidth(concrete, pattern.Text[0]);
+    }
+
+    if (pattern.Kind == TypeExpressionKind::Alternate)
+    {
+        return (pattern.Left && MatchesTypePattern(concrete, *pattern.Left, ctx)) ||
+            (pattern.Right && MatchesTypePattern(concrete, *pattern.Right, ctx));
+    }
+
+    if (pattern.Kind == TypeExpressionKind::Name && ctx.ResolveTypePattern)
+    {
+        if (const auto expanded = ctx.ResolveTypePattern(pattern.Text))
+        {
+            return MatchesTypePattern(concrete, *expanded, ctx);
+        }
     }
 
     const auto resolvedPattern = ResolveTypeExpression(pattern, ctx);

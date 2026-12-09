@@ -22,7 +22,9 @@ public:
     {
         std::uint32_t PointerBits = 64;
         std::function<std::optional<Type>(std::string_view)> ResolveName;
+        std::function<std::optional<TypeExpression>(std::string_view)> ResolveTypePattern;
         std::function<std::optional<Type>(std::string_view)> EvaluateTypeof;
+        std::function<std::optional<Type>(const Node*)> AnalyzeNodeType;
         std::function<std::optional<std::int64_t>(std::string_view)> EvaluateInt;
     };
 

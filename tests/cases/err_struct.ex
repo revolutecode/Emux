@@ -67,10 +67,10 @@ global Start() i32 {
 [Case_struct_restrict_layout_error]
 
 [[packed]] struct A { x : u16, y : u16 }
-[[packed]] [[unrestrict]] struct B { x : u16, y : u16 }
+[[packed]] [[restrict(off)]] struct B { x : u16, y : u16 }
 
 // [[restrict]] rejeita uma struct apenas com o mesmo layout: exige o tipo
-// nominal exato, mesmo que B seja estruturalmente equivalente via [[unrestrict]].
+// nominal exato, mesmo que B seja estruturalmente equivalente via [[restrict(off)]].
 global Take([[restrict]] a : A) i32 {
     return a.x + a.y
 }

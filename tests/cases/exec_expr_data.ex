@@ -91,7 +91,7 @@ global _Start() u8 {
 // case: using_types (exit 42)
 [Case_using_types]
 
-[[unrestrict]]
+[[restrict(off)]]
 using Number = u32
 
 using Counter = u32
@@ -120,7 +120,7 @@ using Offset = u32
 
 global offset : Offset
 
-global Echo([[unrestrict]] value : Counter) Counter {
+global Echo([[restrict(off)]] value : Counter) Counter {
     return value
 }
 

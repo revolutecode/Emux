@@ -230,8 +230,13 @@ struct Function
     Type ReturnType;
     Abi Convention = Abi::Cdecl;
     bool IsExported = true;
-    bool NoInline = false;        // [[noinline]]
-    bool AlwaysInline = false;    // [[always_inline]]
+    enum class InlineMode : uint8_t
+    {
+        Auto,   // [[inline]] (Kind::None) ou ausente
+        Always, // [[inline(on)]] / [[inline(true)]]
+        Never   // [[inline(off)]] / [[inline(false)]]
+    };
+    InlineMode Inline = InlineMode::Auto;
     bool IsNoFrame = false;       // [[noframe]]
 
     std::vector<Parameter> Parameters;

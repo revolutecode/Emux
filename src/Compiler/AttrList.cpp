@@ -26,14 +26,13 @@ std::uint32_t AllowedTargets(AttrId id)
     switch (id)
     {
         case AttrId::Const:
+            return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Variable) |
+                   TargetBit(AttrTarget::Type);
+
         case AttrId::Volatile:
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Variable);
 
         case AttrId::Restrict:
-            return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Variable) |
-                   TargetBit(AttrTarget::Type) | TargetBit(AttrTarget::Parameter);
-
-        case AttrId::Unrestrict:
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Variable) |
                    TargetBit(AttrTarget::Type) | TargetBit(AttrTarget::Struct) |
                    TargetBit(AttrTarget::Parameter);
@@ -42,8 +41,7 @@ std::uint32_t AllowedTargets(AttrId id)
         case AttrId::Stdcall:
         case AttrId::Cdecl:
         case AttrId::Fastcall:
-        case AttrId::NoInline:
-        case AttrId::AlwaysInline:
+        case AttrId::Inline:
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Function);
 
         case AttrId::Export:
@@ -54,11 +52,6 @@ std::uint32_t AllowedTargets(AttrId id)
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Type);
 
         case AttrId::Frame:
-            return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Function) |
-                   TargetBit(AttrTarget::Variable);
-
-        case AttrId::NoFrame:
-            // SemanticAnalyzer emite mensagem especifica quando aplicado a local/var.
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Function) |
                    TargetBit(AttrTarget::Variable);
 
@@ -81,7 +74,6 @@ const char* AttrName(AttrId id)
         case AttrId::Const: return "const";
         case AttrId::Volatile: return "volatile";
         case AttrId::Restrict: return "restrict";
-        case AttrId::Unrestrict: return "unrestrict";
         case AttrId::DllImport: return "dllimport";
         case AttrId::Export: return "export";
         case AttrId::Stdcall: return "stdcall";
@@ -89,11 +81,9 @@ const char* AttrName(AttrId id)
         case AttrId::Fastcall: return "fastcall";
         case AttrId::Step: return "step";
         case AttrId::Frame: return "frame";
-        case AttrId::NoFrame: return "noframe";
         case AttrId::Packed: return "packed";
         case AttrId::Align: return "align";
-        case AttrId::NoInline: return "noinline";
-        case AttrId::AlwaysInline: return "always_inline";
+        case AttrId::Inline: return "inline";
         default: return "unknown";
     }
 }

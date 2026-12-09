@@ -7,17 +7,17 @@ global bump_side(v : i32) i32 {
     return side_acc
 }
 
-[[always_inline]]
+[[inline(on)]]
 global fast_add(a : i32, b : i32) i32 {
     return a + b
 }
 
-[[noinline]]
+[[inline(off)]]
 global keep_call(a : i32, b : i32) i32 {
     return a * b + 1
 }
 
-[[always_inline]]
+[[inline(true)]]
 global clamp_pos(v : i32) i32 {
     if (v > 0) {
         return v

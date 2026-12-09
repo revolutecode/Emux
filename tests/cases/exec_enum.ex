@@ -78,7 +78,7 @@ global Start() u8 {
 // case: enum_unrestrict (exit 8)
 [Case_enum_unrestrict]
 
-[[unrestrict]]
+[[restrict(off)]]
 enum Level : u8 {
   Low = 7,
   High

@@ -10,7 +10,7 @@
 #include "Emux/Compiler/AST/EnumNode.hpp"
 #include "Emux/Compiler/AST/FunctionCallNode.hpp"
 #include "Emux/Compiler/AST/FunctionNode.hpp"
-#include "Emux/Compiler/AST/SizeofNode.hpp"
+#include "Emux/Compiler/AST/SizeNode.hpp"
 #include "Emux/Compiler/AST/StructNode.hpp"
 #include "Emux/Compiler/AST/UsingNode.hpp"
 #include "Emux/Compiler/Module.hpp"
@@ -189,9 +189,9 @@ void WalkNode(
             break;
         }
 
-        case NodeType::Sizeof:
+        case NodeType::Size:
         {
-            auto& sizeOf = static_cast<SizeofNode&>(*node);
+            auto& sizeOf = static_cast<SizeNode&>(*node);
             RecordText(context, sizeOf.Type.Text, pointerBits);
             break;
         }

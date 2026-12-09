@@ -132,7 +132,7 @@ private:
     void ParseIncrement(Node& node);
     void ParseLiteral(Node& node);
     std::unique_ptr<Node> ParseCast();
-    std::unique_ptr<Node> ParseSizeof();
+    std::unique_ptr<Node> ParseSize();
     void ParseIR(Node& node);
     void ParseReturn(Node& node);
 

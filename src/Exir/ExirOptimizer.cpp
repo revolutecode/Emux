@@ -600,13 +600,13 @@ std::uint32_t NextBlockId(const Function& fn)
 
 bool IsInlineCandidate(const Function& caller, const Function& callee)
 {
-    if (&caller == &callee || callee.NoInline) return false;
+    if (&caller == &callee || callee.Inline == Exir::Function::InlineMode::Never) return false;
     if (callee.Blocks.empty() || callee.Locals.size() < callee.Parameters.size()) return false;
 
     for (const LocalSlot& slot : callee.Locals)
         if (slot.IsFramePinned || slot.IsVolatile) return false;
 
-    const std::size_t limit = callee.AlwaysInline ? kAlwaysInlineMaxInstructions : kInlineMaxInstructions;
+    const std::size_t limit = (callee.Inline == Exir::Function::InlineMode::Always) ? kAlwaysInlineMaxInstructions : kInlineMaxInstructions;
     std::size_t totalInsts = 0;
     for (const auto& b : callee.Blocks)
     {

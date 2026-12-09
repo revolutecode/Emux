@@ -26,6 +26,7 @@ struct StackSlots
     };
 
     int Used = 0;
+    int FrameSize = 0;
     FrameMode Mode = FrameMode::FramePointer;
     std::unordered_map<std::uint32_t, int> LocalOffsets; // Mapeia por Local Slot ID
     std::unordered_map<std::uint32_t, int> TempOffsets;  // Mapeia por Temp ID

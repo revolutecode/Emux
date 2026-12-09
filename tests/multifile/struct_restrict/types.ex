@@ -7,7 +7,7 @@ global struct Pair {
 }
 
 [[packed]]
-[[unrestrict]]
+[[restrict(off)]]
 global struct Twin {
     a : u16,
     b : u16
@@ -18,7 +18,7 @@ global SumStrict([[restrict]] p : Pair) i32 {
     return p.a + p.b
 }
 
-// Sem [[restrict]], aceita uma struct estruturalmente equivalente ([[unrestrict]]).
+// Sem [[restrict]], aceita uma struct estruturalmente equivalente ([[restrict(off)]]).
 global SumLoose(p : Pair) i32 {
     return p.a + p.b
 }

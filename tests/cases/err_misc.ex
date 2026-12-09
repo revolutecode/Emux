@@ -268,7 +268,7 @@ global Start() i32 {
 // case: local_noframe_error
 [Case_local_noframe_error]
 
-[[noframe]] global Add(a : i32, b : i32) i32 {
+[[frame(off)]] global Add(a : i32, b : i32) i32 {
     local r : i32 = a + b
     return r
 }
@@ -290,7 +290,7 @@ global Start() i32 {
 [Case_noframe_on_local_error]
 
 global Start() i32 {
-    [[noframe]] local r : i32 = 5
+    [[frame(off)]] local r : i32 = 5
     return r
 }
 
@@ -309,17 +309,6 @@ global Start() i32 {
     [[const]] local msg : B4 = "ab"
     msg[0] = 67
     return msg[0]
-}
-
-// case: frame_noframe_conflict_error
-[Case_frame_noframe_conflict_error]
-
-[[frame]] [[noframe]] global Stable(a : i32) i32 {
-    return a
-}
-
-global Start() i32 {
-    return Stable(1)
 }
 
 // case: local_export_error

@@ -144,7 +144,7 @@ completa e a suite fica verde (regra 1).
    - Projetos como módulos separados: hoje as dependências são fundidas em
      `sources`; a separação por projeto entra com o grafo de projetos.
 
-16. Metaprogramação completa e análise em fases [criada: 2026-12-09 | estado: em curso]
+16. Metaprogramação completa e análise em fases [criada: 2026-12-09 | estado: concluída em 2026-12-09]
    - Expressões de tipo: `typeof(...)` (por enquanto só em contexto de tipo);
      `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` (classe de tipo com
      qualquer largura); alternância `T || U` (decisão em tempo de compilação:
@@ -202,18 +202,19 @@ completa e a suite fica verde (regra 1).
      o ramo escolhido), e `MakeTemplateParam`/`IsTemplateParam` foram removidos
      de `Type`.
    - Fase 3.6 (SemanticAnalyzer(2)): concluída. `SemanticAnalyzer` valida a
-     lógica de módulo com tipos já resolvidos; suite 98/98 verde.
+     lógica de módulo com tipos já resolvidos; `bitsof(...)` e `typeof(...)`
+     em `if`, expressões de padrão `(i || u)(auto)` e `[[const]]` em `using`,
+     além da unificação de atributos booleanos (`[[inline(on/off)]]`,
+     `[[frame(on/off)]]`, `[[restrict(on/off)]]`). Suite 98/98 verde.
 
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-As ideias 13 (sintaxe dos parâmetros) e 14 (Exir V3.1) foram concluídas e
-removidas deste arquivo (documentadas em docs/Decisions.md). O foco atual é
-a ideia 16 (metaprogramação e fases de análise), que avança primeiro por ser
-a base das restantes. Depois retomam 11 (runtime numérico em Exir, com VLAs e
-injeção do projeto interface), 8 (ABI SysV, runtime portável e alvo ELF no
-CLI) e 6 (indexação por bit). A ideia 15 (representação explícita e projetos
-como módulos) entra com o grafo de projetos.
+As ideias 13 (sintaxe dos parâmetros), 14 (Exir V3.1) e 16 (metaprogramação e
+fases de análise) foram concluídas. A seguir retomam 11 (runtime numérico em
+Exir, com VLAs e injeção do projeto interface), 8 (ABI SysV, runtime portável
+e alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representação explícita
+e projetos como módulos) entra com o grafo de projetos.
 A ideia 5 fica adiada por decisão de 2026-12-03.
 A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
 As ideias transversais e as lacunas restantes avançam à medida que estes itens

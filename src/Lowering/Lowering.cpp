@@ -478,7 +478,9 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
         slot.ByteSize = node.EvaluatedType.IsValid()
             ? node.EvaluatedType.GetByteSize()
             : 0;
-        slot.IsFramePinned = node.Attrs.Has(AttrId::Frame);
+        slot.IsFramePinned = node.Attrs.Has(AttrId::Frame) &&
+            !(node.Attrs.TypedValue(AttrId::Frame).ValKind == AttrValue::Kind::Bool &&
+              !node.Attrs.TypedValue(AttrId::Frame).BoolVal);
         slot.IsVolatile = node.Attrs.Has(AttrId::Volatile);
         m_Context->CurrentFunction->Locals.push_back(std::move(slot));
 
@@ -656,9 +658,23 @@ void Lowering::LowerFunction(const FunctionNode& node)
                 : node.EvaluatedType);
     func->IsExported = node.IsExported ||
         (m_Semantic && m_Semantic->FriendLinkableSymbols.contains(node.Name.Text));
-    func->NoInline = node.Attrs.Has(AttrId::NoInline);
-    func->AlwaysInline = node.Attrs.Has(AttrId::AlwaysInline);
-    func->IsNoFrame = node.Attrs.Has(AttrId::NoFrame);
+    if (node.Attrs.Has(AttrId::Inline))
+    {
+        const AttrValue& val = node.Attrs.TypedValue(AttrId::Inline);
+        if (val.ValKind == AttrValue::Kind::Bool)
+        {
+            func->Inline = val.BoolVal
+                ? Exir::Function::InlineMode::Always
+                : Exir::Function::InlineMode::Never;
+        }
+        else
+        {
+            func->Inline = Exir::Function::InlineMode::Auto;
+        }
+    }
+    func->IsNoFrame = node.Attrs.Has(AttrId::Frame) &&
+        node.Attrs.TypedValue(AttrId::Frame).ValKind == AttrValue::Kind::Bool &&
+        !node.Attrs.TypedValue(AttrId::Frame).BoolVal;
 
     // A convencao decide, so em win32, quem limpa a pilha e como o simbolo se
     // decora. O conflito entre atributos ja foi validado na analise semantica.

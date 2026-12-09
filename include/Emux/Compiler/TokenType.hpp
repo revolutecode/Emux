@@ -29,6 +29,8 @@ enum class TokenType
     ReinterpretCast,
     // sizeof(Type) / sizeof(expr): constante de compilacao (largura em bytes).
     Sizeof,
+    // bitsof(Type) / bitsof(expr): constante de compilacao (largura em bits).
+    Bitsof,
 
     // Identificadores
     Identifier,
@@ -124,6 +126,7 @@ inline bool IsKeyword(TokenType type)
         case TokenType::StaticCast:
         case TokenType::ReinterpretCast:
         case TokenType::Sizeof:
+        case TokenType::Bitsof:
             return true;
         default:
             return false;

@@ -521,7 +521,7 @@
         "error"
       ],
       "messages": [
-        "Cannot assign 'B' to struct 'Case_struct_nominal_error::a' of type 'A'; distinct struct types need [[unrestrict]] for structural equivalence.",
+        "Cannot assign 'B' to struct 'Case_struct_nominal_error::a' of type 'A'; distinct struct types need [[restrict(off)]] for structural equivalence.",
         "Aggregate has 1 element(s) but struct 'Case_struct_aggregate_count_error::Pair' has 2 field(s).",
         "Constant value does not fit in type 'u16' for field 'a'.",
         "Parametro 'p' de 'Case_struct_byval_import_error::Native' nao pode ser 'Pair'; a ABI nativa nao suporta structs ou arrays por valor em parametros. Use um ponteiro.",
@@ -603,10 +603,9 @@
         "Variable 'Case_global_init_pointer_error::p' of type 'u8*' cannot take an initializer; only integer, float, fixed-point or buffer types do.",
         "Cannot assign to immutable variable 'Case_section_attr_const_error::x' declared [[const]].",
         "[[frame]] guarantees a stable stack slot; it only applies to a 'local' declared inside a function.",
-        "[[noframe]] is a function attribute; it cannot be applied to a 'local'.",
+        "[[frame(off)]] is a function attribute; it cannot be applied to a 'local'.",
         "Index 7 is out of bounds for a buffer of 4 bytes.",
         "Cannot write through 'Case_local_const_buffer_write_error::msg' because it is declared [[const]].",
-        "Function 'Case_frame_noframe_conflict_error::Stable' cannot be both [[frame]] and [[noframe]].",
         "Cannot export 'Case_local_export_error::r': a local lives on the stack frame.",
         "The left operand of a logical operator must be an integer or a pointer, but got 'b104'.",
         "'break' is only allowed inside a 'while' or a 'for' loop.",
@@ -638,7 +637,7 @@
     {
       "name": "exec_comptime_types",
       "path": "cases/exec_comptime_types.ex",
-      "exit": 52,
+      "exit": 92,
       "opt": [
         0,
         2

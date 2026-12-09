@@ -9,7 +9,7 @@
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/SectionNode.hpp>
-#include <Emux/Compiler/AST/SizeofNode.hpp>
+#include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
@@ -176,21 +176,13 @@ void SemanticAnalyzer::RegisterTypeAliases()
             continue;
         }
 
-        if (alias.Attrs.Has(AttrId::Restrict) && alias.Attrs.Has(AttrId::Unrestrict))
-        {
-            m_Diagnostics.Add(
-                DiagnosticLevel::Warning,
-                alias.Name.Location,
-                "'" + alias.Name.Text + "' has both [[restrict]] and [[unrestrict]]; [[restrict]] wins."
-            );
-        }
-
         TypeAliasDefinition definition;
         definition.Name = alias.Name.Text;
         definition.Target = alias.Type.Text;
         definition.Scope = ScopePrefixOf(alias.Name.Text);
         definition.Unrestricted =
-            alias.Attrs.Has(AttrId::Unrestrict) && !alias.Attrs.Has(AttrId::Restrict);
+            alias.Attrs.BoolValue(AttrId::Restrict) == false;
+        definition.IsConst = alias.Attrs.Has(AttrId::Const);
         definition.Location = alias.Name.Location;
 
         m_Semantic.TypeAliases.emplace(key, std::move(definition));
@@ -298,7 +290,7 @@ bool SemanticAnalyzer::AnalyzeAggregate(
         node.FieldTypes.push_back(field.Ty);
 
         // Campo struct: aceita um agregado aninhado ou a copia de uma struct
-        // compativel (nominal, ou estrutural com [[unrestrict]]).
+        // compativel (nominal, ou estrutural com [[restrict(off)]]).
         if (IsStructType(field.Ty))
         {
             if (element.GetType() == NodeType::Aggregate)
@@ -322,7 +314,7 @@ bool SemanticAnalyzer::AnalyzeAggregate(
                             DiagnosticLevel::Error,
                             element.GetLocation(),
                             "Cannot initialize field '" + field.Name + "' from '" +
-                            var.Name.Text + "'; distinct struct types need [[unrestrict]] "
+                            var.Name.Text + "'; distinct struct types need [[restrict(off)]] "
                             "for structural equivalence."
                         );
                         ok = false;
@@ -533,14 +525,14 @@ void SemanticAnalyzer::AnalyzeEnum(
             return;
         }
 
-        // O enum e um using restrito sobre o tipo dos elementos: [[unrestrict]]
+        // O enum e um using restrito sobre o tipo dos elementos: [[restrict(off)]]
         // remove-lhe a identidade, exatamente como num using.
         TypeAliasDefinition definition;
         definition.Name = node.Name.Text;
         definition.Target = node.ElementType.Text;
         definition.Scope = scope;
         definition.Unrestricted =
-            node.Attrs.Has(AttrId::Unrestrict) && !node.Attrs.Has(AttrId::Restrict);
+            node.Attrs.BoolValue(AttrId::Restrict) == false;
         definition.Location = node.Name.Location;
 
         m_Semantic.TypeAliases.emplace(enumKey, std::move(definition));
@@ -867,7 +859,7 @@ void SemanticAnalyzer::AnalyzeDeclaration(
     // .rdata, sem ele e uma variavel mutavel inicializada em .data.
     ValidateInitializer(variable, *type, isLocal);
 
-    if (variable.Attrs.Has(AttrId::Restrict))
+    if (variable.Attrs.BoolValue(AttrId::Restrict) == true)
     {
         if (type->IsBuffer())
         {
@@ -883,26 +875,28 @@ void SemanticAnalyzer::AnalyzeDeclaration(
         }
     }
 
-    // [[frame]] e a garantia de um slot estavel na stack. Uma global nao tem
-    // slot nenhum, por isso o atributo so faz sentido num 'local'.
-    if (variable.Attrs.Has(AttrId::Frame) && !isLocal)
+    // [[frame]] e a garantia de um slot estavel na stack; [[frame(off)]] pertence a funcao.
+    if (variable.Attrs.Has(AttrId::Frame))
     {
-        m_Diagnostics.Add(
-            DiagnosticLevel::Error,
-            variable.Name.Location,
-            "[[frame]] guarantees a stable stack slot; it only applies to a 'local' declared inside a function."
-        );
-    }
-
-    // [[noframe]] pertence a funcao, nao a uma declaracao.
-    if (variable.Attrs.Has(AttrId::NoFrame))
-    {
-        m_Diagnostics.Add(
-            DiagnosticLevel::Error,
-            variable.Name.Location,
-            std::string("[[noframe]] is a function attribute; it cannot be applied to a '") +
-            (isLocal ? "local'." : "var'.")
-        );
+        const AttrValue& frameVal = variable.Attrs.TypedValue(AttrId::Frame);
+        const bool isFrameOff = frameVal.ValKind == AttrValue::Kind::Bool && !frameVal.BoolVal;
+        if (isFrameOff)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                variable.Name.Location,
+                std::string("[[frame(off)]] is a function attribute; it cannot be applied to a '") +
+                (isLocal ? "local'." : "var'.")
+            );
+        }
+        else if (!isLocal)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                variable.Name.Location,
+                "[[frame]] guarantees a stable stack slot; it only applies to a 'local' declared inside a function."
+            );
+        }
     }
 
     if (variable.Attrs.Has(AttrId::Export))
@@ -1017,7 +1011,7 @@ void SemanticAnalyzer::ValidateInitializer(
                         DiagnosticLevel::Error,
                         init->GetLocation(),
                         "Cannot initialize struct '" + name + "' from '" + source.Name.Text +
-                        "'; distinct struct types need [[unrestrict]] for structural equivalence."
+                        "'; distinct struct types need [[restrict(off)]] for structural equivalence."
                     );
                 }
                 else if (!isLocal)
@@ -1080,7 +1074,7 @@ void SemanticAnalyzer::ValidateInitializer(
                     init->GetLocation(),
                     "Cannot initialize struct '" + name + "' from a value of type '" +
                     initType.DisplayName() +
-                    "'; distinct struct types need [[unrestrict]] for structural equivalence."
+                    "'; distinct struct types need [[restrict(off)]] for structural equivalence."
                 );
             }
             else if (!isLocal)
@@ -1701,22 +1695,19 @@ void SemanticAnalyzer::DeclareFunction(
         param.EvaluatedType = parameterType;
         signature.ParameterTypes.push_back(parameterType);
 
-        // [[restrict]] exige o tipo nominal exato; [[unrestrict]] aceita
+        // [[restrict]] exige o tipo nominal exato; [[restrict(off)]] aceita
         // semelhanca estrutural. Por omissao, usings restritos mantem a
         // restricao e os tipos anonimos usam semelhanca.
         bool restricted;
-        if (param.Attrs.Has(AttrId::Unrestrict))
+        if (const auto restrictVal = param.Attrs.BoolValue(AttrId::Restrict);
+            restrictVal.has_value())
         {
-            restricted = false;
-        }
-        else if (param.Attrs.Has(AttrId::Restrict))
-        {
-            restricted = true;
+            restricted = *restrictVal;
         }
         else
         {
             // Structs: por omissao a compatibilidade na chamada e estrutural
-            // (como na copia), honrando [[unrestrict]] de qualquer dos lados;
+            // (como na copia), honrando [[restrict(off)]] de qualquer dos lados;
             // [[restrict]] no parametro aperta para identidade nominal exata.
             // Os usings nominais mantem a restricao por omissao.
             restricted = parameterType.IsValid() && parameterType.IsNominal() &&
@@ -1822,20 +1813,13 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
     m_CurrentFrameBytes = 0;
     m_LoopDepth = 0;
 
-    // [[frame]] promete um slot estavel aos locais; [[noframe]] recusa-os por
-    // completo. Os dois juntos nao significam nada.
-    const bool stableFrame = function.Attrs.Has(AttrId::Frame);
-    const bool noFrame = function.Attrs.Has(AttrId::NoFrame);
-
-    if (stableFrame && noFrame)
+    // [[frame(off)]] recusa locais por completo (modo frameless).
+    bool noFrame = false;
+    if (function.Attrs.Has(AttrId::Frame))
     {
-        m_Diagnostics.Add(
-            DiagnosticLevel::Error,
-            function.Name.Location,
-            "Function '" + name + "' cannot be both [[frame]] and [[noframe]]."
-        );
+        const AttrValue& frameVal = function.Attrs.TypedValue(AttrId::Frame);
+        noFrame = frameVal.ValKind == AttrValue::Kind::Bool && !frameVal.BoolVal;
     }
-
     m_CurrentFunctionNoFrame = noFrame;
 
     std::unordered_set<std::string_view> params;
@@ -2632,7 +2616,7 @@ void SemanticAnalyzer::AnalyzeAssignment(
                 if (IsStructType(targetType))
                 {
                     // Alvo struct: a origem tem de ser uma struct compativel
-                    // (identidade nominal, ou estrutural com [[unrestrict]]).
+                    // (identidade nominal, ou estrutural com [[restrict(off)]]).
                     if (!StructsCompatible(targetType, source->second))
                     {
                         m_Diagnostics.Add(
@@ -2640,7 +2624,7 @@ void SemanticAnalyzer::AnalyzeAssignment(
                             valueNode.GetLocation(),
                             "Cannot assign '" + source->second.DisplayName() +
                             "' to struct '" + name + "' of type '" + targetType.DisplayName() +
-                            "'; distinct struct types need [[unrestrict]] for structural equivalence."
+                            "'; distinct struct types need [[restrict(off)]] for structural equivalence."
                         );
                         diagnosed = true;
                     }
@@ -3728,8 +3712,8 @@ Type SemanticAnalyzer::AnalyzeCast(
     return node.EvaluatedType;
 }
 
-Type SemanticAnalyzer::AnalyzeSizeof(
-    SizeofNode& node
+Type SemanticAnalyzer::AnalyzeSize(
+    SizeNode& node
 )
 {
     Type operandType = Type::MakeInvalid();
@@ -3776,7 +3760,8 @@ Type SemanticAnalyzer::AnalyzeSizeof(
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
                     node.GetLocation(),
-                    "Unknown type or variable '" + node.Type.Text + "' in sizeof."
+                    std::string("Unknown type or variable '") + node.Type.Text +
+                    "' in " + (node.IsBitsof ? "bitsof" : "sizeof") + "."
                 );
             }
         }
@@ -3793,16 +3778,17 @@ Type SemanticAnalyzer::AnalyzeSizeof(
         m_Diagnostics.Add(
             DiagnosticLevel::Error,
             node.GetLocation(),
-            "sizeof cannot be applied to 'void'."
+            std::string(node.IsBitsof ? "bitsof" : "sizeof") + " cannot be applied to 'void'."
         );
         node.EvaluatedType = Type::MakeInvalid();
         return node.EvaluatedType;
     }
 
-    // sizeof tem semantica de usize: inteiro sem sinal com a largura de
+    // sizeof/bitsof tem semantica de usize: inteiro sem sinal com a largura de
     // ponteiro do alvo. O valor e sempre uma constante de compilacao.
     node.EvaluatedType = Type::MakeUnsigned(m_PointerBits);
-    node.FoldedValue = BigInt::FromUInt64(operandType.GetByteSize());
+    node.FoldedValue = BigInt::FromUInt64(
+        node.IsBitsof ? operandType.Bits : operandType.GetByteSize());
     return node.EvaluatedType;
 }
 
@@ -3912,10 +3898,10 @@ Type SemanticAnalyzer::AnalyzeExpression(
             return AnalyzeCast(cast);
         }
 
-        case NodeType::Sizeof:
+        case NodeType::Size:
         {
-            SizeofNode& size = static_cast<SizeofNode&>(node);
-            return AnalyzeSizeof(size);
+            SizeNode& size = static_cast<SizeNode&>(node);
+            return AnalyzeSize(size);
         }
 
         case NodeType::Return:

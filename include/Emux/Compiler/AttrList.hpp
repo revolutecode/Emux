@@ -3,6 +3,7 @@
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,7 +21,6 @@ enum class AttrId : uint8_t
     Const,
     Volatile,
     Restrict,
-    Unrestrict,
     // Import de simbolo/DLL nativa: [[dllimport("kernel32")]].
     DllImport,
     Export,
@@ -31,18 +31,15 @@ enum class AttrId : uint8_t
     // [[step(off)]] para desativar.
     Step,
     // Garante que um 'local' vive num slot estavel da frame (rbp + offset
-    // fixo), nunca coalescido nem movido. So faz sentido dentro de uma funcao.
+    // fixo), nunca coalescido nem movido. Em funcoes: [[frame]]/[[frame(on)]]
+    // forca frame pointer; [[frame(off)]] ativa modo frameless.
     Frame,
-    // Proibido em 'local' e 'var': garante que a funcao nao cria variaveis
-    // locais, logo nao reserva frame para o corpo.
-    NoFrame,
     // Structs: compacta campos sem padding (alinhamento a byte)
     Packed,
     // Alinhamento explicito da struct ou campo: [[align(N)]]
     Align,
-    // Controlo de inlining na ExirOptimizer: [[noinline]] e [[always_inline]].
-    NoInline,
-    AlwaysInline,
+    // Controlo de inlining na ExirOptimizer: [[inline(on/true)]], [[inline(off/false)]], [[inline]].
+    Inline,
     Count
 };
 
@@ -96,6 +93,16 @@ public:
     }
 
     bool Has(AttrId id) const { return m_Flags.test(static_cast<std::size_t>(id)); }
+    // Para atributos booleanos ([[inline]], [[frame]], [[restrict]]):
+    // true quando on/true (ou sem argumento), false quando off/false, nullopt quando ausente.
+    std::optional<bool> BoolValue(AttrId id) const
+    {
+        if (!Has(id)) return std::nullopt;
+        const AttrValue& val = TypedValue(id);
+        if (val.ValKind == AttrValue::Kind::Bool) return val.BoolVal;
+        if (val.ValKind == AttrValue::Kind::None) return true;
+        return std::nullopt;
+    }
     std::string_view Value(AttrId id) const { return m_Values[static_cast<std::size_t>(id)].Raw; }
     const AttrValue& TypedValue(AttrId id) const { return m_Values[static_cast<std::size_t>(id)]; }
     const SourceLocation& Location(AttrId id) const { return m_Locations[static_cast<std::size_t>(id)]; }
@@ -139,7 +146,6 @@ inline const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"const", AttrId::Const},
     {"volatile", AttrId::Volatile},
     {"restrict", AttrId::Restrict},
-    {"unrestrict", AttrId::Unrestrict},
     {"dllimport", AttrId::DllImport},
     {"export", AttrId::Export},
     {"stdcall", AttrId::Stdcall},
@@ -147,11 +153,9 @@ inline const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"fastcall", AttrId::Fastcall},
     {"step", AttrId::Step},
     {"frame", AttrId::Frame},
-    {"noframe", AttrId::NoFrame},
     {"packed", AttrId::Packed},
     {"align", AttrId::Align},
-    {"noinline", AttrId::NoInline},
-    {"always_inline", AttrId::AlwaysInline},
+    {"inline", AttrId::Inline},
 };
 
 } // namespace Emux

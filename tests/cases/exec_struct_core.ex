@@ -362,7 +362,7 @@ global Start() i32 {
 // case: struct_unrestrict (exit 10)
 [Case_struct_unrestrict]
 
-[[unrestrict]]
+[[restrict(off)]]
 struct A {
     x : u32,
     y : u32
@@ -387,10 +387,10 @@ global Start() i32 {
 [Case_struct_unrestrict_arg]
 
 [[packed]] struct A { x : u16, y : u16 }
-[[packed]] [[unrestrict]] struct B { x : u16, y : u16 }
+[[packed]] [[restrict(off)]] struct B { x : u16, y : u16 }
 
 // Sem [[restrict]], o parametro aceita uma struct estruturalmente equivalente
-// ([[unrestrict]] de qualquer dos lados), tal como na copia por bloco.
+// ([[restrict(off)]] de qualquer dos lados), tal como na copia por bloco.
 global Take(a : A) i32 {
     return a.x + a.y
 }

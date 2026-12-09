@@ -28,6 +28,7 @@ struct TypeAliasDefinition
     std::string Target;
     std::string Scope;
     bool Unrestricted = false;
+    bool IsConst = false;
     SourceLocation Location;
 };
 
