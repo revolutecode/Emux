@@ -18,6 +18,7 @@
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
 #include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
+#include <Emux/Compiler/Semantic/ComptimeResolver.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Semantic/Type.hpp>
 #include <Emux/Compiler/Semantic/TypeContext.hpp>
@@ -114,6 +115,13 @@ public:
     // Segunda fase: analisa corpos e chamadas usando as tabelas globais.
     void AnalyzeBodies();
 
+    // Analisa o corpo de uma instancia ja declarada com as substituicoes
+    // ativas.
+    void AnalyzeTemplateInstance(
+        FunctionNode& instance,
+        const std::unordered_map<std::string, Type>& substitutions
+    );
+
     // SemanticAnalyzer(1): validacao estrutural por modulo, antes de qualquer
     // resolucao de tipos. So olha para regras que dependem apenas da forma da
     // AST (campos duplicados em structs, parametros de template duplicados).
@@ -121,18 +129,6 @@ public:
     static void AnalyzeStructure(
         const std::vector<Module>& modules,
         Diagnostics& diagnostics
-    );
-
-    // Analisa toda a colecao de modulos em conjunto (tipos, simbolos exportados
-    // e corpos), preenchendo projectInterface sem recriar analisadores por fase.
-    // requireEntryPoint=false e usado por projetos do tipo 'library', que nao
-    // tem funcao de entrada.
-    static bool Analyze(
-        std::vector<Module>& modules,
-        SemanticContext& projectInterface,
-        Diagnostics& diagnostics,
-        std::uint32_t pointerBits = 64,
-        bool requireEntryPoint = true
     );
 
 private:
@@ -231,13 +227,6 @@ private:
         FunctionSignature& outSignature
     );
 
-    // Analisa o corpo de uma instancia ja declarada com as substituicoes
-    // ativas.
-    void AnalyzeTemplateInstance(
-        FunctionNode& instance,
-        const std::unordered_map<std::string, Type>& substitutions
-    );
-
     // Poe o clone no AST do modulo, na mesma seccao da funcao generica.
     void AppendInstantiatedFunction(
         const FunctionNode& generic,
@@ -311,6 +300,8 @@ private:
     );
 
 private:
+    ComptimeResolver::Context MakeComptimeContext(std::string_view scopePrefix);
+
     Program& m_Program;
     SemanticContext& m_Semantic;
     Diagnostics& m_Diagnostics;
@@ -356,23 +347,5 @@ private:
     // alvo quando e maior que zero; os 'if' no caminho nao a alteram.
     int m_LoopDepth = 0;
 };
-
-// Valida as chamadas de funcao feitas por um modulo.
-void ValidateModuleCalls(
-    const SemanticContext& semantic,
-    Diagnostics& diagnostics
-);
-
-// Valida as regras do projeto (ponto de entrada Main::Start, etc.).
-void ValidateProjectSemantic(
-    const SemanticContext& semantic,
-    Diagnostics& diagnostics
-);
-
-// Valida o programa inteiro depois que todos os módulos foram analisados.
-void ValidateSemantic(
-    const SemanticContext& semantic,
-    Diagnostics& diagnostics
-);
 
 }

@@ -191,15 +191,18 @@ completa e a suite fica verde (regra 1).
      valor/largura/dobra), `SemanticSupport` (funções sem estado),
      `SemanticTypes` (tipos por módulo), `ModuleAnalyzer` (agregação entre
      módulos) e `SemanticAnalyzer` (análise por módulo). Suite 96/96 verde.
-   - Fase 3.4 (ModuleAnalyzer): em curso. Agregação entre módulos (grafo de
-     imports/amigos, visibilidade, exports, validação de chamadas e entrada)
-     extraída do `SemanticAnalyzer` em classes próprias.
-   - Fase 3.5 (TypeAnalyzer(2) + ComptimeResolver): pendente. Resolve tipos
-     diferidos e templates; remove `MakeTemplateParam`/`IsTemplateParam` da
-     classe `Type`; decide condições/rotas de execução em tempo de compilação
-     (`||`, ternário, `where`, constraint implícito `T > 32`).
-   - Fase 3.6 (SemanticAnalyzer(2)): pendente. Valida lógica depois de tipos
-     resolvidos (atribuições, chamadas, break/continue, etc.).
+   - Fase 3.4 (ModuleAnalyzer): concluída. `ModuleAnalyzer::AnalyzeProject`
+     orquestra o projeto multi-módulo (grafo de imports/amigos, visibilidade,
+     exports, validação de chamadas, entrada e fila de templates), retirando
+     a orquestração global do `SemanticAnalyzer`.
+   - Fase 3.5 (TypeAnalyzer(2) + ComptimeResolver): concluída. `ComptimeResolver`
+     resolve expressões de tipo diferidas (`typeof`, `||`, `?:`, `where`,
+     constrangimentos implícitos e `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)`),
+     avalia condições de tipo em `if` (analisando e baixando para EXIR apenas
+     o ramo escolhido), e `MakeTemplateParam`/`IsTemplateParam` foram removidos
+     de `Type`.
+   - Fase 3.6 (SemanticAnalyzer(2)): concluída. `SemanticAnalyzer` valida a
+     lógica de módulo com tipos já resolvidos; suite 98/98 verde.
 
 === Ordem de implementação ===
 

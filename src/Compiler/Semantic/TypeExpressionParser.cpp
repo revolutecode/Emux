@@ -270,6 +270,27 @@ bool ParseCount(std::string_view text, std::uint32_t& out)
 TypeExpression TypeExpressionParser::Parse(std::string_view text)
 {
     text = Trim(text);
+    while (text.size() >= 2 && text.front() == '(' && text.back() == ')')
+    {
+        int depth = 0;
+        bool wrapsAll = true;
+        for (std::size_t i = 0; i + 1 < text.size(); ++i)
+        {
+            const char c = text[i];
+            if (c == '(' || c == '[' || c == '{') ++depth;
+            else if (c == ')' || c == ']' || c == '}')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    wrapsAll = false;
+                    break;
+                }
+            }
+        }
+        if (!wrapsAll) break;
+        text = Trim(text.substr(1, text.size() - 2));
+    }
     if (text.empty())
     {
         return TypeExpression::MakeName({});
@@ -321,7 +342,8 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
         }
         if (open < text.size() && text[open] == '(')
         {
-            return TypeExpression::MakeTypeof(std::string(Trim(text.substr(open + 1))));
+            return TypeExpression::MakeTypeof(
+                std::string(Trim(text.substr(open + 1, text.size() - open - 2))));
         }
     }
 

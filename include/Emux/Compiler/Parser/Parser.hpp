@@ -36,6 +36,13 @@ public:
 
     void Parse();
 
+    // Faz o parse de uma expressao isolada (ex.: o argumento de typeof(expr)).
+    static NodePtr ParseStandaloneExpression(
+        std::string_view text,
+        Diagnostics& diagnostics,
+        std::string_view scopePrefix = {}
+    );
+
 private:
 
     bool IsAtEnd() const;

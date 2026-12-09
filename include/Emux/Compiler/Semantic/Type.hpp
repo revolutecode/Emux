@@ -97,27 +97,6 @@ struct Type
         return t;
     }
 
-    // Tipo de template ainda nao substituido (ex.: 'T' em 'Foo<T>').
-    // E um Nominal com Nome preenchido e SubType = Invalid (aponta para tipo
-    // invalido): desaparece da arvore final assim que a funcao e instanciada
-    // e o nome e substituido pelo tipo concreto em tempo de compilação.
-    static Type MakeTemplateParam(std::string_view name)
-    {
-        Type t(TypeKind::Nominal, 0);
-        t.Name = std::string(name);
-        t.SubType = std::make_shared<Type>(Type::MakeInvalid());
-        return t;
-    }
-
-    bool IsTemplateParam() const
-    {
-        // Um nominal com nome e subtipo invalido e um parametro de template
-        // ainda nao resolvido em tempo de compilacao. Nunca usamos nullptr
-        // para SubType: usamos TypeKind::Invalid para evitar ponteiros nulos.
-        return Kind == TypeKind::Nominal && !Name.empty() &&
-            SubType && SubType->Kind == TypeKind::Invalid;
-    }
-
     // Texto unico para o sufixo de simbolos de funcoes genericas. Codifica a
     // estrutura (ponteiro, array, bloco cru, using) sem depender de nomes
     // ambiguos: '::' vira '_1' e '_' vira '_0' nos nomes nominais.

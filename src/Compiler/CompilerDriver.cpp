@@ -28,6 +28,7 @@
 
 #include <Emux/CLI/FileReader.hpp>
 #include <Emux/Compiler/AST/SectionNode.hpp>
+#include <Emux/Compiler/Semantic/ModuleAnalyzer.hpp>
 #include <Emux/Compiler/FrontendContext.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
@@ -1028,7 +1029,7 @@ bool CompilerDriver::RunSemantic(
     SemanticContext& projectInterface
 )
 {
-    return SemanticAnalyzer::Analyze(
+    return ModuleAnalyzer::AnalyzeProject(
         modules,
         projectInterface,
         diagnostics,

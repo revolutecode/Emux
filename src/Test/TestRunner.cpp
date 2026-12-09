@@ -6,6 +6,7 @@
 #include <Emux/Compiler/Lexer/Lexer.hpp>
 #include <Emux/Compiler/Preprocessor/Preprocessor.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
+#include <Emux/Compiler/Semantic/ModuleAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
@@ -628,7 +629,7 @@ TestResult TestRunner::RunDiagnosticTest(const TestItem& item)
             if (!context.Diagnostics.HasErrors())
             {
                 SemanticContext projectInterface;
-                SemanticAnalyzer::Analyze(modules, projectInterface, context.Diagnostics, ptrBits);
+                ModuleAnalyzer::AnalyzeProject(modules, projectInterface, context.Diagnostics, ptrBits);
             }
         }
 

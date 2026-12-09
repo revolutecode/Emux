@@ -1182,6 +1182,21 @@ void Lowering::LowerReturn(const ReturnNode& node)
 
 void Lowering::LowerIf(const IfNode& node)
 {
+    if (node.ComptimeTaken.has_value())
+    {
+        Node* branch = *node.ComptimeTaken ? node.Then.get() : node.Else.get();
+        if (branch)
+        {
+            LowerStatements(static_cast<const BlockNode&>(*branch).Statements);
+        }
+        if (m_Context->CurrentBlock && m_Context->CurrentBlock->Terminator.IsTerminator())
+        {
+            Exir::BasicBlock* afterBb = m_Context->CreateBlock("if.comptime_after");
+            m_Context->SetInsertPoint(afterBb);
+        }
+        return;
+    }
+
     auto cond = ExpressionLowering::GetValue(*node.Condition, *m_Context);
 
     Exir::BasicBlock* thenBb = m_Context->CreateBlock("if.then");

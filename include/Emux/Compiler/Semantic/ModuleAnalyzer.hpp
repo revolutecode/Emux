@@ -72,6 +72,18 @@ void DistributeExportsToModules(
 void ValidateModuleCalls(const SemanticContext& semantic, Diagnostics& diagnostics);
 void ValidateProjectSemantic(SemanticContext& semantic, Diagnostics& diagnostics);
 
+// Orquestra a analise semantica completa de um projeto multi-modulo:
+// validacao do grafo de modulos, propagacao de tipos e escopos, registo de
+// declaracoes, distribuicao de exportacoes, analise dos corpos e
+// instanciacao de templates.
+bool AnalyzeProject(
+    std::vector<Module>& modules,
+    SemanticContext& projectInterface,
+    Diagnostics& diagnostics,
+    std::uint32_t pointerBits = 64,
+    bool requireEntryPoint = true
+);
+
 } // namespace ModuleAnalyzer
 
 } // namespace Emux

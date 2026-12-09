@@ -3,6 +3,7 @@
 #include <Emux/Compiler/AST/Node.hpp>
 #include <Emux/Compiler/AST/NodePtr.hpp>
 #include <Emux/Compiler/SourceLocation.hpp>
+#include <optional>
 #include <vector>
 
 namespace Emux
@@ -33,6 +34,9 @@ public:
     NodePtr Condition;
     NodePtr Then; // BlockNode
     NodePtr Else; // BlockNode, ou nulo quando nao ha 'else'
+    // Preenchido quando o 'if' tem condicao de compilacao sobre tipos: so o
+    // ramo escolhido e analisado e baixado para EXIR.
+    std::optional<bool> ComptimeTaken;
 };
 
 class WhileNode final : public Node

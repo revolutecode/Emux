@@ -5,11 +5,15 @@
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
+#include <Emux/Compiler/Semantic/ComptimeResolver.hpp>
 #include <Emux/Compiler/Semantic/SemanticSupport.hpp>
 #include <Emux/Compiler/Semantic/StructLayout.hpp>
 #include <Emux/Compiler/Semantic/TypeContext.hpp>
 #include <Emux/Compiler/Semantic/TypeExpression.hpp>
+#include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
 #include <Emux/Compiler/Semantic/TypeParser.hpp>
+#include <Emux/Compiler/Parser/Parser.hpp>
+#include <Emux/Compiler/Comptime/ComptimeValue.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -178,12 +182,33 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
 
     // TypeAnalyzer(1): se o tipo e obvio e independente de contexto, o
     // TypeContext ja tem a resposta (incluindo ponteiros/arrays literais).
+    // Se estiver diferido (typeof, ||, ?:, where, i(auto), etc.), o
+    // ComptimeResolver resolve a TypeExpression usando este analisador.
     if (m_Types)
     {
-        if (const TypeAnalysis* analysis = m_Types->Find(text);
-            analysis && analysis->IsResolved())
+        if (const TypeAnalysis* analysis = m_Types->Find(text))
         {
-            return analysis->Resolved;
+            if (analysis->IsResolved())
+            {
+                return analysis->Resolved;
+            }
+            if (analysis->Resolution == TypeResolution::Deferred &&
+                analysis->Expression.Kind != TypeExpressionKind::Name)
+            {
+                return ComptimeResolver::ResolveTypeExpression(
+                    analysis->Expression, MakeComptimeContext(scope));
+            }
+        }
+    }
+
+    // Mesmo que o texto nao esteja pre-registado em m_Types (ex.: gerado durante
+    // instanciacao ou substituicao), verifica se e uma TypeExpression diferida.
+    {
+        const TypeExpression expr = TypeExpressionParser::Parse(text);
+        if (expr.Kind != TypeExpressionKind::Name)
+        {
+            return ComptimeResolver::ResolveTypeExpression(
+                expr, MakeComptimeContext(scope));
         }
     }
 
@@ -215,7 +240,15 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
     std::optional<Type> base;
     if (!m_TemplateTypeParams.empty())
     {
-        auto it = m_TemplateTypeParams.find(std::string(text));
+        const std::string key(text);
+        auto it = m_TemplateTypeParams.find(key);
+        if (it == m_TemplateTypeParams.end())
+        {
+            if (const std::size_t sep = key.rfind("::"); sep != std::string::npos)
+            {
+                it = m_TemplateTypeParams.find(key.substr(sep + 2));
+            }
+        }
         if (it != m_TemplateTypeParams.end())
         {
             base = it->second;
@@ -275,36 +308,6 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
         }
     }
 
-    // Tipo de template ainda nao resolvido (ex.: 'T' em 'Foo<T>(T x) T').
-    // Cria um Nominal apontando para invalido que sera substituido pelo tipo
-    // concreto em tempo de compilacao quando a funcao generica for instanciada.
-    // So aplica a identificadores puros (apenas letras e underscores, sem
-    // dígitos) para nao mascarar erros de tipos primitivos ou usings escritos
-    // errado (ex.: 'u4294967296' nao e um template param, e um tipo invalido).
-    if (!base.has_value() || !base->IsValid())
-    {
-        bool simpleIdent = !text.empty() &&
-            (std::isalpha(static_cast<unsigned char>(text.front())) ||
-             text.front() == '_');
-        if (simpleIdent)
-        {
-            for (char c : text)
-            {
-                // So letras e underscores: dígitos significam que parece um
-                // tipo numerico (ex.: u4294967296) e nao um template param.
-                if (!std::isalpha(static_cast<unsigned char>(c)) && c != '_')
-                {
-                    simpleIdent = false;
-                    break;
-                }
-            }
-        }
-        if (simpleIdent)
-        {
-            base = Type::MakeTemplateParam(text);
-        }
-    }
-
     if (!base.has_value() || !base->IsValid())
     {
         return std::nullopt;
@@ -316,6 +319,58 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
     }
 
     return base;
+}
+
+ComptimeResolver::Context SemanticAnalyzer::MakeComptimeContext(
+    std::string_view scopePrefix
+)
+{
+    ComptimeResolver::Context ctx;
+    ctx.PointerBits = m_PointerBits;
+    const std::string scope = scopePrefix.empty() ? m_CurrentScopePrefix : std::string(scopePrefix);
+
+    ctx.ResolveName = [this, scope](std::string_view name) -> std::optional<Type>
+    {
+        const TypeExpression expr = TypeExpressionParser::Parse(name);
+        if (expr.Kind != TypeExpressionKind::Name)
+        {
+            return ComptimeResolver::ResolveTypeExpression(
+                expr, MakeComptimeContext(scope));
+        }
+        return ResolveType(name, scope);
+    };
+
+    ctx.EvaluateTypeof = [this, scope](std::string_view exprText) -> std::optional<Type>
+    {
+        NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, scope);
+        if (!expr) return std::nullopt;
+        const Type t = AnalyzeExpression(*expr);
+        if (!t.IsValid()) return std::nullopt;
+        return t;
+    };
+
+    ctx.EvaluateInt = [this, scope](std::string_view name) -> std::optional<std::int64_t>
+    {
+        const std::string key(name);
+        auto tryEnum = [&](const std::string& k) -> std::optional<std::int64_t>
+        {
+            if (auto it = m_Semantic.EnumElements.find(k);
+                it != m_Semantic.EnumElements.end() && it->second.Value.has_value())
+            {
+                return it->second.Value->ToInt64();
+            }
+            return std::nullopt;
+        };
+
+        if (auto v = tryEnum(key)) return v;
+        if (!scope.empty())
+        {
+            if (auto v = tryEnum(scope + "::" + key)) return v;
+        }
+        return std::nullopt;
+    };
+
+    return ctx;
 }
 
 void SemanticAnalyzer::RegisterEnums()

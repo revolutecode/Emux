@@ -1,13 +1,11 @@
 // case: type_expression_errors
-// As expressoes de tipo sao reconhecidas pelo parser e classificadas pelo
-// TypeAnalyzer(1). Ate existir resolucao (TypeAnalyzer(2)/ComptimeResolver),
-// a semantica recusa-as com uma mensagem clara em vez de um erro de sintaxe.
+// Expressoes de tipo que nao resolvem para um tipo concreto (classe livre
+// i(auto) isolada ou alternativas sem ramo valido) produzem erro semantico claro.
 
-[Case_type_expression_error]
+[Main]
 
 global Start() i32 {
-    local a : typeof(1) = 1
     local b : i(auto) = 1
-    local c : u8 || u16 = 1
+    local c : UnknownA || UnknownB = 1
     return 0
 }

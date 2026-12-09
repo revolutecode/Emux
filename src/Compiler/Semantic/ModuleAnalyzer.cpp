@@ -1,4 +1,5 @@
 #include <Emux/Compiler/Semantic/ModuleAnalyzer.hpp>
+#include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 
 #include <Emux/Compiler/AST/SectionNode.hpp>
 #include <Emux/Compiler/Comptime/ComptimeValue.hpp>
@@ -712,6 +713,98 @@ void DistributeExportsToModules(std::vector<Module>& modules, const SemanticCont
                 module.Semantic.Imports.emplace(name, info);
         }
     }
+}
+
+bool AnalyzeProject(
+    std::vector<Module>& modules,
+    SemanticContext& projectInterface,
+    Diagnostics& diagnostics,
+    std::uint32_t pointerBits,
+    bool requireEntryPoint
+)
+{
+    ModuleDependencyGraph graph;
+    ValidateModuleGraph(modules, graph, diagnostics);
+    InitModuleSemantics(modules, graph, pointerBits);
+
+    std::vector<std::unique_ptr<SemanticAnalyzer>> analyzers;
+    analyzers.reserve(modules.size());
+
+    // Estado de instanciacao partilhado por todos os modulos: uma chamada num
+    // modulo pode obrigar o modulo dono do template a criar a instancia.
+    TemplateAnalysisWorld templateWorld;
+
+    for (Module& module : modules)
+    {
+        if (!module.Frontend.AST)
+        {
+            continue;
+        }
+
+        analyzers.push_back(std::make_unique<SemanticAnalyzer>(
+            *module.Frontend.AST,
+            module.Semantic,
+            diagnostics,
+            pointerBits,
+            &module.Types));
+        analyzers.back()->SetTemplateWorld(&templateWorld);
+        templateWorld.Analyzers[module.Name] = analyzers.back().get();
+    }
+
+    for (auto& a : analyzers) a->RegisterTypeAliases();
+    for (auto& a : analyzers) a->RegisterEnums();
+    for (auto& a : analyzers) a->RegisterStructs();
+
+    CollectTypesAndScopes(modules, projectInterface, diagnostics);
+    DistributeTypesAndScopes(modules, projectInterface);
+    ConfigureTypeVisibility(modules);
+
+    for (auto& a : analyzers) a->RegisterDeclarations();
+    ConfigureValueVisibility(modules);
+
+    std::unordered_map<std::string, std::string> symbolOwner;
+    for (const Module& module : modules)
+        CollectModuleExports(module, projectInterface, symbolOwner, diagnostics);
+    DistributeExportsToModules(modules, projectInterface);
+
+    for (auto& a : analyzers) a->AnalyzeBodies();
+
+    // Instancias cujo corpo ficou pendente (para nao reentrar na analise de um
+    // corpo em curso) sao consumidas por rondas. Uma instancia pode chamar
+    // outra funcao generica, que entra na fila seguinte.
+    std::size_t rounds = 0;
+    while (!templateWorld.Pending.empty())
+    {
+        if (++rounds > 4096)
+        {
+            diagnostics.Add(
+                DiagnosticLevel::Error,
+                {},
+                "Template instantiation limit reached; check for recursive generic specialization."
+            );
+            break;
+        }
+
+        std::vector<TemplateInstantiationJob> pending =
+            std::move(templateWorld.Pending);
+        templateWorld.Pending.clear();
+
+        for (TemplateInstantiationJob& job : pending)
+        {
+            if (job.Owner && job.Function)
+            {
+                job.Owner->AnalyzeTemplateInstance(*job.Function, job.Substitutions);
+            }
+        }
+    }
+
+    for (const Module& module : modules) ModuleAnalyzer::ValidateModuleCalls(module.Semantic, diagnostics);
+    if (requireEntryPoint)
+    {
+        ModuleAnalyzer::ValidateProjectSemantic(projectInterface, diagnostics);
+    }
+
+    return !diagnostics.HasErrors();
 }
 
 } // namespace ModuleAnalyzer

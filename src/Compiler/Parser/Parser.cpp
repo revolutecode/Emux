@@ -7,6 +7,7 @@
 #include "Emux/Compiler/SourceLocation.hpp"
 #include "Emux/Compiler/TokenType.hpp"
 #include <Emux/Compiler/Parser/Parser.hpp>
+#include <Emux/Compiler/Lexer/Lexer.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
 #include <Emux/Compiler/AST/FunctionNode.hpp>
@@ -641,9 +642,41 @@ void Parser::Parse()
     m_Context.Scopes = m_Scopes;
 }
 
-static std::string ToLower(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
+NodePtr Parser::ParseStandaloneExpression(
+    std::string_view text,
+    Diagnostics& diagnostics,
+    std::string_view scopePrefix
+)
+{
+    FrontendContext ctx;
+    SourceFile source("<comptime>", std::string(text));
+
+    Lexer lexer(ctx, source);
+    lexer.Tokenize();
+    if (ctx.Diagnostics.HasErrors())
+    {
+        diagnostics.Append(ctx.Diagnostics);
+        return nullptr;
+    }
+
+    Parser parser(ctx);
+    parser.m_Position = 0;
+    std::unique_ptr<SectionNode> dummySection;
+    if (!scopePrefix.empty())
+    {
+        Token secTok;
+        secTok.Text = std::string(scopePrefix);
+        dummySection = std::make_unique<SectionNode>(secTok, SourceLocation{});
+        parser.m_CurrentSection = dummySection.get();
+        parser.m_CurrentScope = Scope{secTok, AttrList{}};
+    }
+    parser.SkipNewLines();
+    NodePtr expr = parser.ParseExpression();
+    if (ctx.Diagnostics.HasErrors())
+    {
+        diagnostics.Append(ctx.Diagnostics);
+    }
+    return expr;
 }
 
 void Parser::ParseGroupAttr()
