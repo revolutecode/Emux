@@ -484,6 +484,14 @@ std::unordered_map<std::uint32_t, std::size_t> CountTempUses(const Function& fn)
     return uses;
 }
 
+// Alloca produz um ponteiro na pilha. Mesmo tendo efeitos colaterais (ajusta rsp),
+// e seguro eliminar quando o ponteiro alocado nunca e usado: espaco de pilha morto
+// nao e observavel.
+bool IsDeadAlloca(const Instruction& inst, const std::unordered_set<std::uint32_t>& uses)
+{
+    return inst.Op == OpCode::Alloca && !uses.contains(inst.DstId);
+}
+
 bool EliminateDeadInstructions(Function& fn)
 {
     bool anyChanged = false;
@@ -497,7 +505,11 @@ bool EliminateDeadInstructions(Function& fn)
             auto it = std::remove_if(block->Instructions.begin(), block->Instructions.end(),
                 [&](const Instruction& inst)
                 {
-                    if (!ProducesTemp(inst) || HasSideEffects(inst)) return false;
+                    if (!ProducesTemp(inst)) return false;
+                    // Alloca nunca usada: remocao segura (espaco de pilha morto).
+                    if (inst.Op == OpCode::Alloca) return !uses.contains(inst.DstId);
+                    // Outras instrucoes com efeitos colaterais nao sao removiveis.
+                    if (HasSideEffects(inst)) return false;
                     return !uses.contains(inst.DstId);
                 });
             if (it != block->Instructions.end())
@@ -898,6 +910,46 @@ bool InlineCallsInFunction(
     return changed;
 }
 
+// Propaga informacoes de tamanho de VLA: rastreia expressoes de tamanho e
+// suas constantes conhecidas, permitindo otimizacoes baseadas em tamanho.
+// Retorna true apenas se algo no IR foi modificado.
+bool PropagateVlaSizeInformation(Function& fn)
+{
+    bool changed = false;
+    std::unordered_map<std::uint32_t, std::uint64_t> knownSizes;
+    
+    // Primeira passagem: encontrar tamanhos constantes de Alloca
+    for (const auto& block : fn.Blocks)
+    {
+        for (const Instruction& inst : block->Instructions)
+        {
+            if (inst.Op == OpCode::Alloca && inst.Operands[0].Kind == ValueKind::Constant)
+            {
+                knownSizes[inst.DstId] = inst.Operands[0].Imm;
+            }
+        }
+    }
+    
+    // Segunda passagem: usar informacoes de tamanho para otimizar
+    for (auto& block : fn.Blocks)
+    {
+        for (Instruction& inst : block->Instructions)
+        {
+            if (inst.Op == OpCode::Store && inst.Operands[0].Kind == ValueKind::Temp)
+            {
+                auto it = knownSizes.find(inst.Operands[0].Id);
+                if (it != knownSizes.end())
+                {
+                    knownSizes[inst.DstId] = it->second;
+                }
+            }
+        }
+    }
+    
+    // TODO: Usar knownSizes para otimizacoes futuras (ex: alinhamento, reuso de slot).
+    return changed;
+}
+
 void OptimizeFunction(Function& fn)
 {
     for (int pass = 0; pass < kMaxOptPasses; ++pass)
@@ -908,6 +960,7 @@ void OptimizeFunction(Function& fn)
         changed |= SimplifyBranchesAndCFG(fn);
         changed |= EliminateDeadInstructions(fn);
         changed |= EliminateDeadLocals(fn);
+        changed |= PropagateVlaSizeInformation(fn);
         if (!changed) break;
     }
 }
