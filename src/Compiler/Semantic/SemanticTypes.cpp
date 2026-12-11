@@ -410,6 +410,15 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
             if (analysis->Resolution == TypeResolution::Deferred &&
                 analysis->Expression.Kind != TypeExpressionKind::Name)
             {
+                if (!m_ImplicitWidthParams.empty())
+                {
+                    if (auto resolved = ResolveTypeExpressionWithWidths(
+                            analysis->Expression, scope))
+                    {
+                        return resolved;
+                    }
+                }
+
                 return ComptimeResolver::ResolveTypeExpression(
                     analysis->Expression, MakeComptimeContext(scope));
             }
@@ -422,6 +431,14 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
         const TypeExpression expr = TypeExpressionParser::Parse(text);
         if (expr.Kind != TypeExpressionKind::Name)
         {
+            if (!m_ImplicitWidthParams.empty())
+            {
+                if (auto resolved = ResolveTypeExpressionWithWidths(expr, scope))
+                {
+                    return resolved;
+                }
+            }
+
             return ComptimeResolver::ResolveTypeExpression(
                 expr, MakeComptimeContext(scope));
         }
@@ -534,6 +551,132 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
     }
 
     return base;
+}
+
+std::optional<Type> SemanticAnalyzer::ResolveTypeExpressionWithWidths(
+    const TypeExpression& expr,
+    const std::string& scope
+)
+{
+    ComptimeResolver::Context ctx = MakeComptimeContext(scope);
+
+    switch (expr.Kind)
+    {
+        case TypeExpressionKind::AnyWidth:
+        {
+            if (expr.Text.empty()) return std::nullopt;
+
+            const char classChar = static_cast<char>(
+                std::tolower(static_cast<unsigned char>(expr.Text[0])));
+
+            auto it = m_ImplicitWidthParams.find(classChar);
+            if (it == m_ImplicitWidthParams.end()) return std::nullopt;
+
+            return it->second;
+        }
+
+        case TypeExpressionKind::Name:
+        case TypeExpressionKind::Typeof:
+            return ComptimeResolver::ResolveTypeExpression(expr, ctx);
+
+        case TypeExpressionKind::Pointer:
+        {
+            if (!expr.Left) return std::nullopt;
+
+            const auto inner = ResolveTypeExpressionWithWidths(*expr.Left, scope);
+            if (!inner || !inner->IsValid()) return std::nullopt;
+
+            return Type::MakePointer(*inner, m_PointerBits);
+        }
+
+        case TypeExpressionKind::Array:
+        {
+            if (!expr.Left) return std::nullopt;
+
+            const auto inner = ResolveTypeExpressionWithWidths(*expr.Left, scope);
+            if (!inner || !inner->IsValid()) return std::nullopt;
+
+            std::uint32_t count = expr.ArrayCount;
+            if (count == 0 && !expr.Text.empty())
+            {
+                std::uint64_t parsed = 0;
+                const auto result = std::from_chars(
+                    expr.Text.data(), expr.Text.data() + expr.Text.size(), parsed);
+                if (result.ec == std::errc{} &&
+                    result.ptr == expr.Text.data() + expr.Text.size() &&
+                    parsed > 0 && parsed <= UINT32_MAX)
+                {
+                    count = static_cast<std::uint32_t>(parsed);
+                }
+            }
+
+            if (count == 0) return std::nullopt;
+            return Type::MakeArray(*inner, count);
+        }
+
+        case TypeExpressionKind::Alternate:
+        {
+            if (!expr.Left || !expr.Right) return std::nullopt;
+
+            if (auto left = ResolveTypeExpressionWithWidths(*expr.Left, scope);
+                left && left->IsValid())
+            {
+                return left;
+            }
+
+            return ResolveTypeExpressionWithWidths(*expr.Right, scope);
+        }
+
+        case TypeExpressionKind::Conditional:
+        {
+            if (!expr.Left || !expr.Right) return std::nullopt;
+
+            const auto condition = ComptimeResolver::EvaluateConditionText(expr.Text, ctx);
+            if (!condition.has_value()) return std::nullopt;
+
+            return ResolveTypeExpressionWithWidths(
+                *condition ? *expr.Left : *expr.Right, scope);
+        }
+
+        case TypeExpressionKind::Where:
+        {
+            if (!expr.Left) return std::nullopt;
+
+            const auto base = ResolveTypeExpressionWithWidths(*expr.Left, scope);
+            if (!base || !base->IsValid()) return std::nullopt;
+
+            const auto ok = ComptimeResolver::EvaluateConditionText(expr.Text, ctx, &*base);
+            if (ok.has_value() && *ok) return base;
+
+            return std::nullopt;
+        }
+
+        case TypeExpressionKind::Constraint:
+        {
+            const auto ok = ComptimeResolver::EvaluateConditionText(expr.Text, ctx);
+            if (!ok.has_value() || !*ok) return std::nullopt;
+
+            // Extrai o lado esquerdo da comparacao (ex.: 'i(auto) > 32'
+            // devolve 'i(auto)').
+            int depth = 0;
+            for (std::size_t i = 0; i < expr.Text.size(); ++i)
+            {
+                const char c = expr.Text[i];
+                if (c == '(' || c == '[') ++depth;
+                else if (c == ')' || c == ']') { if (depth > 0) --depth; }
+                else if (depth == 0 && (c == '>' || c == '<' || c == '=' || c == '!'))
+                {
+                    const std::string lhs = expr.Text.substr(0, i);
+                    return ResolveTypeExpressionWithWidths(
+                        TypeExpressionParser::Parse(lhs), scope);
+                }
+            }
+
+            return std::nullopt;
+        }
+    }
+
+    return std::nullopt;
 }
 
 ComptimeResolver::Context SemanticAnalyzer::MakeComptimeContext(

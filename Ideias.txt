@@ -206,6 +206,16 @@ completa e a suite fica verde (regra 1).
      em `if`, expressões de padrão `(i || u)(auto)` e `[[const]]` em `using`,
      além da unificação de atributos booleanos (`[[inline(on/off)]]`,
      `[[frame(on/off)]]`, `[[restrict(on/off)]]`). Suite 98/98 verde.
+   - Fase 3.7 (inferência implícita na prática): concluída em 2026-12-11.
+     Assinaturas com `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` são
+     templates implícitos inferidos no call site (sem `<T>` explícito),
+     monomorfizados por classe+largura. Escalares >64 bits passam a ser aceites
+     em parâmetros/retornos internos via ponteiro oculto (*byval*/*sret*);
+     `dllimport` continua a recusar wide/float/fixed. `__emux_wcmp` passa a
+     respeitar o sinal. `std/math.ex` reescrito com metaprogramação (`abs`,
+     `min`, `max`, `clamp`, `sign`, `pow`, `sqrt`, `gcd` recursivo e `lcm`).
+     Novos testes `exec_implicit` (O0/O2) e casos wide em `exec_wide`. Suite
+     102/102 verde; `object_format` sobe para 22.
 
 === Ordem de implementação ===
 

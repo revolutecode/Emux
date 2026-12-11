@@ -35,6 +35,11 @@ public:
     // 'global Ident<T>(T x) T'. Vazio em funcoes nao-genericas.
     std::vector<Token> TemplateParams;
 
+    // Verdadeiro numa funcao cuja assinatura usa classes de largura livre
+    // (i(auto), u(auto), ...). Nao tem corpo analisado nem lowering: cada
+    // chamada infere as larguras e cria uma instancia concreta.
+    bool IsImplicitTemplate = false;
+
     // Verdadeiro num clone concreto criado pela instanciacao de um template.
     // O corpo so pode ser analisado pelo dono, com as substituicoes de tipo
     // ativas, por isso AnalyzeBodies salta estes nos.

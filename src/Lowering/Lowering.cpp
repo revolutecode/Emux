@@ -380,7 +380,7 @@ void Lowering::Lower(Module& module, std::uint32_t pointerBits)
         if (node->GetType() == NodeType::Function)
         {
             const auto& function = static_cast<const FunctionNode&>(*node);
-            if (function.IsTemplate())
+            if (function.IsTemplate() || function.IsImplicitTemplate)
             {
                 continue;
             }
@@ -648,7 +648,7 @@ void Lowering::LowerFunction(const FunctionNode& node)
     // structs maiores e arrays usam o ponteiro oculto (sret) fornecido pelo
     // chamador, pelo que a funcao devolve void na IR. O tipo do frontend fica
     // so na semantica e no acesso aos campos/elementos.
-    const bool hiddenRet = ExpressionLowering::AggregateUsesPointer(
+    const bool hiddenRet = ExpressionLowering::AbiUsesPointer(
         node.EvaluatedType, m_Context->pointerBits);
     func->ReturnType = hiddenRet
         ? Exir::Type::MakeVoid()
@@ -722,7 +722,7 @@ void Lowering::LowerFunction(const FunctionNode& node)
         const std::string scopedName = node.Name.Text + "::" + paramName;
 
         const Type frontTy = param.EvaluatedType;
-        const bool byPointer = ExpressionLowering::AggregateUsesPointer(
+        const bool byPointer = ExpressionLowering::AbiUsesPointer(
             frontTy, m_Context->pointerBits);
         const Type abiTy = byPointer
             ? Type::MakePointer(Type::MakeUnsigned(8), m_Context->pointerBits)
@@ -778,6 +778,7 @@ void Lowering::LowerFunction(const FunctionNode& node)
 
         m_Context->currentSretSlot = slotId;
         m_Context->currentSretBytes = node.EvaluatedType.GetByteSize();
+        m_Context->currentSretType = node.EvaluatedType;
     }
 
     // Associa os nomes do frontend ao slot que o corpo deve usar. Nos
@@ -1168,14 +1169,34 @@ void Lowering::LowerReturn(const ReturnNode& node)
         // termina com 'ret void'.
         if (m_Context->currentSretSlot)
         {
+            // Um escalar pode chegar com uma representacao mais estreita do que
+            // o tipo declarado (um literal, por exemplo). A copia e feita com a
+            // largura do retorno, por isso converte-se primeiro.
+            if (m_Context->currentSretType.IsValid() &&
+                !ExpressionLowering::IsAggregateValue(m_Context->currentSretType) &&
+                val.Val.Ty != ToExirType(m_Context->currentSretType))
+            {
+                val = ExpressionLowering::Coerce(
+                    val, m_Context->currentSretType, *m_Context);
+            }
+
             const Exir::Value dst = LoadLocalPointer(
                 *m_Context,
                 *m_Context->currentSretSlot,
                 Exir::Type::MakePointer(
                     Exir::Type::MakeUnsigned(8), m_Context->pointerBits));
 
+            // Agregados ja chegam como ponteiro para a regiao de origem; um
+            // escalar largo e uma regiao e precisa do endereco do seu slot.
+            Exir::Value src = val.Val;
+            if (m_Context->currentSretType.IsValid() &&
+                !ExpressionLowering::IsAggregateValue(m_Context->currentSretType))
+            {
+                src = ExpressionLowering::AddressOfValue(val, *m_Context).Val;
+            }
+
             ExpressionLowering::EmitRegionCopy(
-                *m_Context, dst, val.Val, m_Context->currentSretBytes);
+                *m_Context, dst, src, m_Context->currentSretBytes);
 
             m_Context->Emit(std::move(retInst));
             return;

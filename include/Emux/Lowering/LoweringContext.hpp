@@ -46,6 +46,7 @@ public:
         funcRet = Type{};
         currentSretSlot.reset();
         currentSretBytes = 0;
+        currentSretType = Type::MakeInvalid();
         globalTypes = nullptr;
         functionSignatures.clear();
         localSlotIds.clear();
@@ -284,6 +285,10 @@ public:
     // fornecido pelo chamador; 'currentSretBytes' e o tamanho a copiar.
     std::optional<std::uint32_t> currentSretSlot;
     std::uint32_t currentSretBytes = 0;
+    // Tipo declarado de retorno quando 'currentSretSlot' esta ativo. O valor
+    // devolvido tem de ser convertido para esta largura antes do memcpy: um
+    // literal pode chegar com uma largura menor (ex.: u72) do que o retorno.
+    Type currentSretType = Type::MakeInvalid();
 
     Exir::BasicBlock* CreateBlock(std::string name = "")
     {
@@ -408,6 +413,7 @@ public:
         loopStack.clear();
         currentSretSlot.reset();
         currentSretBytes = 0;
+        currentSretType = Type::MakeInvalid();
     }
 };
 

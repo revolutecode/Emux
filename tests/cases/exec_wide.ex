@@ -208,6 +208,71 @@ global Start() i32 {
 }
 
 
+// case: wide_param_return (exit 42)
+[Case_wide_param_return]
+global WideAddSub(a : u128, b : u128) u128 {
+    return (a + b) - b
+}
+
+global Start() i32 {
+    local v : u128 = WideAddSub(18446744073709551616, 7)
+    if (v != 18446744073709551616) {
+        return 1
+    }
+    return 42
+}
+
+
+// case: wide_scalar_abi_mixed (exit 42)
+[Case_wide_scalar_abi_mixed]
+global WideNeg(v : i128) i128 {
+    return -v
+}
+
+global AddF(a : f64, b : f64) f64 {
+    return a + b
+}
+
+global Start() i32 {
+    local n : i128 = WideNeg(-9876543210987654321)
+    if (n != 9876543210987654321) {
+        return 1
+    }
+    local f : f64 = AddF(1.5, 2.25)
+    if (f != 3.75) {
+        return 2
+    }
+    return 42
+}
+
+
+// case: wide_signed_compare (exit 42)
+[Case_wide_signed_compare]
+global a : i128
+
+global Start() i32 {
+    a = -12345678901234567890
+    if (a >= 0) {
+        return 1
+    }
+    if (a < 0) {
+        a = a + 1
+    } else {
+        return 2
+    }
+    a = 12345678901234567890
+    if (a < 0) {
+        return 3
+    }
+    if (a >= 0) {
+        a = a - 1
+    } else {
+        return 4
+    }
+    return 42
+}
+
+
 [Main]
 import Case_wide_const_global
 import Case_wide_immediate
@@ -225,6 +290,9 @@ import Case_wide_runtime_u72
 import Case_wide_subbyte_i129
 import Case_wide_subbyte_u100
 import Case_wide_subbyte_u65
+import Case_wide_param_return
+import Case_wide_scalar_abi_mixed
+import Case_wide_signed_compare
 
 global Start() i32 {
     local acc : i32 = 0
@@ -244,5 +312,8 @@ global Start() i32 {
     acc = (acc * 131 + (static_cast<i32>(Case_wide_subbyte_i129::Start()) & 255)) % 251
     acc = (acc * 131 + (static_cast<i32>(Case_wide_subbyte_u100::Start()) & 255)) % 251
     acc = (acc * 131 + (static_cast<i32>(Case_wide_subbyte_u65::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_wide_param_return::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_wide_scalar_abi_mixed::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_wide_signed_compare::Start()) & 255)) % 251
     return acc
 }

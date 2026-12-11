@@ -1002,12 +1002,52 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
     return EmitUnaryInst(op, child, FromExirType(child.Val.Ty), ctx);
 }
 
+// Endereco do armazenamento de um valor ja materializado. Usado para passar
+// escalares largos por ponteiro: o tipo concreto e mais largo que a palavra e
+// nao cabe num registador da ABI interna.
+ExprResult AddressOfValue(const ExprResult& value, LoweringContext& ctx)
+{
+    Exir::Value storage = value.Val;
+
+    // Um imediato nao tem memoria: guarda-se numa regiao local do proprio tipo
+    // para que 'addr' tenha sempre um slot. Normalmente a conversao previa ja
+    // materializa, mas isto mantem a ABI segura para qualquer origem.
+    if (storage.Kind == Exir::ValueKind::Constant)
+    {
+        const Type ty = FromExirType(storage.Ty);
+        const std::uint32_t bytes = ty.IsValid() ? ty.GetByteSize() : 8;
+        const std::uint32_t slotId = ctx.NewRegionLocal(bytes ? bytes : 8);
+
+        Exir::Instruction store;
+        store.Op = Exir::OpCode::Store;
+        store.ResultTy = storage.Ty;
+        store.Operands[0] = storage;
+        store.Operands[1] = Exir::Value::MakeLocal(
+            slotId, Exir::Type::MakeUnsigned(8));
+        ctx.Emit(std::move(store));
+
+        storage = Exir::Value::MakeLocal(slotId, storage.Ty);
+    }
+
+    const std::uint32_t addrId = ctx.NewTempId();
+    Exir::Instruction inst;
+    inst.Op = Exir::OpCode::Addr;
+    inst.ResultTy = Exir::Type::MakePointer(
+        Exir::Type::MakeUnsigned(8), ctx.pointerBits);
+    inst.DstId = addrId;
+    inst.Operands[0] = storage;
+    ctx.Emit(std::move(inst));
+
+    return ExprResult{ Exir::Value::MakeTemp(addrId, inst.ResultTy), false };
+}
+
 ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
 {
     // Agregados por valor: structs ate a palavra nativa viajam no carrier
-    // inteiro; structs maiores e arrays usam o ponteiro oculto (byval/sret).
+    // inteiro; structs maiores, arrays e escalares largos usam o ponteiro
+    // oculto (byval/sret).
     const bool aggregateRet = IsAggregateValue(node.EvaluatedType);
-    const bool hiddenRet = AggregateUsesPointer(node.EvaluatedType, ctx.pointerBits);
+    const bool hiddenRet = AbiUsesPointer(node.EvaluatedType, ctx.pointerBits);
     const bool carrierRet = aggregateRet && !hiddenRet;
     const Type retCarrier = StructCarrier(ctx.pointerBits);
 
@@ -1054,6 +1094,19 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
                 // bytes crus viajam como carrier inteiro.
                 arg = LoadStructCarrier(arg.Val, paramTy, ctx);
             }
+        }
+        else if (AbiUsesPointer(paramTy, ctx.pointerBits))
+        {
+            // Escalar largo: o callee copia os bytes do tipo declarado a partir
+            // do ponteiro, por isso o argumento tem de estar materializado
+            // exatamente nessa largura. Inteiro->inteiro e "implicito" num
+            // registador, mas nao num ponteiro: aqui a conversao e obrigatoria.
+            if (arg.Val.Ty != ToExirType(paramTy))
+            {
+                arg = Coerce(arg, paramTy, ctx);
+            }
+
+            arg = AddressOfValue(arg, ctx);
         }
         else if (signature && i < signature->ParameterTypes.size())
         {
@@ -1124,7 +1177,9 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
 
     if (hiddenRet)
     {
-        // Devolve o endereco da regiao do chamador onde o callee escreveu.
+        // Devolve o endereco da regiao do chamador onde o callee escreveu. Para
+        // um escalar largo, le o valor da regiao e devolve-o como temporario do
+        // tipo do frontend; para um agregado, o endereco da regiao e o valor.
         const Type ptrTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
         const std::uint32_t addrId = ctx.NewTempId();
         Exir::Instruction addrInst;
@@ -1134,6 +1189,20 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         addrInst.Operands[0] = Exir::Value::MakeLocal(
             sretSlotId, ToExirType(Type::MakeUnsigned(8)));
         ctx.Emit(std::move(addrInst));
+
+        if (!IsAggregateValue(node.EvaluatedType))
+        {
+            const std::uint32_t valId = ctx.NewTempId();
+            Exir::Instruction loadInst;
+            loadInst.Op = Exir::OpCode::Load;
+            loadInst.ResultTy = ToExirType(node.EvaluatedType);
+            loadInst.DstId = valId;
+            loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
+            ctx.Emit(std::move(loadInst));
+
+            return ExprResult{
+                Exir::Value::MakeTemp(valId, ToExirType(node.EvaluatedType)), false };
+        }
 
         return ExprResult{ Exir::Value::MakeTemp(addrId, addrInst.ResultTy), false };
     }

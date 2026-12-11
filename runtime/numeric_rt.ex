@@ -375,6 +375,16 @@ global rt_wide_overflow(a : u8*, b : u8*, n : u32) void {
 }
 
 global __emux_wcmp(a : u8*, b : u8*, bytes : u32, sign : u32) i32 {
+    if (sign != 0) {
+        local sa : u8 = a[bytes - 1] & 0x80
+        local sb : u8 = b[bytes - 1] & 0x80
+        if (sa != sb) {
+            if (sa != 0) {
+                return -1
+            }
+            return 1
+        }
+    }
     return rt_cmp(a, b, bytes)
 }
 

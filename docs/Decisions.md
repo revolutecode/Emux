@@ -2222,3 +2222,49 @@ Validacao:
 - `build/debug/emux.exe --test tests/suite.json`: suite verde (96/96; novo caso
   `err_structure`, que confirma o diagnostico de campos duplicados e de
   parametros de template duplicados).
+
+=== 2026-12-11: inferencia implicita de largura e ABI de escalares largos ===
+
+- `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` deixam de ser um erro em
+  assinaturas: a funcao passa a ser um template implicito registado em
+  `World::Templates` (`FunctionNode::IsImplicitTemplate`). O corpo so e
+  analisado quando uma chamada infere as larguras. A inferencia escolhe a
+  classe pedida (`i`/`u`/`f`/`q`/`b`) e a largura do argumento, promovendo para
+  a maior largura quando a mesma classe ocorre varias vezes. Os clones
+  concretos tem `IsImplicitTemplate=false` e nome mangled por classe
+  (ex.: `std::abs$i64`). A declaracao generica nao gera codigo; o Lowering e o
+  `AnalyzeBodies` saltam-na.
+- A limitacao antiga ("so erro se T > 64") foi abandonada: inteiros largos e
+  floats de qualquer largura sao aceites em parametros e retornos de funcoes
+  internas. Na ABI interna viajam por ponteiro, reutilizando o caminho dos
+  agregados grandes: *byval* nos parametros (o callee copia os bytes para uma
+  regiao da frame) e *sret* no retorno (o chamador fornece a regiao). Imports
+  nativos (`dllimport`) continuam a recusar wide/float/fixed.
+- O lowering materializa o argumento na largura do parametro antes de tirar o
+  endereco (`AddressOfValue`): inteiro->inteiro continua implicito num
+  registador, mas nao num ponteiro. No retorno *sret* o valor e convertido para
+  o tipo declarado antes do `memcpy`; um literal pode chegar mais estreito
+  (ex.: `i72`) do que o retorno (`i128`).
+- `__emux_wcmp` (NASM local e runtime C) passa a respeitar o parametro de
+  sinal: se os bits de sinal diferem, o negativo e menor; caso contrario a
+  ordem unsigned preserva a signed. Sem isto `i128 < 0` respondia ao contrario.
+- `std/math.ex` foi reescrito com metaprogramacao: `abs`, `min`, `max`,
+  `clamp`, `sign`, `pow`, `sqrt`, `gcd` (recursivo) e `lcm` usam
+  `i(auto)`/`u(auto)` e herdam a largura do argumento. `abs` perde o caso
+  especial de `INT64_MIN`: em complemento de dois `-INT_MIN == INT_MIN` em
+  qualquer largura, logo `-x` ja e o padrao de bits correto.
+- Testes: `exec_wide` ganhou `wide_param_return`, `wide_scalar_abi_mixed` e
+  `wide_signed_compare`; novo `exec_implicit` (`-O0`/`-O2`) cobre `abs` por
+  largura, `min`/`max`/`clamp`/`sign`, `gcd` recursivo e `lcm`, `pow`/`sqrt`,
+  as classes `u`/`i` e wide em template implicito. `err_misc` perdeu
+  `wide_param_error` e `wide_return_error` (agora comportamento valido).
+
+Contrato e versionamento: a ABI gerada para escalares >64 bits em
+parametros/retornos mudou e a comparacao larga com sinal mudou de semantica;
+por isso `object_format` sobe para 22. A gramatica da Exir e o layout do `.emo`
+nao mudam.
+
+Validacao:
+- `cmake --build build/debug --parallel 4`.
+- `build/debug/emux.exe --test tests/suite.json`: 102/102 verde (inclui
+  `exec_implicit` e `exec_implicit_O2`).

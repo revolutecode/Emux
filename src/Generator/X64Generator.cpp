@@ -2013,8 +2013,24 @@ void X64Generator::EmitArchHelpers(std::ostringstream& text)
 {
     text << R"ASM(
 ; __emux_wcmp: rcx=a, rdx=b, r8d=bytes, r9d=assinado -> eax = -1, 0 ou +1.
-; Varre do byte mais significativo para baixo: la em cima decide o valor.
+; Com sinal, o bit de sinal do byte mais significativo decide primeiro: se os
+; sinais diferem, o negativo e o menor; se coincidem, a ordem unsigned e a
+; mesma que a signed.
 __emux_wcmp:
+    test r9d, r9d
+    jz .Lwcmp_unsigned
+    mov r10d, r8d
+    dec r10d
+    mov al, [rcx+r10]
+    xor al, [rdx+r10]
+    test al, 0x80
+    jz .Lwcmp_unsigned
+    mov al, [rcx+r10]
+    test al, 0x80
+    jnz .Lwcmp_below
+    mov eax, 1
+    ret
+.Lwcmp_unsigned:
     mov r10d, r8d
     dec r10d
 .Lwcmp_loop:

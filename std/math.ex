@@ -5,21 +5,18 @@
 
 [std]
 
-// Retorna o valor absoluto de x.
-// INT64_MIN nao tem representacao positiva em i64 (2^63 nao cabe): devolve-se
-// o proprio INT64_MIN, que e o padrao de bits correto para a magnitude 2^63.
-global abs(x : i64) i64 {
+// Retorna o valor absoluto de x. A largura vem do argumento (i8..i128).
+// Em complemento de dois -INT_MIN == INT_MIN, por isso a negacao ja produz o
+// padrao de bits correto para a magnitude 2^(n-1); nao e preciso caso especial.
+global abs(x : i(auto)) i(auto) {
     if (x < 0) {
-        if (x == -9223372036854775807 - 1) {
-            return x
-        }
         return -x
     }
     return x
 }
 
 // Retorna o menor entre a e b
-global min(a : i64, b : i64) i64 {
+global min(a : i(auto), b : i(auto)) i(auto) {
     if (a < b) {
         return a
     }
@@ -27,7 +24,7 @@ global min(a : i64, b : i64) i64 {
 }
 
 // Retorna o maior entre a e b
-global max(a : i64, b : i64) i64 {
+global max(a : i(auto), b : i(auto)) i(auto) {
     if (a > b) {
         return a
     }
@@ -35,7 +32,7 @@ global max(a : i64, b : i64) i64 {
 }
 
 // Limita o valor ao intervalo [low, high]
-global clamp(x : i64, low : i64, high : i64) i64 {
+global clamp(x : i(auto), low : i(auto), high : i(auto)) i(auto) {
     if (x < low) {
         return low
     }
@@ -46,7 +43,7 @@ global clamp(x : i64, low : i64, high : i64) i64 {
 }
 
 // Retorna o sinal do numero (-1, 0 ou 1)
-global sign(x : i64) i32 {
+global sign(x : i(auto)) i32 {
     if (x > 0) {
         return 1
     }
@@ -57,9 +54,9 @@ global sign(x : i64) i32 {
 }
 
 // Exponenciacao inteira rapida por quadrado
-global pow(base : i64, exp : u32) i64 {
-    local res : i64 = 1
-    local b : i64 = base
+global pow(base : i(auto), exp : u32) i(auto) {
+    local res : i(auto) = 1
+    local b : i(auto) = base
     local e : u32 = exp
 
     while (e > 0) {
@@ -74,7 +71,7 @@ global pow(base : i64, exp : u32) i64 {
 }
 
 // Raiz quadrada inteira (metodo babilonico / Newton)
-global sqrt(n : u64) u64 {
+global sqrt(n : u(auto)) u(auto) {
     if (n == 0) {
         return 0
     }
@@ -82,8 +79,8 @@ global sqrt(n : u64) u64 {
         return 1
     }
 
-    local x0 : u64 = n / 2
-    local x1 : u64 = (x0 + (n / x0)) / 2
+    local x0 : u(auto) = n / 2
+    local x1 : u(auto) = (x0 + (n / x0)) / 2
 
     while (x1 < x0) {
         x0 = x1
@@ -93,26 +90,22 @@ global sqrt(n : u64) u64 {
     return x0
 }
 
-// Maximo divisor comum (Algoritmo de Euclides)
-global gcd(a : i64, b : i64) i64 {
-    local x : i64 = abs(a)
-    local y : i64 = abs(b)
-
-    while (y != 0) {
-        local temp : i64 = y
-        y = x % y
-        x = temp
+// Maximo divisor comum (Algoritmo de Euclides), recursivo e generico.
+// A largura e a mesma dos argumentos; a inferencia das chamadas internas usa
+// a especializacao concreta (ex.: gcd$i64 chama gcd$i64).
+global gcd(a : i(auto), b : i(auto)) i(auto) {
+    if (b == 0) {
+        return abs(a)
     }
-
-    return x
+    return gcd(b, a % b)
 }
 
-// Minimo multiplo comum
-global lcm(a : i64, b : i64) i64 {
+// Minimo multiplo comum. Generico: aceita qualquer inteiro com sinal.
+global lcm(a : i(auto), b : i(auto)) i(auto) {
     if (a == 0 || b == 0) {
         return 0
     }
-    return abs(a * (b / gcd(a, b)))
+    return abs(a / gcd(a, b) * b)
 }
 
 // Rotacao de bits para a esquerda (64-bit)

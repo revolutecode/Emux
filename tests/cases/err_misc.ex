@@ -35,26 +35,6 @@ global Start() i32 {
     return Take(0x10000000000000000)
 }
 
-// case: wide_param_error
-[Case_wide_param_error]
-global F(v : u128) i32 {
-    return 0
-}
-
-global Start() i32 {
-    return F(1)
-}
-
-// case: wide_return_error
-[Case_wide_return_error]
-global F() u128 {
-    return 1
-}
-
-global Start() i32 {
-    return 0
-}
-
 // case: wide_width_error
 [Case_wide_width_error]
 global x : u4294967296

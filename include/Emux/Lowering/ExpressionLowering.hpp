@@ -68,6 +68,33 @@ inline Type StructCarrier(std::uint32_t pointerBits)
     return Type::MakeUnsigned(pointerBits);
 }
 
+// Escalar numerico (inteiro, float ou ponto fixo) cujo tamanho excede a
+// palavra nativa. Tambem viaja por ponteiro: copia para o callee nos
+// parametros (byval) e ponteiro do chamador no retorno (sret).
+inline bool ScalarUsesPointer(const Type& type, std::uint32_t pointerBits)
+{
+    if (IsAggregateValue(type))
+    {
+        return false;
+    }
+
+    const Type repr = type.Representation();
+    if (!repr.IsValid() || repr.IsPointer() || repr.IsVoid())
+    {
+        return false;
+    }
+
+    return repr.GetByteSize() > pointerBits / 8;
+}
+
+// Decisao unica da ABI interna: agregados grandes e escalares largos partilham
+// o mesmo caminho por ponteiro (byval nos parametros, sret no retorno).
+inline bool AbiUsesPointer(const Type& type, std::uint32_t pointerBits)
+{
+    return AggregateUsesPointer(type, pointerBits) ||
+        ScalarUsesPointer(type, pointerBits);
+}
+
 // Materializa o endereco de um slot local como ponteiro para o tipo do
 // frontend. Regioes (struct/array) chegam ao IR como u8*, por isso o 'addr'
 // aponta para o primeiro byte da regiao.
@@ -79,6 +106,11 @@ void EmitRegionCopy(
     const Exir::Value& dst,
     const Exir::Value& src,
     std::uint32_t bytes);
+
+// Endereco do armazenamento de um valor ja materializado. Usado para passar
+// escalares largos por ponteiro (byval/sret): o valor fica num slot e o
+// ponteiro e o endereco desse slot, nunca uma releitura dos primeiros bytes.
+ExprResult AddressOfValue(const ExprResult& value, LoweringContext& ctx);
 
 // Converte um valor para o tipo pedido, emitindo instrucoes de cast explicitas (zext, sext, trunc, etc.).
 ExprResult Coerce(const ExprResult& value, const Type& target, LoweringContext& ctx);

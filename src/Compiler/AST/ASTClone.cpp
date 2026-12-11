@@ -310,6 +310,7 @@ std::unique_ptr<FunctionNode> CloneFunction(const FunctionNode& function)
 
     clone->ReturnType = function.ReturnType;
     clone->TemplateParams = function.TemplateParams;
+    clone->IsImplicitTemplate = function.IsImplicitTemplate;
     clone->IsTemplateInstance = function.IsTemplateInstance;
     clone->IsExported = function.IsExported;
 

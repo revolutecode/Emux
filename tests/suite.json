@@ -57,7 +57,19 @@
     {
       "name": "exec_wide",
       "path": "cases/exec_wide.ex",
-      "exit": 109,
+      "exit": 69,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_implicit",
+      "path": "cases/exec_implicit.ex",
+      "exit": 80,
+      "opt": [
+        0,
+        2
+      ],
       "targets": [
         "pe"
       ]
@@ -579,10 +591,7 @@
       "messages": [
         "Function 'Case_macro_fn_recursion::Case_macro_fn_recursion_F' not defined.",
         "Function 'Case_undefined_function::Missing' not defined.",
-        "Valor de retorno excede 64 bits; retornos largos nao sao suportados.",
-        "Argumento de 'Case_bigint_arg_error::Take' excede 64 bits; inteiros largos nao sao suportados como argumentos.",
-        "Parametro 'v' de 'Case_wide_param_error::F' nao pode ser 'u128'; inteiros com mais de 64 bits nao sao suportados em parametros.",
-        "Funcao 'Case_wide_return_error::F' nao pode retornar 'u128'; inteiros com mais de 64 bits nao sao suportados em retornos.",
+        "Impossible conversion of u72 to u8 in function call 'Case_bigint_arg_error::Take'.",
         "Unknown or invalid type 'u4294967296'.",
         "Unknown or invalid type 'q32.32'.",
         "Parametro 'v' de 'Case_float_param_error::Native' nao pode ser 'f32'; a ABI nativa nao suporta float e ponto fixo em parametros. Use um ponteiro.",

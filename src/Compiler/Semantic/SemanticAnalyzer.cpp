@@ -13,7 +13,9 @@
 #include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
+#include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
 #include <Emux/Compiler/Semantic/TypeParser.hpp>
+#include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticSupport.hpp>
 #include <Emux/Compiler/Comptime/ComptimeValue.hpp>
 #include <Emux/Utilities/BigInt.hpp>
@@ -98,6 +100,223 @@ bool IsValidLibraryName(std::string_view name)
         {
             return false;
         }
+    }
+
+    return true;
+}
+
+// Verdadeiro quando a expressao de tipo contem uma classe de largura livre
+// (i(auto), u(auto), f(auto), q(auto), b(auto)).
+bool ContainsAnyWidth(const TypeExpression& expr)
+{
+    if (expr.Kind == TypeExpressionKind::AnyWidth) return true;
+    if (expr.Left && ContainsAnyWidth(*expr.Left)) return true;
+    if (expr.Right && ContainsAnyWidth(*expr.Right)) return true;
+    return false;
+}
+
+bool TypeTextHasAnyWidth(const std::string& text)
+{
+    return ContainsAnyWidth(TypeExpressionParser::Parse(text));
+}
+
+// Uma funcao cuja assinatura usa classes de largura livre e um template
+// implicito: nao tem assinatura unica, e cada chamada infere as larguras.
+bool SignatureHasAnyWidth(const FunctionNode& function)
+{
+    if (TypeTextHasAnyWidth(function.ReturnType.Text)) return true;
+
+    for (const FunctionParameter& parameter : function.Parameters)
+    {
+        if (TypeTextHasAnyWidth(parameter.Type.Text)) return true;
+    }
+
+    return false;
+}
+
+// A classe i/u aceita qualquer inteiro (a inferencia escolhe a classe pedida
+// e a largura do argumento); f so aceita float, q ponto fixo e b blocos.
+bool WidthClassMatches(char classChar, const Type& concrete)
+{
+    const Type repr = concrete.Representation();
+
+    switch (std::tolower(static_cast<unsigned char>(classChar)))
+    {
+        case 'i':
+        case 'u': return repr.IsInteger();
+        case 'f': return repr.IsFloat();
+        case 'q': return repr.IsFixed();
+        case 'b': return repr.IsBuffer();
+        default: return false;
+    }
+}
+
+Type WidthClassType(char classChar, const Type& concrete)
+{
+    const Type repr = concrete.Representation();
+
+    switch (std::tolower(static_cast<unsigned char>(classChar)))
+    {
+        case 'i':
+            return repr.IsSigned() ? concrete : Type::MakeSigned(repr.Bits);
+        case 'u':
+            return repr.IsUnsigned() ? concrete : Type::MakeUnsigned(repr.Bits);
+        case 'f':
+            return repr.IsFloat() ? concrete : Type::MakeFloat(repr.Bits);
+        case 'q':
+            return repr.IsFixed() ? concrete : Type::MakeFixed(repr.Bits, repr.Scale);
+        case 'b':
+            return concrete;
+        default:
+            return Type::MakeInvalid();
+    }
+}
+
+// Combina duas inferencias da mesma classe (ex.: dois parametros i(auto)).
+// Numeros crescem para a maior largura; blocos so combinam se forem iguais.
+bool MergeInferredWidth(Type& existing, const Type& incoming)
+{
+    if (existing == incoming)
+    {
+        return true;
+    }
+
+    const Type left = existing.Representation();
+    const Type right = incoming.Representation();
+
+    if (left.IsInteger() && right.IsInteger())
+    {
+        if (left.IsSigned() != right.IsSigned()) return false;
+
+        existing = left.IsSigned()
+            ? Type::MakeSigned(std::max(left.Bits, right.Bits))
+            : Type::MakeUnsigned(std::max(left.Bits, right.Bits));
+        return true;
+    }
+
+    if (left.IsFloat() && right.IsFloat())
+    {
+        existing = Type::MakeFloat(std::max(left.Bits, right.Bits));
+        return true;
+    }
+
+    if (left.IsFixed() && right.IsFixed())
+    {
+        if (left.Scale != right.Scale) return false;
+
+        existing = Type::MakeFixed(std::max(left.Bits, right.Bits), left.Scale);
+        return true;
+    }
+
+    if (left.IsBuffer() && right.IsBuffer())
+    {
+        return left.GetByteSize() == right.GetByteSize();
+    }
+
+    return false;
+}
+
+// Casa um padrao de tipo com o tipo concreto de um argumento, registando as
+// larguras inferidas por classe. So os nos estruturais sao percorridos; os
+// restantes componentes sao validados depois pela semantica normal.
+bool InferAnyWidthPattern(
+    const TypeExpression& pattern,
+    const Type& concrete,
+    std::unordered_map<char, Type>& widths
+)
+{
+    switch (pattern.Kind)
+    {
+        case TypeExpressionKind::AnyWidth:
+        {
+            if (pattern.Text.empty()) return false;
+
+            const char classChar = static_cast<char>(
+                std::tolower(static_cast<unsigned char>(pattern.Text[0])));
+
+            if (!WidthClassMatches(classChar, concrete)) return false;
+
+            const Type inferred = WidthClassType(classChar, concrete);
+            if (!inferred.IsValid()) return false;
+
+            auto [it, inserted] = widths.emplace(classChar, inferred);
+            return inserted || MergeInferredWidth(it->second, inferred);
+        }
+
+        case TypeExpressionKind::Alternate:
+        {
+            if (!pattern.Left || !pattern.Right) return false;
+
+            auto leftWidths = widths;
+            if (InferAnyWidthPattern(*pattern.Left, concrete, leftWidths))
+            {
+                widths = std::move(leftWidths);
+                return true;
+            }
+
+            auto rightWidths = widths;
+            if (InferAnyWidthPattern(*pattern.Right, concrete, rightWidths))
+            {
+                widths = std::move(rightWidths);
+                return true;
+            }
+
+            return false;
+        }
+
+        case TypeExpressionKind::Pointer:
+        {
+            const Type repr = concrete.Representation();
+            if (!repr.IsPointer() || !repr.SubType) return false;
+            if (!pattern.Left) return false;
+
+            return InferAnyWidthPattern(*pattern.Left, *repr.SubType, widths);
+        }
+
+        case TypeExpressionKind::Array:
+        {
+            const Type repr = concrete.Representation();
+            if (!repr.IsArray() || !repr.SubType) return false;
+            if (pattern.ArrayCount > 0 && repr.ElementCount != pattern.ArrayCount)
+            {
+                return false;
+            }
+            if (!pattern.Left) return false;
+
+            return InferAnyWidthPattern(*pattern.Left, *repr.SubType, widths);
+        }
+
+        default:
+            return true;
+    }
+}
+
+// Todas as classes de largura usadas na assinatura precisam de uma inferencia:
+// o retorno i(auto) so tem significado se algum parametro fixar a largura.
+bool AllSignatureWidthsBound(const FunctionNode& function,
+                             const std::unordered_map<char, Type>& widths)
+{
+    std::function<bool(const TypeExpression&)> bound =
+        [&](const TypeExpression& expr) -> bool
+    {
+        if (expr.Kind == TypeExpressionKind::AnyWidth)
+        {
+            if (expr.Text.empty()) return false;
+            const char classChar = static_cast<char>(
+                std::tolower(static_cast<unsigned char>(expr.Text[0])));
+            return widths.contains(classChar);
+        }
+
+        if (expr.Left && !bound(*expr.Left)) return false;
+        if (expr.Right && !bound(*expr.Right)) return false;
+        return true;
+    };
+
+    if (!bound(TypeExpressionParser::Parse(function.ReturnType.Text))) return false;
+
+    for (const FunctionParameter& parameter : function.Parameters)
+    {
+        if (!bound(TypeExpressionParser::Parse(parameter.Type.Text))) return false;
     }
 
     return true;
@@ -761,7 +980,7 @@ void SemanticAnalyzer::AnalyzeBodies()
     {
         if (!child || child->GetType() != NodeType::Function) continue;
         auto* fn = static_cast<FunctionNode*>(child);
-        if (fn->IsTemplate() || fn->IsTemplateInstance) continue;
+        if (fn->IsTemplate() || fn->IsImplicitTemplate || fn->IsTemplateInstance) continue;
         AnalyzeFunctionBody(*fn);
     }
 }
@@ -1477,8 +1696,17 @@ void SemanticAnalyzer::DeclareFunction(
     // Um template nao tem assinatura unica: fica apenas no registo partilhado
     // e o corpo so e analisado quando uma chamada o instancia com tipos
     // concretos. Sem tipos nao ha funcao concreta para registar aqui.
-    if (function.IsTemplate())
+    // O mesmo vale para uma assinatura com classes de largura livre
+    // (i(auto), u(auto), ...): e um template implicito, inferido no call site.
+    const bool implicitTemplate =
+        !function.IsTemplate() &&
+        !function.IsTemplateInstance &&
+        SignatureHasAnyWidth(function);
+
+    if (function.IsTemplate() || implicitTemplate)
     {
+        function.IsImplicitTemplate = implicitTemplate;
+
         if (m_World)
         {
             TemplateFunctionInfo info;
@@ -1548,29 +1776,25 @@ void SemanticAnalyzer::DeclareFunction(
         }
         else if (IsWideInteger(funcRetType))
         {
-            m_Diagnostics.Add(
-                DiagnosticLevel::Error,
-                function.ReturnType.Location,
-                "Funcao '" + name + "' nao pode retornar '" +
-                funcRetType.DisplayName() +
-                "'; inteiros com mais de 64 bits nao sao suportados em retornos."
-            );
-        }
-        else if (funcRetType.IsFloat() || funcRetType.IsFixed())
-        {
-            // Valores ate 64 bits viajam em rax na ABI interna do Emux; a ABI
-            // nativa (C) usa xmm e nao e implementada.
-            if (funcRetType.Bits > 64)
+            // Internamente o valor viaja por ponteiro oculto (sret); so a ABI
+            // nativa continua a nao o suportar.
+            if (function.Attrs.Has(AttrId::DllImport))
             {
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
                     function.ReturnType.Location,
                     "Funcao '" + name + "' nao pode retornar '" +
                     funcRetType.DisplayName() +
-                    "'; float e ponto fixo com mais de 64 bits nao sao suportados em retornos."
+                    "'; a ABI nativa nao suporta inteiros com mais de 64 bits em retornos. Use um ponteiro."
                 );
             }
-            else if (function.Attrs.Has(AttrId::DllImport))
+        }
+        else if (funcRetType.IsFloat() || funcRetType.IsFixed())
+        {
+            // Valores ate 64 bits viajam em rax na ABI interna do Emux; acima
+            // disso usa-se o ponteiro oculto. A ABI nativa (C) usa xmm e nao e
+            // implementada.
+            if (function.Attrs.Has(AttrId::DllImport))
             {
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
@@ -1659,27 +1883,22 @@ void SemanticAnalyzer::DeclareFunction(
             }
             else if (IsWideInteger(parameterType))
             {
-                m_Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    param.Type.Location,
-                    "Parametro '" + pname + "' de '" + name + "' nao pode ser '" +
-                    parameterType.DisplayName() +
-                    "'; inteiros com mais de 64 bits nao sao suportados em parametros."
-                );
-            }
-            else if (parameterType.IsFloat() || parameterType.IsFixed())
-            {
-                if (parameterType.Bits > 64)
+                // Internamente o parametro viaja por ponteiro para uma copia do
+                // chamador (byval); a ABI nativa continua a nao o suportar.
+                if (function.Attrs.Has(AttrId::DllImport))
                 {
                     m_Diagnostics.Add(
                         DiagnosticLevel::Error,
                         param.Type.Location,
                         "Parametro '" + pname + "' de '" + name + "' nao pode ser '" +
                         parameterType.DisplayName() +
-                        "'; float e ponto fixo com mais de 64 bits nao sao suportados em parametros."
+                        "'; a ABI nativa nao suporta inteiros com mais de 64 bits em parametros. Use um ponteiro."
                     );
                 }
-                else if (function.Attrs.Has(AttrId::DllImport))
+            }
+            else if (parameterType.IsFloat() || parameterType.IsFixed())
+            {
+                if (function.Attrs.Has(AttrId::DllImport))
                 {
                     m_Diagnostics.Add(
                         DiagnosticLevel::Error,
@@ -2034,7 +2253,7 @@ bool SemanticAnalyzer::InstantiateTemplate(
 
     const std::string mangledName = MangledTemplateName(baseName, argumentTypes);
     FunctionSignature signature;
-    owner->InstantiateTemplateFunction(info, mangledName, substitutions, signature);
+    owner->InstantiateTemplateFunction(info, mangledName, substitutions, {}, signature);
 
     if (!signature.ReturnType.IsValid())
     {
@@ -2047,10 +2266,136 @@ bool SemanticAnalyzer::InstantiateTemplate(
     return true;
 }
 
+bool SemanticAnalyzer::InstantiateImplicitTemplate(
+    FunctionCallNode& function,
+    const TemplateFunctionInfo& info,
+    FunctionNode& generic,
+    const std::vector<Type>& argumentTypes
+)
+{
+    const std::string baseName = function.Name.Text;
+
+    if (!info.IsExported &&
+        info.OwnerModule != m_Semantic.ModuleName &&
+        !m_Semantic.FriendModules.contains(info.OwnerModule))
+    {
+        m_Diagnostics.Add(
+            DiagnosticCode::E0221_PrivateSymbolAccess,
+            DiagnosticLevel::Error,
+            function.GetLocation(),
+            "Generic function '" + baseName + "' is local to module '" +
+            info.OwnerModule + "' and is not accessible here."
+        );
+        return false;
+    }
+
+    if (argumentTypes.size() != generic.Parameters.size())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            function.GetLocation(),
+            "Generic function '" + baseName + "' expects " +
+            std::to_string(generic.Parameters.size()) +
+            " argument(s), got " + std::to_string(argumentTypes.size()) + "."
+        );
+        return false;
+    }
+
+    std::unordered_map<char, Type> widths;
+
+    for (std::size_t i = 0; i < generic.Parameters.size(); ++i)
+    {
+        if (!argumentTypes[i].IsValid())
+        {
+            // O argumento ja foi diagnosticado; sem tipo nao ha inferencia.
+            return false;
+        }
+
+        const TypeExpression pattern = TypeExpressionParser::Parse(
+            generic.Parameters[i].Type.Text);
+
+        if (!ContainsAnyWidth(pattern))
+        {
+            continue;
+        }
+
+        if (!InferAnyWidthPattern(pattern, argumentTypes[i], widths))
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Cannot infer the width of parameter '" +
+                generic.Parameters[i].Name.Text + "' of generic function '" +
+                baseName + "' from argument type '" +
+                argumentTypes[i].DisplayName() + "'."
+            );
+            return false;
+        }
+    }
+
+    if (!AllSignatureWidthsBound(generic, widths))
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            function.GetLocation(),
+            "Cannot infer all type widths of generic function '" + baseName +
+            "'; the return type or a parameter uses a class that no argument fixes."
+        );
+        return false;
+    }
+
+    // Nome canonico: classes por ordem fixa, para que chamadas equivalentes em
+    // modulos diferentes produzam o mesmo simbolo.
+    std::vector<Type> mangleTypes;
+    for (char classChar : { 'i', 'u', 'f', 'q', 'b' })
+    {
+        auto it = widths.find(classChar);
+        if (it != widths.end())
+        {
+            mangleTypes.push_back(it->second);
+        }
+    }
+
+    const std::string mangledName = MangledTemplateName(baseName, mangleTypes);
+
+    SemanticAnalyzer* owner = this;
+
+    if (info.OwnerModule != m_Semantic.ModuleName)
+    {
+        auto ownerIt = m_World->Analyzers.find(info.OwnerModule);
+
+        if (ownerIt == m_World->Analyzers.end() || !ownerIt->second)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Cannot instantiate generic function '" + baseName +
+                "': module '" + info.OwnerModule + "' is not available."
+            );
+            return false;
+        }
+
+        owner = ownerIt->second;
+    }
+
+    FunctionSignature signature;
+    owner->InstantiateTemplateFunction(info, mangledName, {}, widths, signature);
+
+    if (!signature.ReturnType.IsValid())
+    {
+        return false;
+    }
+
+    m_Semantic.Functions.insert_or_assign(mangledName, signature);
+    function.Name.Text = mangledName;
+    return true;
+}
+
 void SemanticAnalyzer::InstantiateTemplateFunction(
     const TemplateFunctionInfo& info,
     const std::string& mangledName,
     const std::unordered_map<std::string, Type>& substitutions,
+    const std::unordered_map<char, Type>& widths,
     FunctionSignature& outSignature
 )
 {
@@ -2071,15 +2416,20 @@ void SemanticAnalyzer::InstantiateTemplateFunction(
     clone->Name.Text = mangledName;
     clone->TemplateParams.clear();
     clone->IsTemplateInstance = true;
+    clone->IsImplicitTemplate = false;
     // A instancia concreta tem de estar visivel aos modulos que a referenciam,
     // mesmo quando o template generico e 'local' ao modulo dono.
     clone->IsExported = true;
 
-    // DeclareFunction resolve 'T' atraves do mapa de substituicoes ativo.
-    auto saved = m_TemplateTypeParams;
+    // DeclareFunction resolve 'T' e i(auto)/u(auto)/... atraves dos mapas de
+    // substituicoes ativos.
+    auto savedParamTypes = m_TemplateTypeParams;
+    auto savedWidths = m_ImplicitWidthParams;
     m_TemplateTypeParams = substitutions;
+    m_ImplicitWidthParams = widths;
     DeclareFunction(*clone);
-    m_TemplateTypeParams = saved;
+    m_TemplateTypeParams = savedParamTypes;
+    m_ImplicitWidthParams = savedWidths;
 
     auto inserted = m_Semantic.Functions.find(mangledName);
 
@@ -2100,19 +2450,24 @@ void SemanticAnalyzer::InstantiateTemplateFunction(
         job.Owner = this;
         job.Function = rawClone;
         job.Substitutions = substitutions;
+        job.WidthSubstitutions = widths;
         m_World->Pending.push_back(std::move(job));
     }
 }
 
 void SemanticAnalyzer::AnalyzeTemplateInstance(
     FunctionNode& instance,
-    const std::unordered_map<std::string, Type>& substitutions
+    const std::unordered_map<std::string, Type>& substitutions,
+    const std::unordered_map<char, Type>& widths
 )
 {
-    auto saved = m_TemplateTypeParams;
+    auto savedParamTypes = m_TemplateTypeParams;
+    auto savedWidths = m_ImplicitWidthParams;
     m_TemplateTypeParams = substitutions;
+    m_ImplicitWidthParams = widths;
     AnalyzeFunctionBody(instance);
-    m_TemplateTypeParams = saved;
+    m_TemplateTypeParams = savedParamTypes;
+    m_ImplicitWidthParams = savedWidths;
 }
 
 void SemanticAnalyzer::AppendInstantiatedFunction(
@@ -2159,8 +2514,9 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
 )
 {
     std::string name = function.Name.Text;
+    const bool explicitTemplateArgs = !function.TemplateArgs.empty();
 
-    if (!function.TemplateArgs.empty())
+    if (explicitTemplateArgs)
     {
         if (!InstantiateTemplate(function))
         {
@@ -2174,18 +2530,64 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
     FunctionCallSignature signature;
     signature.Location = function.GetLocation();
 
-    const auto functionIt = m_Semantic.Functions.find(name);
-    const bool functionKnown = functionIt != m_Semantic.Functions.end();
+    // Analisa todos os argumentos primeiro: a inferencia dos templates
+    // implicitos (i(auto), u(auto), ...) depende dos tipos concretos.
+    std::vector<Type> argumentTypes;
+    argumentTypes.reserve(function.Children.size());
+
+    for (auto& child : function.Children)
+    {
+        argumentTypes.push_back(
+            child ? AnalyzeExpression(*child) : Type::MakeInvalid());
+    }
+
+    const FunctionSignature* functionSignature = nullptr;
+    auto functionIt = m_Semantic.Functions.find(name);
+
+    if (functionIt != m_Semantic.Functions.end())
+    {
+        functionSignature = &functionIt->second;
+    }
+
+    if (!functionSignature && !explicitTemplateArgs && m_World)
+    {
+        auto templateIt = m_World->Templates.find(name);
+
+        if (templateIt != m_World->Templates.end())
+        {
+            TemplateFunctionInfo& info = templateIt->second;
+            FunctionNode* generic = info.Node;
+
+            if (generic && !generic->IsTemplate() && SignatureHasAnyWidth(*generic))
+            {
+                if (!InstantiateImplicitTemplate(function, info, *generic, argumentTypes))
+                {
+                    function.EvaluatedType = Type::MakeInvalid();
+                    return function.EvaluatedType;
+                }
+
+                name = function.Name.Text;
+                functionIt = m_Semantic.Functions.find(name);
+
+                if (functionIt != m_Semantic.Functions.end())
+                {
+                    functionSignature = &functionIt->second;
+                }
+            }
+        }
+    }
+
+    const bool functionKnown = functionSignature != nullptr;
 
     for (std::size_t childIndex = 0; childIndex < function.Children.size(); ++childIndex)
     {
         auto& child = function.Children[childIndex];
-        Type type = AnalyzeExpression(*child);
+        Type type = argumentTypes[childIndex];
 
         if (functionKnown && child &&
-            childIndex < functionIt->second.ParameterTypes.size())
+            childIndex < functionSignature->ParameterTypes.size())
         {
-            ResolveDecimalLiteral(*child, functionIt->second.ParameterTypes[childIndex]);
+            ResolveDecimalLiteral(*child, functionSignature->ParameterTypes[childIndex]);
             type = child->EvaluatedType;
         }
 
@@ -2202,15 +2604,15 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
             // e passe-a. Sob [[restrict]] a exigencia nominal e explicita.
             const bool aggregateArg = child && child->GetType() == NodeType::Aggregate;
             const bool structParam = functionKnown && child &&
-                childIndex < functionIt->second.ParameterTypes.size() &&
-                IsStructType(functionIt->second.ParameterTypes[childIndex]);
+                childIndex < functionSignature->ParameterTypes.size() &&
+                IsStructType(functionSignature->ParameterTypes[childIndex]);
 
             if (aggregateArg && structParam)
             {
-                const Type& paramTy = functionIt->second.ParameterTypes[childIndex];
+                const Type& paramTy = functionSignature->ParameterTypes[childIndex];
                 const bool strict =
-                    childIndex < functionIt->second.ParameterRestricted.size() &&
-                    functionIt->second.ParameterRestricted[childIndex];
+                    childIndex < functionSignature->ParameterRestricted.size() &&
+                    functionSignature->ParameterRestricted[childIndex];
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,
                     child->GetLocation(),
@@ -2245,37 +2647,16 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
             continue;
         }
 
-        if (IsWideInteger(type))
+        if ((type.IsFloat() || type.IsFixed()) && m_Semantic.Imports.contains(name))
         {
+            // A ABI nativa passa float/ponto fixo em xmm; so a ABI interna do
+            // Emux usa registadores inteiros (ou ponteiros para tipos largos).
             m_Diagnostics.Add(
                 DiagnosticLevel::Error,
                 child->GetLocation(),
-                "Argumento de '" + name +
-                "' excede 64 bits; inteiros largos nao sao suportados como argumentos."
+                "Argumento de '" + name + "' e '" + type.DisplayName() +
+                "'; a ABI nativa nao suporta float e ponto fixo como argumentos. Use um ponteiro."
             );
-        }
-        else if (type.IsFloat() || type.IsFixed())
-        {
-            if (type.Bits > 64)
-            {
-                m_Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    child->GetLocation(),
-                    "Argumento de '" + name + "' excede 64 bits; float e ponto fixo " +
-                    "largos nao sao suportados como argumentos."
-                );
-            }
-            else if (m_Semantic.Imports.contains(name))
-            {
-                // A ABI nativa passa float/ponto fixo em xmm; so a ABI interna
-                // do Emux usa registadores inteiros.
-                m_Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    child->GetLocation(),
-                    "Argumento de '" + name + "' e '" + type.DisplayName() +
-                    "'; a ABI nativa nao suporta float e ponto fixo como argumentos. Use um ponteiro."
-                );
-            }
         }
 
         signature.ParameterTypes.push_back(type);
@@ -3962,14 +4343,6 @@ Type SemanticAnalyzer::AnalyzeExpression(
                     DiagnosticLevel::Error,
                     ret.GetLocation(),
                     "Function '" + functionName + "' must return a value of type '" + returnType.DisplayName() + "'."
-                );
-            }
-            else if (IsWideInteger(valueType))
-            {
-                m_Diagnostics.Add(
-                    DiagnosticLevel::Error,
-                    ret.GetLocation(),
-                    "Valor de retorno excede 64 bits; retornos largos nao sao suportados."
                 );
             }
             else if (returnType.IsPointer() && valueType.IsBuffer() &&

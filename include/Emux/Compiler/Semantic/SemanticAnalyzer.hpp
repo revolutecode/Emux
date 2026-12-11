@@ -61,6 +61,9 @@ struct TemplateInstantiationJob
     SemanticAnalyzer* Owner = nullptr;
     FunctionNode* Function = nullptr;
     std::unordered_map<std::string, Type> Substitutions;
+    // Larguras inferidas por classe ('i', 'u', 'f', 'q', 'b') para os
+    // templates implicitos criados a partir de i(auto)/u(auto)/...
+    std::unordered_map<char, Type> WidthSubstitutions;
 };
 
 // Estado partilhado por todos os analisadores do projeto. Existe para que uma
@@ -119,7 +122,8 @@ public:
     // ativas.
     void AnalyzeTemplateInstance(
         FunctionNode& instance,
-        const std::unordered_map<std::string, Type>& substitutions
+        const std::unordered_map<std::string, Type>& substitutions,
+        const std::unordered_map<char, Type>& widths = {}
     );
 
     // SemanticAnalyzer(1): validacao estrutural por modulo, antes de qualquer
@@ -217,6 +221,15 @@ private:
         FunctionCallNode& function
     );
 
+    // Instancia um template implicito (assinatura com i(auto)/u(auto)/...)
+    // inferindo as larguras a partir dos tipos dos argumentos.
+    bool InstantiateImplicitTemplate(
+        FunctionCallNode& function,
+        const TemplateFunctionInfo& info,
+        FunctionNode& generic,
+        const std::vector<Type>& argumentTypes
+    );
+
     // Cria (uma unica vez) o clone concreto no modulo dono, regista a
     // assinatura e agenda a analise do corpo. Devolve a assinatura concreta
     // em outSignature.
@@ -224,6 +237,7 @@ private:
         const TemplateFunctionInfo& info,
         const std::string& mangledName,
         const std::unordered_map<std::string, Type>& substitutions,
+        const std::unordered_map<char, Type>& widths,
         FunctionSignature& outSignature
     );
 
@@ -299,6 +313,13 @@ private:
         const std::string& scope
     );
 
+    // Resolve uma TypeExpression diferida substituindo AnyWidth pelas
+    // larguras inferidas em m_ImplicitWidthParams.
+    std::optional<Type> ResolveTypeExpressionWithWidths(
+        const TypeExpression& expr,
+        const std::string& scope
+    );
+
 private:
     ComptimeResolver::Context MakeComptimeContext(std::string_view scopePrefix);
 
@@ -327,6 +348,10 @@ private:
     // param -> tipo concreto. Durante a analise de uma instancia fica
     // preenchido; fora dela fica vazio.
     std::unordered_map<std::string, Type> m_TemplateTypeParams;
+
+    // Larguras concretas das classes i/u/f/q/b enquanto se instancia um
+    // template implicito. Vazio fora da instanciacao.
+    std::unordered_map<char, Type> m_ImplicitWidthParams;
 
     // Estado partilhado de instanciacao (preenchido por Analyze).
     TemplateAnalysisWorld* m_World = nullptr;

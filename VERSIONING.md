@@ -125,6 +125,7 @@ Histórico:
 | 19 | Mudanca no otimizador: `ExirOptimizer` substitui o `AstOptimizer` e altera a IR emitida em `-O1+` (2026-11-29) |
 | 20 | Composicao da chave de cache: `linker:` e `generator:` passam a entrar na chave (2026-12-02) |
 | 21 | Agregados por valor de qualquer tamanho: structs acima da palavra nativa e arrays tipados usam ponteiro oculto byval/sret na ABI gerada (2026-12-08) |
+| 22 | Escalares largos (>64 bits) em parâmetros/retornos de funções internas usam ponteiro oculto byval/sret; comparação larga com sinal respeita o bit de sinal na ABI gerada (2026-12-11) |
 
 O bump de `1` para `2` foi feito precisamente porque a Exir v2 mudou a
 gramática e a semântica da IR guardada nos `.emo`; sem o bump, a cache poderia
@@ -196,6 +197,18 @@ viajar por um ponteiro oculto. Nos parâmetros o chamador passa uma cópia próp
 assinatura IR do callee devolve `void`. Um objeto em cache do formato 20 contém
 código gerado para a convenção antiga (carrier ou ponteiro decaído) e não pode
 ser ligado a chamadores do formato 21, por isso a cache é invalidada.
+
+O bump de `21` para `22` acompanha outra mudança da ABI gerada: escalares com
+mais bytes que a palavra nativa (inteiros, float e ponto fixo) deixam de ser
+recusados em parâmetros e retornos de funções internas e passam a usar o mesmo
+ponteiro oculto dos agregados grandes (*byval* nos parâmetros, *sret* no
+retorno). O chamador materializa o argumento na largura declarada antes de
+tirar o endereço e, no retorno, converte o valor para o tipo declarado antes do
+`memcpy`. Além disso, o helper de comparação larga passa a respeitar o bit de
+sinal, o que muda o código gerado para `iN < 0` e afins. Funções com parâmetros
+ou retorno largos têm agora assinatura IR diferente (parâmetro `u8*` e retorno
+`void`), pelo que um objeto do formato 21 não pode ser ligado a chamadores do
+formato 22.
 
 ## 5. Tags e releases
 
@@ -320,9 +333,10 @@ e publica os binários da tag.
 - Compilador: `0.9.0` (corte de 2026-12-03), que fecha as fases 0–5 da ideia
   9 (pipeline de link, TinyCC, AsmJit x64/x86, objetos ELF e linkers próprios
   PE/ELF).
-- Formato de objeto: `21` (agregados por valor de qualquer tamanho: structs
-  acima da palavra nativa e arrays tipados usam ponteiro oculto *byval*/*sret*
-  na ABI gerada). A gramática da Exir e o layout do `.emo` não mudaram.
+- Formato de objeto: `22` (escalares largos em parâmetros/retornos de funções
+  internas usam ponteiro oculto *byval*/*sret* e a comparação larga com sinal
+  passou a respeitar o bit de sinal). A gramática da Exir e o layout do `.emo`
+  não mudaram.
   O formato `20` tinha introduzido `linker:` e `generator:` na chave de cache.
 - Tags publicadas: `v0.2.0` até `v0.9.0`. A `v0.2.1` não tem release: o job de
   CI ficou preso no configure e não publicou artefactos. A `v0.2.2` contém o

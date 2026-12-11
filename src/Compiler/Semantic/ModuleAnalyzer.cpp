@@ -793,7 +793,8 @@ bool AnalyzeProject(
         {
             if (job.Owner && job.Function)
             {
-                job.Owner->AnalyzeTemplateInstance(*job.Function, job.Substitutions);
+                job.Owner->AnalyzeTemplateInstance(
+                    *job.Function, job.Substitutions, job.WidthSubstitutions);
             }
         }
     }
