@@ -14,6 +14,7 @@
 #include <Emux/Compiler/Semantic/ComptimeResolver.hpp>
 #include <Emux/Compiler/Semantic/SemanticSupport.hpp>
 #include <Emux/Compiler/Semantic/StructLayout.hpp>
+#include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/TypeContext.hpp>
 #include <Emux/Compiler/Semantic/TypeExpression.hpp>
 #include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
@@ -251,67 +252,88 @@ std::optional<Type> SemanticAnalyzer::ResolveAlias(
     {
         const TypeExpression expr = TypeExpressionParser::Parse(definition->second.Target);
         std::string classes;
-        if (ContainsAnyWidth(expr) && CollectAnyWidthClasses(expr, classes) &&
-            (definition->second.IsConst || expr.Kind == TypeExpressionKind::AnyWidth))
+        // Permite aliases com largura diferida (AnyWidth, Alternate com AnyWidth)
+        // a serem resolvidos no ponto de uso, desde que nao seja um alias
+        // nao-const que exija resolucao imediata.
+        if (ContainsAnyWidth(expr) && CollectAnyWidthClasses(expr, classes))
         {
-            const auto sep = key.rfind("::");
-            const std::string_view simple = sep == std::string::npos
-                ? std::string_view(key)
-                : std::string_view(key).substr(sep + 2);
-
-            bool sawNegative = false;
-            std::uint64_t maxUnsigned = 0;
-            std::int64_t minSigned = 0;
-            std::int64_t maxSigned = 0;
-            ScanDeclInitializers(
-                &m_Program, key, simple, sawNegative, maxUnsigned, minSigned, maxSigned);
-
-            char chosen = classes.front();
-            if (sawNegative && classes.find('i') != std::string::npos)
+            // Para aliases [[const]] ou AnyWidth simples, tenta inferir largura
+            // dos inicializadores. Para Alternate com AnyWidth, deixa diferido
+            // para ser resolvido no ponto de uso (ex.: T == Integer).
+            if (definition->second.IsConst || expr.Kind == TypeExpressionKind::AnyWidth)
             {
-                chosen = 'i';
-            }
-            else if (!sawNegative && classes.find('u') != std::string::npos && classes.size() > 1)
-            {
-                chosen = 'u';
-            }
+                const auto sep = key.rfind("::");
+                const std::string_view simple = sep == std::string::npos
+                    ? std::string_view(key)
+                    : std::string_view(key).substr(sep + 2);
 
-            switch (chosen)
-            {
-                case 'i':
+                bool sawNegative = false;
+                std::uint64_t maxUnsigned = 0;
+                std::int64_t minSigned = 0;
+                std::int64_t maxSigned = 0;
+                ScanDeclInitializers(
+                    &m_Program, key, simple, sawNegative, maxUnsigned, minSigned, maxSigned);
+
+                char chosen = classes.front();
+
+                if (sawNegative && classes.find('i') != std::string::npos)
                 {
-                    const std::uint32_t bits = std::max(
-                        MinBitsForSigned(minSigned), MinBitsForSigned(maxSigned));
-                    underlying = Type::MakeSigned(bits);
-                    break;
+                    chosen = 'i';
                 }
-                case 'u':
+                else if (!sawNegative && classes.find('u') != std::string::npos && classes.size() > 1)
                 {
-                    underlying = Type::MakeUnsigned(MinBitsForUnsigned(maxUnsigned));
-                    break;
+                    chosen = 'u';
                 }
-                case 'f':
-                    underlying = Type::MakeFloat(32);
-                    break;
-                case 'b':
-                    underlying = Type::MakeBuffer(1);
-                    break;
-                default:
-                    break;
+
+                switch (chosen)
+                {
+                    case 'i':
+                    {
+                        const std::uint32_t bits = std::max(
+                            MinBitsForSigned(minSigned), MinBitsForSigned(maxSigned));
+                        underlying = Type::MakeSigned(bits);
+                        break;
+                    }
+                    case 'u':
+                    {
+                        underlying = Type::MakeUnsigned(MinBitsForUnsigned(maxUnsigned));
+                        break;
+                    }
+                    case 'f':
+                        underlying = Type::MakeFloat(32);
+                        break;
+                    case 'b':
+                        underlying = Type::MakeBuffer(1);
+                        break;
+                    default:
+                        break;
+                }
+            }
+            // Se ainda nao resolveu e e um alias [[const]] ou AnyWidth simples,
+            // marca como diferido para resolucao posterior no ponto de uso.
+            // Para Alternate com AnyWidth (ex.: (i || u)(auto)), permite ficar
+            // diferido mesmo sem [[const]] - sera resolvido quando usado.
+            if ((!underlying.has_value() || !underlying->IsValid()) &&
+                (definition->second.IsConst || expr.Kind == TypeExpressionKind::AnyWidth ||
+                 expr.Kind == TypeExpressionKind::Alternate))
+            {
+                // Marca como tipo diferido valido (nao erro)
+                m_Semantic.ResolvedTypes.emplace(key, Type::MakeDeferred(definition->second.Target));
+                return std::make_optional(Type::MakeDeferred(definition->second.Target));
             }
         }
-    }
 
-    if (!underlying.has_value() || !underlying->IsValid())
-    {
-        m_Diagnostics.Add(
-            DiagnosticLevel::Error,
-            definition->second.Location,
-            "Unknown or invalid type '" + definition->second.Target +
-            "' in using '" + key + "'."
-        );
-        m_Semantic.ResolvedTypes.emplace(key, Type::MakeInvalid());
-        return std::nullopt;
+        if (!underlying.has_value() || !underlying->IsValid())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                definition->second.Location,
+                "Unknown or invalid type '" + definition->second.Target +
+                "' in using '" + key + "'."
+            );
+            m_Semantic.ResolvedTypes.emplace(key, Type::MakeInvalid());
+            return std::nullopt;
+        }
     }
 
     // O nome vive na propria identidade: o using e um tipo distinto mesmo
@@ -402,17 +424,14 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
             if (analysis->Resolution == TypeResolution::Deferred &&
                 analysis->Expression.Kind != TypeExpressionKind::Name)
             {
-                if (!m_ImplicitWidthParams.empty())
+                if (auto resolved = ResolveTypeExpressionWithWidths(
+                        analysis->Expression, scope))
                 {
-                    if (auto resolved = ResolveTypeExpressionWithWidths(
-                            analysis->Expression, scope))
-                    {
-                        return resolved;
-                    }
+                    return resolved;
                 }
 
-                return ComptimeResolver::ResolveTypeExpression(
-                    analysis->Expression, MakeComptimeContext(scope));
+                TypeAnalyzer::ResolveContext taCtx = MakeTypeResolverContext(scope);
+                return TypeAnalyzer::ResolveTypeExpression(analysis->Expression, taCtx);
             }
         }
     }
@@ -431,8 +450,8 @@ std::optional<Type> SemanticAnalyzer::ResolveType(
                 }
             }
 
-            return ComptimeResolver::ResolveTypeExpression(
-                expr, MakeComptimeContext(scope));
+            TypeAnalyzer::ResolveContext taCtx = MakeTypeResolverContext(scope);
+            return TypeAnalyzer::ResolveTypeExpression(expr, taCtx);
         }
     }
 
@@ -568,8 +587,22 @@ std::optional<Type> SemanticAnalyzer::ResolveTypeExpressionWithWidths(
         }
 
         case TypeExpressionKind::Name:
+        {
+            if (expr.Text.empty())
+            {
+                return std::nullopt;
+            }
+            return ResolveType(expr.Text, scope);
+        }
         case TypeExpressionKind::Typeof:
-            return ComptimeResolver::ResolveTypeExpression(expr, ctx);
+        {
+            ComptimeResolver::Context cctx = MakeComptimeContext(scope);
+            if (expr.Text.empty() || !cctx.EvaluateTypeof)
+            {
+                return std::nullopt;
+            }
+            return cctx.EvaluateTypeof(expr.Text);
+        }
 
         case TypeExpressionKind::Pointer:
         {
@@ -671,6 +704,34 @@ std::optional<Type> SemanticAnalyzer::ResolveTypeExpressionWithWidths(
     return std::nullopt;
 }
 
+TypeAnalyzer::ResolveContext SemanticAnalyzer::MakeTypeResolverContext(
+    std::string_view scopePrefix
+)
+{
+    TypeAnalyzer::ResolveContext ctx;
+    ctx.PointerBits = m_PointerBits;
+    const std::string scope = scopePrefix.empty() ? m_CurrentScopePrefix : std::string(scopePrefix);
+
+    ctx.ResolveName = [this, scope](std::string_view name) -> std::optional<Type>
+    {
+        const TypeExpression expr = TypeExpressionParser::Parse(name);
+        if (expr.Kind != TypeExpressionKind::Name)
+        {
+            // Para expressoes nao-nome (ponteiro, array, etc.), usa TypeAnalyzer
+            return TypeAnalyzer::ResolveTypeExpression(expr, MakeTypeResolverContext(scope));
+        }
+        return ResolveType(name, scope);
+    };
+
+    // Larguras inferidas para templates implicitos (i(auto)/u(auto)/...)
+    if (!m_ImplicitWidthParams.empty())
+    {
+        ctx.InferredWidths = &m_ImplicitWidthParams;
+    }
+
+    return ctx;
+}
+
 ComptimeResolver::Context SemanticAnalyzer::MakeComptimeContext(
     std::string_view scopePrefix
 )
@@ -684,8 +745,7 @@ ComptimeResolver::Context SemanticAnalyzer::MakeComptimeContext(
         const TypeExpression expr = TypeExpressionParser::Parse(name);
         if (expr.Kind != TypeExpressionKind::Name)
         {
-            return ComptimeResolver::ResolveTypeExpression(
-                expr, MakeComptimeContext(scope));
+            return TypeAnalyzer::ResolveTypeExpression(expr, MakeTypeResolverContext(scope));
         }
         return ResolveType(name, scope);
     };

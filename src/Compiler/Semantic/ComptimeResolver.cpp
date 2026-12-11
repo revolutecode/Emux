@@ -6,6 +6,7 @@
 #include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
+#include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
 #include <Emux/Compiler/TokenType.hpp>
 
@@ -125,147 +126,6 @@ std::optional<std::int64_t> ParseIntLiteral(std::string_view text)
     return std::nullopt;
 }
 
-bool MatchAnyWidth(const Type& concrete, char classChar)
-{
-    if (!concrete.IsValid()) return false;
-    switch (std::tolower(static_cast<unsigned char>(classChar)))
-    {
-        case 'i': return concrete.IsInteger() && concrete.IsSigned();
-        case 'u': return concrete.IsInteger() && concrete.IsUnsigned();
-        case 'f': return concrete.IsFloat();
-        case 'q': return concrete.IsFixed();
-        case 'b': return concrete.IsBuffer();
-        default: return false;
-    }
-}
-
-std::optional<std::int64_t> EvaluateIntText(
-    std::string_view text,
-    const ComptimeResolver::Context& ctx,
-    const Type* subjectType,
-    bool& usedTypeInfo
-)
-{
-    text = StripOuterParens(text);
-    if (text.empty())
-    {
-        if (subjectType && subjectType->IsValid())
-        {
-            usedTypeInfo = true;
-            return static_cast<std::int64_t>(subjectType->Bits);
-        }
-        return std::nullopt;
-    }
-
-    if (const auto lit = ParseIntLiteral(text))
-    {
-        return *lit;
-    }
-
-    // sizeof(T) -> bytes, bitsof(T) -> bits
-    for (const bool isBitsof : { false, true })
-    {
-        const std::string_view kw = isBitsof ? "bitsof" : "sizeof";
-        if (text.size() > kw.size() + 2 && text.substr(0, kw.size()) == kw)
-        {
-            std::size_t open = kw.size();
-            while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])))
-            {
-                ++open;
-            }
-            if (open < text.size() && text[open] == '(' && text.back() == ')')
-            {
-                const std::string_view inner = Trim(text.substr(open + 1, text.size() - open - 2));
-                const TypeExpression innerExpr = TypeExpressionParser::Parse(inner);
-                if (const auto resolved = ComptimeResolver::ResolveTypeExpression(innerExpr, ctx))
-                {
-                    if (resolved->IsValid())
-                    {
-                        usedTypeInfo = true;
-                        return static_cast<std::int64_t>(
-                            isBitsof ? resolved->Bits : resolved->GetByteSize());
-                    }
-                }
-            }
-        }
-    }
-
-    // Aritmetica simples (+, -, *, /)
-    for (const char op : { '+', '-' })
-    {
-        const std::size_t pos = FindTopLevel(text, [&](std::size_t i) {
-            return i > 0 && text[i] == op;
-        });
-        if (pos != npos)
-        {
-            auto l = EvaluateIntText(text.substr(0, pos), ctx, subjectType, usedTypeInfo);
-            auto r = EvaluateIntText(text.substr(pos + 1), ctx, subjectType, usedTypeInfo);
-            if (l && r) return op == '+' ? (*l + *r) : (*l - *r);
-        }
-    }
-    for (const char op : { '*', '/' })
-    {
-        const std::size_t pos = FindTopLevel(text, [&](std::size_t i) {
-            return i > 0 && text[i] == op;
-        });
-        if (pos != npos)
-        {
-            auto l = EvaluateIntText(text.substr(0, pos), ctx, subjectType, usedTypeInfo);
-            auto r = EvaluateIntText(text.substr(pos + 1), ctx, subjectType, usedTypeInfo);
-            if (l && r)
-            {
-                if (op == '*') return *l * *r;
-                if (*r != 0) return *l / *r;
-            }
-        }
-    }
-
-    // Nome de tipo (ex.: 'T' -> Bits)
-    if (ctx.ResolveName)
-    {
-        if (const auto t = ctx.ResolveName(text); t && t->IsValid())
-        {
-            usedTypeInfo = true;
-            return static_cast<std::int64_t>(t->Bits);
-        }
-    }
-
-    if (ctx.EvaluateInt)
-    {
-        if (const auto val = ctx.EvaluateInt(text))
-        {
-            return val;
-        }
-    }
-
-    return std::nullopt;
-}
-
-bool ApplyComparison(std::string_view op, std::int64_t lhs, std::int64_t rhs)
-{
-    if (op == ">") return lhs > rhs;
-    if (op == ">=") return lhs >= rhs;
-    if (op == "<") return lhs < rhs;
-    if (op == "<=") return lhs <= rhs;
-    if (op == "==") return lhs == rhs;
-    if (op == "!=") return lhs != rhs;
-    return false;
-}
-
-bool ApplyBinaryComparison(BinaryOperation op, std::int64_t lhs, std::int64_t rhs)
-{
-    switch (op)
-    {
-        case BinaryOperation::Gt: return lhs > rhs;
-        case BinaryOperation::Ge: return lhs >= rhs;
-        case BinaryOperation::Lt: return lhs < rhs;
-        case BinaryOperation::Le: return lhs <= rhs;
-        case BinaryOperation::Eq: return lhs == rhs;
-        case BinaryOperation::Ne: return lhs != rhs;
-        default: return false;
-    }
-}
-
 std::string_view StripScopePrefix(std::string_view name)
 {
     const std::size_t sep = name.rfind("::");
@@ -314,7 +174,6 @@ std::optional<TypeExpression> ExtractTypePatternFromNode(
                     {
                         return TypeExpression::MakeName(t->Name);
                     }
-                    // Tipo anonimo/primitivo: devolve um padrao com a classe ou nome.
                     return TypeExpression::MakeName(t->DisplayName());
                 }
             }
@@ -369,7 +228,12 @@ std::optional<std::int64_t> ExtractComptimeIntFromNode(
             else
             {
                 const TypeExpression expr = TypeExpressionParser::Parse(sizeOf.Type.Text);
-                resolved = ComptimeResolver::ResolveTypeExpression(expr, ctx);
+                // Usa TypeAnalyzer para resolver a expressao
+                TypeAnalyzer::ResolveContext taCtx;
+                taCtx.PointerBits = ctx.PointerBits;
+                taCtx.ResolveName = ctx.ResolveName;
+                taCtx.InferredWidths = nullptr; // ComptimeResolver nao tem larguras inferidas
+                resolved = TypeAnalyzer::ResolveTypeExpression(expr, taCtx);
             }
             if (resolved && resolved->IsValid())
             {
@@ -435,123 +299,126 @@ std::optional<std::int64_t> ExtractComptimeIntFromNode(
 
 } // namespace
 
-std::optional<Type> ComptimeResolver::ResolveTypeExpression(
-    const TypeExpression& expr,
-    const Context& ctx
+// Helpers movidos do antigo ComptimeResolver (necessarios para avaliacao
+// de condicoes e extração de valores comptime).
+
+std::optional<std::int64_t> EvaluateIntText(
+    std::string_view text,
+    const TypeAnalyzer::ResolveContext& ctx,
+    const Type* subjectType,
+    bool& usedTypeInfo
 )
 {
-    switch (expr.Kind)
+    text = StripOuterParens(text);
+    if (text.empty())
     {
-        case TypeExpressionKind::Name:
+        if (subjectType && subjectType->IsValid())
         {
-            if (expr.Text.empty() || !ctx.ResolveName)
+            usedTypeInfo = true;
+            return static_cast<std::int64_t>(subjectType->Bits);
+        }
+        return std::nullopt;
+    }
+
+    if (const auto lit = ParseIntLiteral(text))
+    {
+        return *lit;
+    }
+
+    // sizeof(T) / bitsof(T)
+    for (const bool isBitsof : { false, true })
+    {
+        const std::string_view kw = isBitsof ? "bitsof" : "sizeof";
+        if (text.size() > kw.size() + 2 && text.substr(0, kw.size()) == kw)
+        {
+            std::size_t open = kw.size();
+            while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])))
             {
-                return std::nullopt;
+                ++open;
             }
-            return ctx.ResolveName(expr.Text);
-        }
-
-        case TypeExpressionKind::AnyWidth:
-        {
-            // Uma classe de largura livre nao tem largura fixa isolada;
-            // e usada em padroes/constrangimentos (ex.: T == i(auto)).
-            return std::nullopt;
-        }
-
-        case TypeExpressionKind::Typeof:
-        {
-            if (expr.Text.empty() || !ctx.EvaluateTypeof)
+            if (open < text.size() && text[open] == '(' && text.back() == ')')
             {
-                return std::nullopt;
-            }
-            return ctx.EvaluateTypeof(expr.Text);
-        }
-
-        case TypeExpressionKind::Pointer:
-        {
-            if (!expr.Left) return std::nullopt;
-            const auto inner = ResolveTypeExpression(*expr.Left, ctx);
-            if (!inner || !inner->IsValid()) return std::nullopt;
-            return Type::MakePointer(*inner, ctx.PointerBits);
-        }
-
-        case TypeExpressionKind::Array:
-        {
-            if (!expr.Left) return std::nullopt;
-            const auto inner = ResolveTypeExpression(*expr.Left, ctx);
-            if (!inner || !inner->IsValid()) return std::nullopt;
-
-            if (expr.ArrayCount > 0)
-            {
-                return Type::MakeArray(*inner, expr.ArrayCount);
-            }
-
-            if (!expr.Text.empty())
-            {
-                bool usedType = false;
-                if (const auto count = EvaluateIntText(expr.Text, ctx, nullptr, usedType);
-                    count && *count > 0 && *count <= UINT32_MAX)
+                const std::string_view inner = Trim(text.substr(open + 1, text.size() - open - 2));
+                const TypeExpression innerExpr = TypeExpressionParser::Parse(inner);
+                if (const auto resolved = TypeAnalyzer::ResolveTypeExpression(innerExpr, ctx))
                 {
-                    return Type::MakeArray(*inner, static_cast<std::uint32_t>(*count));
+                    if (resolved->IsValid())
+                    {
+                        usedTypeInfo = true;
+                        return static_cast<std::int64_t>(
+                            isBitsof ? resolved->Bits : resolved->GetByteSize());
+                    }
                 }
             }
-            return std::nullopt;
         }
+    }
 
-        case TypeExpressionKind::Alternate:
+    // Aritmetica simples (+, -, *, /)
+    for (const char op : { '+', '-' })
+    {
+        const std::size_t pos = FindTopLevel(text, [&](std::size_t i) {
+            return i > 0 && text[i] == op;
+        });
+        if (pos != npos)
         {
-            if (!expr.Left || !expr.Right) return std::nullopt;
-            if (const auto left = ResolveTypeExpression(*expr.Left, ctx);
-                left && left->IsValid())
-            {
-                return left;
-            }
-            return ResolveTypeExpression(*expr.Right, ctx);
+            auto l = EvaluateIntText(text.substr(0, pos), ctx, subjectType, usedTypeInfo);
+            auto r = EvaluateIntText(text.substr(pos + 1), ctx, subjectType, usedTypeInfo);
+            if (l && r) return op == '+' ? (*l + *r) : (*l - *r);
         }
-
-        case TypeExpressionKind::Conditional:
+    }
+    for (const char op : { '*', '/' })
+    {
+        const std::size_t pos = FindTopLevel(text, [&](std::size_t i) {
+            return i > 0 && text[i] == op;
+        });
+        if (pos != npos)
         {
-            if (!expr.Left || !expr.Right) return std::nullopt;
-            const auto cond = EvaluateConditionText(expr.Text, ctx);
-            if (!cond.has_value()) return std::nullopt;
-            return ResolveTypeExpression(*cond ? *expr.Left : *expr.Right, ctx);
+            auto l = EvaluateIntText(text.substr(0, pos), ctx, subjectType, usedTypeInfo);
+            auto r = EvaluateIntText(text.substr(pos + 1), ctx, subjectType, usedTypeInfo);
+            if (l && r)
+            {
+                if (op == '*') return *l * *r;
+                if (*r != 0) return *l / *r;
+            }
         }
+    }
 
-        case TypeExpressionKind::Where:
+    // Nome de tipo (ex.: 'T' -> Bits)
+    if (ctx.ResolveName)
+    {
+        if (const auto t = ctx.ResolveName(text); t && t->IsValid())
         {
-            if (!expr.Left) return std::nullopt;
-            const auto base = ResolveTypeExpression(*expr.Left, ctx);
-            if (!base || !base->IsValid()) return std::nullopt;
-            const auto ok = EvaluateConditionText(expr.Text, ctx, &(*base));
-            if (ok.has_value() && *ok)
-            {
-                return base;
-            }
-            return std::nullopt;
-        }
-
-        case TypeExpressionKind::Constraint:
-        {
-            const auto ok = EvaluateConditionText(expr.Text, ctx);
-            if (!ok.has_value() || !*ok)
-            {
-                return std::nullopt;
-            }
-            // Extrai o lado esquerdo da comparacao como o tipo constrangido (ex.: T > 32 -> T).
-            for (const std::string_view op : { ">=", "<=", "==", "!=", ">", "<" })
-            {
-                if (const std::size_t pos = FindTopLevelOp(expr.Text, op); pos != npos)
-                {
-                    const TypeExpression lhsExpr = TypeExpressionParser::Parse(
-                        Trim(std::string_view(expr.Text).substr(0, pos)));
-                    return ResolveTypeExpression(lhsExpr, ctx);
-                }
-            }
-            return std::nullopt;
+            usedTypeInfo = true;
+            return static_cast<std::int64_t>(t->Bits);
         }
     }
 
     return std::nullopt;
+}
+
+bool ApplyComparison(std::string_view op, std::int64_t lhs, std::int64_t rhs)
+{
+    if (op == ">") return lhs > rhs;
+    if (op == ">=") return lhs >= rhs;
+    if (op == "<") return lhs < rhs;
+    if (op == "<=") return lhs <= rhs;
+    if (op == "==") return lhs == rhs;
+    if (op == "!=") return lhs != rhs;
+    return false;
+}
+
+bool ApplyBinaryComparison(BinaryOperation op, std::int64_t lhs, std::int64_t rhs)
+{
+    switch (op)
+    {
+        case BinaryOperation::Gt: return lhs > rhs;
+        case BinaryOperation::Ge: return lhs >= rhs;
+        case BinaryOperation::Lt: return lhs < rhs;
+        case BinaryOperation::Le: return lhs <= rhs;
+        case BinaryOperation::Eq: return lhs == rhs;
+        case BinaryOperation::Ne: return lhs != rhs;
+        default: return false;
+    }
 }
 
 bool ComptimeResolver::MatchesTypePattern(
@@ -560,30 +427,11 @@ bool ComptimeResolver::MatchesTypePattern(
     const Context& ctx
 )
 {
-    if (!concrete.IsValid()) return false;
-
-    if (pattern.Kind == TypeExpressionKind::AnyWidth)
-    {
-        return !pattern.Text.empty() && MatchAnyWidth(concrete, pattern.Text[0]);
-    }
-
-    if (pattern.Kind == TypeExpressionKind::Alternate)
-    {
-        return (pattern.Left && MatchesTypePattern(concrete, *pattern.Left, ctx)) ||
-            (pattern.Right && MatchesTypePattern(concrete, *pattern.Right, ctx));
-    }
-
-    if (pattern.Kind == TypeExpressionKind::Name && ctx.ResolveTypePattern)
-    {
-        if (const auto expanded = ctx.ResolveTypePattern(pattern.Text))
-        {
-            return MatchesTypePattern(concrete, *expanded, ctx);
-        }
-    }
-
-    const auto resolvedPattern = ResolveTypeExpression(pattern, ctx);
-    return resolvedPattern.has_value() && resolvedPattern->IsValid() &&
-        concrete == *resolvedPattern;
+    TypeAnalyzer::ResolveContext taCtx;
+    taCtx.PointerBits = ctx.PointerBits;
+    taCtx.ResolveName = ctx.ResolveName;
+    taCtx.InferredWidths = nullptr;
+    return TypeAnalyzer::MatchesTypePattern(concrete, pattern, taCtx);
 }
 
 std::optional<bool> ComptimeResolver::EvaluateConditionText(
@@ -637,6 +485,12 @@ std::optional<bool> ComptimeResolver::EvaluateConditionText(
         {
             const TypeExpression rhsExpr = TypeExpressionParser::Parse(rhsText);
             std::optional<Type> lhsType;
+
+            TypeAnalyzer::ResolveContext taCtx;
+            taCtx.PointerBits = ctx.PointerBits;
+            taCtx.ResolveName = ctx.ResolveName;
+            taCtx.InferredWidths = nullptr;
+
             if (lhsText.empty() && subjectType && subjectType->IsValid())
             {
                 lhsType = *subjectType;
@@ -644,7 +498,7 @@ std::optional<bool> ComptimeResolver::EvaluateConditionText(
             else
             {
                 const TypeExpression lhsExpr = TypeExpressionParser::Parse(lhsText);
-                lhsType = ResolveTypeExpression(lhsExpr, ctx);
+                lhsType = TypeAnalyzer::ResolveTypeExpression(lhsExpr, taCtx);
             }
 
             if (lhsType && lhsType->IsValid())
@@ -654,7 +508,7 @@ std::optional<bool> ComptimeResolver::EvaluateConditionText(
                     const bool match = MatchesTypePattern(*lhsType, rhsExpr, ctx);
                     return op == "==" ? match : !match;
                 }
-                if (const auto rhsType = ResolveTypeExpression(rhsExpr, ctx);
+                if (const auto rhsType = TypeAnalyzer::ResolveTypeExpression(rhsExpr, taCtx);
                     rhsType && rhsType->IsValid())
                 {
                     const bool match = (*lhsType == *rhsType);
@@ -663,9 +517,15 @@ std::optional<bool> ComptimeResolver::EvaluateConditionText(
             }
         }
 
+        // Comparacao de inteiros
+        TypeAnalyzer::ResolveContext taCtx;
+        taCtx.PointerBits = ctx.PointerBits;
+        taCtx.ResolveName = ctx.ResolveName;
+        taCtx.InferredWidths = nullptr;
+
         bool usedType = false;
-        const auto lhsVal = EvaluateIntText(lhsText, ctx, subjectType, usedType);
-        const auto rhsVal = EvaluateIntText(rhsText, ctx, subjectType, usedType);
+        const auto lhsVal = EvaluateIntText(lhsText, taCtx, subjectType, usedType);
+        const auto rhsVal = EvaluateIntText(rhsText, taCtx, subjectType, usedType);
         if (lhsVal && rhsVal)
         {
             return ApplyComparison(op, *lhsVal, *rhsVal);
@@ -725,14 +585,19 @@ std::optional<bool> ComptimeResolver::EvaluateConditionNode(
         const auto rhsPat = ExtractTypePatternFromNode(bin.Children[1].get(), ctx);
         if (lhsPat && rhsPat)
         {
-            if (const auto lhsType = ResolveTypeExpression(*lhsPat, ctx);
-                lhsType && lhsType->IsValid())
+            TypeAnalyzer::ResolveContext taCtx;
+            taCtx.PointerBits = ctx.PointerBits;
+            taCtx.ResolveName = ctx.ResolveName;
+            taCtx.InferredWidths = nullptr;
+
+            if (const auto lhsType = TypeAnalyzer::ResolveTypeExpression(*lhsPat,
+                taCtx); lhsType && lhsType->IsValid())
             {
                 const bool match = MatchesTypePattern(*lhsType, *rhsPat, ctx);
                 return bin.Operation == BinaryOperation::Eq ? match : !match;
             }
-            if (const auto rhsType = ResolveTypeExpression(*rhsPat, ctx);
-                rhsType && rhsType->IsValid())
+            if (const auto rhsType = TypeAnalyzer::ResolveTypeExpression(*rhsPat,
+                taCtx); rhsType && rhsType->IsValid())
             {
                 const bool match = MatchesTypePattern(*rhsType, *lhsPat, ctx);
                 return bin.Operation == BinaryOperation::Eq ? match : !match;

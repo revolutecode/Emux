@@ -711,8 +711,8 @@ void SemanticAnalyzer::AnalyzeDeclaration(
         if (expr.Kind == TypeExpressionKind::Array && expr.Left &&
             expr.ArrayCount == 0 && !expr.Text.empty())
         {
-            const auto elemType = ComptimeResolver::ResolveTypeExpression(
-                *expr.Left, MakeComptimeContext(ScopePrefixOf(name)));
+            const auto elemType = TypeAnalyzer::ResolveTypeExpression(
+                *expr.Left, MakeTypeResolverContext(ScopePrefixOf(name)));
             if (elemType && elemType->IsValid())
             {
                 if (!isLocal)
@@ -2872,7 +2872,7 @@ void SemanticAnalyzer::AnalyzeAssignment(
 
         if (!compatible)
         {
-            // Converter um bloco b para T* exige sizeof(T) <= tamanho do
+            // Converter um bloco b para T* exige bytesof(T) <= tamanho do
             // bloco; falhar aqui e erro, nao apenas um aviso.
             if (targetType.IsPointer() && exprType.IsBuffer())
             {
@@ -3164,7 +3164,7 @@ Type SemanticAnalyzer::AnalyzeIndex(
         
     }
 
-    // Num ponteiro T* o indice escala por sizeof(T) e o resultado e T.
+    // Num ponteiro T* o indice escala por bytesof(T) e o resultado e T.
     if (baseType.IsPointer())
     {
         const auto pointee = baseType.Pointee();
@@ -3736,7 +3736,7 @@ Type SemanticAnalyzer::AnalyzeCast(
         else if (target->IsPointer() && source.IsBuffer())
         {
             // O cast explicito de um bloco b para T* continua a exigir
-            // sizeof(T) <= tamanho do bloco.
+            // bytesof(T) <= tamanho do bloco.
             const std::shared_ptr<Type> pointee = target->Pointee();
             const std::uint32_t required =
                 (pointee && !pointee->IsVoid()) ? pointee->GetByteSize() : 1;
@@ -3834,7 +3834,7 @@ Type SemanticAnalyzer::AnalyzeSize(
 
         if (!operandType.IsValid())
         {
-            // Um identificador isolado e ambiguo no parser (sizeof(x)): quando
+            // Um identificador isolado e ambiguo no parser (bytesof(x)): quando
             // nao nomeia um tipo, pode nomear uma variavel local/global, um
             // parametro ou um using built-in (ex: usize). Busca por sufixo para
             // nao depender do prefixo de secao/funcao.
@@ -3862,7 +3862,7 @@ Type SemanticAnalyzer::AnalyzeSize(
                     DiagnosticLevel::Error,
                     node.GetLocation(),
                     std::string("Unknown type or variable '") + node.Type.Text +
-                    "' in " + (node.IsBitsof ? "bitsof" : "sizeof") + "."
+                    "' in " + (node.IsBitsof ? "bitsof" : "bytesof") + "."
                 );
             }
         }
@@ -3879,13 +3879,13 @@ Type SemanticAnalyzer::AnalyzeSize(
         m_Diagnostics.Add(
             DiagnosticLevel::Error,
             node.GetLocation(),
-            std::string(node.IsBitsof ? "bitsof" : "sizeof") + " cannot be applied to 'void'."
+            std::string(node.IsBitsof ? "bitsof" : "bytesof") + " cannot be applied to 'void'."
         );
         node.EvaluatedType = Type::MakeInvalid();
         return node.EvaluatedType;
     }
 
-    // sizeof/bitsof tem semantica de usize: inteiro sem sinal com a largura de
+    // bytesof/bitsof tem semantica de usize: inteiro sem sinal com a largura de
     // ponteiro do alvo. O valor e sempre uma constante de compilacao.
     node.EvaluatedType = Type::MakeUnsigned(m_PointerBits);
     node.FoldedValue = BigInt::FromUInt64(

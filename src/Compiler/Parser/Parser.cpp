@@ -1855,7 +1855,7 @@ std::unique_ptr<Node> Parser::ParsePrimary()
         return ParseCast();
     }
 
-    // 3b. sizeof(Type) / sizeof(expr) e bitsof(Type) / bitsof(expr)
+    // 3b. bytesof(Type) / bytesof(expr) e bitsof(Type) / bitsof(expr)
     if (Check(TokenType::Sizeof) || Check(TokenType::Bitsof))
     {
         return ParseSize();
@@ -2879,7 +2879,7 @@ std::unique_ptr<Node> Parser::ParseSize()
 {
     const SourceLocation location = Current().Location;
     const bool isBitsof = Current().Type == TokenType::Bitsof;
-    const std::string opName = isBitsof ? "bitsof" : "sizeof";
+    const std::string opName = isBitsof ? "bitsof" : "bytesof";
     Advance(); // Consome 'sizeof' ou 'bitsof'.
 
     if (!Consume(TokenType::LeftParen, "Expected '(' after '" + opName + "'."))

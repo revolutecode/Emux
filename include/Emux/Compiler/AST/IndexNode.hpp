@@ -9,7 +9,7 @@ namespace Emux
 
 // base[índice]: acesso por índice.
 // Num bloco b o índice é um offset de byte (resultado u8); num ponteiro T*
-// o índice escala por sizeof(T) e o resultado é T. Children[0] é a base,
+// o índice escala por bytesof(T) e o resultado é T. Children[0] é a base,
 // Children[1] o índice.
 class IndexNode final : public Node
 {

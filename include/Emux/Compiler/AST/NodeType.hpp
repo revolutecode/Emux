@@ -24,7 +24,7 @@ enum class NodeType
     // Literal agregado anonimo '{ a, b, ... }' para inicializar/atribuir structs.
     Aggregate,
     Cast,
-    // sizeof(Type) / sizeof(expr): constante inteira de compilacao.
+    // bytesof(Type) / bytesof(expr): constante inteira de compilacao.
     Size,
     Enum,
     // Declaracao de struct (tipo nominal com layout de campos).

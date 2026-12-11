@@ -35,7 +35,7 @@ inline constexpr std::array<Keyword, 19> kKeywords{{
     { "continue", TokenType::Continue },
     { "static_cast", TokenType::StaticCast },
     { "reinterpret_cast", TokenType::ReinterpretCast },
-    { "sizeof", TokenType::Sizeof },
+    { "bytesof", TokenType::Sizeof },
     { "bitsof", TokenType::Bitsof },
 }};
 

@@ -45,7 +45,7 @@ global IsIntFamily<T>(x : T) i32 {
 
 global FallbackType<T>(x : T) i32 {
     local y : T || u16 = 4
-    return sizeof(y)
+    return bytesof(y)
 }
 
 global Start() i32 {

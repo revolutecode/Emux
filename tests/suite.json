@@ -638,9 +638,9 @@
         "error"
       ],
       "messages": [
-        "sizeof cannot be applied to 'void'.",
-        "Unknown type or variable 'NoSuchType' in sizeof.",
-        "Unknown type or variable 'NoSuchVar' in sizeof."
+        "bytesof cannot be applied to 'void'.",
+        "Unknown type or variable 'NoSuchType' in bytesof.",
+        "Unknown type or variable 'NoSuchVar' in bytesof."
       ]
     },
     {

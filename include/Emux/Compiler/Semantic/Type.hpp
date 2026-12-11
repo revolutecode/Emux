@@ -22,7 +22,10 @@ enum class TypeKind
     Pointer,
     // Nome nominal (using): a representacao e a do subtipo, mas o tipo e
     // distinto de qualquer outro com a mesma forma. E a base da restricao.
-    Nominal
+    Nominal,
+    // Tipo diferido (using com largura nao inferida): sera resolvido no
+    // ponto de uso (ex.: T == Integer, typeof(expr)).
+    Deferred
 };
 
 struct Type
@@ -149,6 +152,13 @@ struct Type
     {
         Type type(TypeKind::Nominal, underlying.Bits, underlying);
         type.Name = std::move(name);
+        return type;
+    }
+
+    static Type MakeDeferred(std::string_view exprText)
+    {
+        Type type(TypeKind::Deferred, 0);
+        type.Name = std::string(exprText);
         return type;
     }
 

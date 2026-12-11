@@ -12,30 +12,32 @@
 namespace Emux
 {
 
-// Resolve expressoes de tipo diferidas (typeof, A || B, cond ? A : B,
-// T where cond, constrangimentos implicitos e i(auto)/u(auto)/...) e
-// condicoes de compilacao em statements 'if'.
+// Resolve condicoes de compilacao em statements 'if' e templates,
+// extrai valores comptime de nos AST (literais, bytesof, bitsof, typeof,
+// chamadas de variavel, operacoes binarias simples).
+// A resolucao de TypeExpressions (typeof, A || B, cond ? A : B,
+// T where cond, constrangimentos, i(auto)/u(auto)/...) e feita
+// pelo TypeAnalyzer; este so avalia condicoes e extrai valores.
 class ComptimeResolver
 {
 public:
     struct Context
     {
         std::uint32_t PointerBits = 64;
+        // Resolve um nome para o seu tipo (using, struct, enum, template).
         std::function<std::optional<Type>(std::string_view)> ResolveName;
+        // Resolve um padrao de tipo (para MatchesTypePattern).
         std::function<std::optional<TypeExpression>(std::string_view)> ResolveTypePattern;
+        // Avalia typeof(expr) -> Type.
         std::function<std::optional<Type>(std::string_view)> EvaluateTypeof;
+        // Analisa o tipo de um no AST (para typeof, bytesof, bitsof em nos).
         std::function<std::optional<Type>(const Node*)> AnalyzeNodeType;
+        // Avalia uma expressao inteira textual (para arrays com tamanho expressao).
         std::function<std::optional<std::int64_t>(std::string_view)> EvaluateInt;
     };
 
-    // Resolve uma TypeExpression diferida para um Type concreto.
-    static std::optional<Type> ResolveTypeExpression(
-        const TypeExpression& expr,
-        const Context& ctx
-    );
-
     // Verifica se um tipo concreto satisfaz um padrao (incluindo i(auto),
-    // u(auto), f(auto), q(auto), b(auto)).
+    // u(auto), f(auto), q(auto), b(auto)). Usa TypeAnalyzer::MatchesTypePattern.
     static bool MatchesTypePattern(
         const Type& concrete,
         const TypeExpression& pattern,
@@ -43,7 +45,7 @@ public:
     );
 
     // Avalia uma condicao textual de compilacao (ex.: "T > 32", "T == i32",
-    // "T == i(auto)", "sizeof(T) >= 8", "true", "!false", "A && B", "A || B").
+    // "T == i(auto)", "bytesof(T) >= 8", "true", "!false", "A && B", "A || B").
     // Devolve std::nullopt se nao for reconhecida como condicao de compilacao.
     static std::optional<bool> EvaluateConditionText(
         std::string_view text,

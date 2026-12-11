@@ -21,7 +21,9 @@
 #include <Emux/Compiler/Semantic/ComptimeResolver.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Semantic/Type.hpp>
+#include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/TypeContext.hpp>
+#include <Emux/Compiler/Semantic/TypeExpression.hpp>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -322,6 +324,7 @@ private:
 
 private:
     ComptimeResolver::Context MakeComptimeContext(std::string_view scopePrefix);
+    TypeAnalyzer::ResolveContext MakeTypeResolverContext(std::string_view scopePrefix);
 
     Program& m_Program;
     SemanticContext& m_Semantic;
