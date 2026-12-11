@@ -644,6 +644,15 @@
       ]
     },
     {
+      "name": "exec_vla",
+      "path": "cases/exec_vla.ex",
+      "exit": 65,
+      "opt": [
+        0,
+        2
+      ]
+    },
+    {
       "name": "exec_comptime_types",
       "path": "cases/exec_comptime_types.ex",
       "exit": 92,

@@ -122,6 +122,7 @@ const char* OpName(Exir::OpCode op)
     switch (op)
     {
         case Exir::OpCode::Addr: return "addr";
+        case Exir::OpCode::Alloca: return "alloca";
         case Exir::OpCode::Load: return "load";
         case Exir::OpCode::Store: return "store";
         case Exir::OpCode::Gep: return "gep";
@@ -1904,6 +1905,15 @@ void EmitInstruction(Emitter& e, const Exir::Instruction& inst, FunctionState& s
     switch (inst.Op)
     {
         case Exir::OpCode::Addr:     EmitAddr(e, inst, state); break;
+        case Exir::OpCode::Alloca:
+        {
+            LoadScalar(e, inst.Operands[0], x86::eax, state);
+            EMUX_ASM(e.Asm->add(x86::eax, 15));
+            EMUX_ASM(e.Asm->and_(x86::eax, -16));
+            EMUX_ASM(e.Asm->sub(x86::esp, x86::eax));
+            StoreScalarAt(e, x86::ptr(x86::ebp, state.Slots.Temp(inst.DstId, 8)), 4, x86::esp);
+            break;
+        }
         case Exir::OpCode::Gep:      EmitGep(e, inst, state); break;
         case Exir::OpCode::Load:     EmitLoad(e, inst, state); break;
         case Exir::OpCode::Store:    EmitStore(e, inst, state); break;

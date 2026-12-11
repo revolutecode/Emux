@@ -19,6 +19,7 @@ enum class OpCode : std::uint8_t
 {
     // Memoria e Ponteiros
     Addr,        // %dst = addr ptr, @simbolo_global ou %nome_local
+    Alloca,      // %dst = alloca ptr, %bytes (alocacao dinamica na pilha / VLA)
     Load,        // %dst = load [volatile] <T>, %ptr
     Store,       // store [volatile] <T> %val, %ptr
     // %dst = gep <T_dst> %base, %index, %pointee_bytes
@@ -237,7 +238,8 @@ struct Function
         Never   // [[inline(off)]] / [[inline(false)]]
     };
     InlineMode Inline = InlineMode::Auto;
-    bool IsNoFrame = false;       // [[noframe]]
+    bool IsNoFrame = false;       // [[frame(off)]]
+    bool HasDynamicAlloca = false; // Contem OpCode::Alloca (exige frame pointer)
 
     std::vector<Parameter> Parameters;
     std::vector<LocalSlot> Locals;

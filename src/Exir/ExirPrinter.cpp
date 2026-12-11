@@ -14,6 +14,7 @@ std::string_view OpCodeToString(OpCode op)
     switch (op)
     {
         case OpCode::Addr: return "addr";
+        case OpCode::Alloca: return "alloca";
         case OpCode::Load: return "load";
         case OpCode::Store: return "store";
         case OpCode::Gep: return "gep";

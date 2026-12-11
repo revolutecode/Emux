@@ -18,12 +18,13 @@ class Node;
 //
 // Este e o nucleo de tudo o que decide valores, larguras e dobra de constantes.
 // A semantica nao deve tomar essas decisoes: ela constroi um ComptimeValue e
-// delega aqui. O ComptimeResolver futuro parte desta base e passa a escolher
-// tambem tipos, caminhos de `||` e condicoes de template.
+// delega aqui. O ComptimeResolver parte desta base e escolhe tambem tipos,
+// caminhos de `||` e condicoes de template.
 //
-// Enquanto o resolver nao existe, FoldConstant ainda escreve o resultado na
-// AST para o lowering o reaproveitar; quando o resolver entrar, esta dobra
-// sai do frontend e passa a ser responsabilidade dele (ou do ExirOptimizer).
+// A semantica so pode *consultar* valores (EvaluateConstExpr) e refinar o tipo
+// de uma constante larga (RefineConstantType). Escrever FoldedValue na AST e
+// otimizacao: fica para o lowering, que consulta EvaluateConstExpr quando
+// precisa de materializar a constante.
 //
 // As funcoes livres mantidas abaixo (FitsLiteral, EvaluateConstExpr, etc.) sao
 // wrappers finos sobre esta classe para nao quebrar chamadas existentes;
@@ -125,6 +126,13 @@ std::optional<BigInt> EvaluateConstExpr(const Node& node);
 
 bool IsNullPointerConstant(const Node& node);
 
+// Refina o tipo de uma constante inteira larga (Bits > 64) para o tipo minimo
+// que representa o valor. E uma regra de tipagem (o literal minimo ja nasce
+// assim); nao escreve FoldedValue, por isso nao e otimizacao.
+void RefineConstantType(Node& node);
+
+// Anota FoldedValue na AST para o lowering emitir a constante sem descer aos
+// filhos. So o lowering/otimizador a deve chamar, depois da semantica.
 void FoldConstant(Node& node);
 
 } // namespace Emux

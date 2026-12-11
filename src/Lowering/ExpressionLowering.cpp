@@ -8,6 +8,7 @@
 #include "Emux/Compiler/AST/NodeType.hpp"
 #include "Emux/Compiler/AST/UnaryNode.hpp"
 #include "Emux/Compiler/AST/VariableCallNode.hpp"
+#include "Emux/Compiler/Comptime/ComptimeValue.hpp"
 #include "Emux/Utilities/BigInt.hpp"
 #include "Emux/Utilities/NumericLiteral.hpp"
 
@@ -1240,13 +1241,22 @@ ExprResult LoadStructCarrier(const Exir::Value& addr, const Type& structType, Lo
 
 ExprResult GetValue(Node& node, LoweringContext& ctx)
 {
-    // A analise ja dobrou esta expressao com precisao arbitraria (FoldConstant
-    // e os inicializadores de [[const]]). Emitir o valor dispensa descer aos
-    // filhos, preserve o sinal e aceita os bits para la de 64.
-    if (node.FoldedValue.has_value() && !node.Attrs.Has(AttrId::Volatile) &&
+    // Constantes chegam de duas formas: enums e [[const]] trazem FoldedValue
+    // preenchido pela semantica (e um facto do simbolo), as restantes
+    // expressoes constantes sao dobradas aqui, a pedido. Emitir o valor dispensa
+    // descer aos filhos, preserva o sinal e aceita os bits para la de 64.
+    if (!node.Attrs.Has(AttrId::Volatile) &&
         node.EvaluatedType.IsInteger() && !node.EvaluatedType.IsBuffer())
     {
-        return MakeNumericConstant(*node.FoldedValue, node.EvaluatedType, ctx);
+        if (node.FoldedValue.has_value())
+        {
+            return MakeNumericConstant(*node.FoldedValue, node.EvaluatedType, ctx);
+        }
+
+        if (const auto value = EvaluateConstExpr(node))
+        {
+            return MakeNumericConstant(*value, node.EvaluatedType, ctx);
+        }
     }
 
     switch (node.GetType())

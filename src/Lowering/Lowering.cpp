@@ -488,6 +488,54 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
             ? nullptr
             : node.Children[0].get();
 
+        // VLA: local a : T[n] -> aloca n * sizeof(T) bytes na pilha com Alloca
+        // e guarda o ponteiro resultante no slot local.
+        if (node.VlaCountExpr)
+        {
+            m_Context->CurrentFunction->HasDynamicAlloca = true;
+            const Type usizeTy = Type::MakeUnsigned(m_Context->pointerBits);
+            const Exir::Type exirUsize = ToExirType(usizeTy);
+            auto countRes = ExpressionLowering::Coerce(
+                ExpressionLowering::GetValue(*node.VlaCountExpr, *m_Context),
+                usizeTy, *m_Context);
+
+            Exir::Value byteCount = countRes.Val;
+            if (node.VlaElementBytes > 1)
+            {
+                const std::uint32_t mulId = m_Context->NewTempId();
+                Exir::Instruction mulInst;
+                mulInst.Op = Exir::OpCode::Mul;
+                mulInst.ResultTy = exirUsize;
+                mulInst.DstId = mulId;
+                mulInst.Operands[0] = byteCount;
+                mulInst.Operands[1] = Exir::Value::MakeConstant(node.VlaElementBytes, exirUsize);
+                m_Context->Emit(std::move(mulInst));
+                byteCount = Exir::Value::MakeTemp(mulId, exirUsize);
+            }
+
+            const Exir::Type ptrTy = ToExirType(node.EvaluatedType);
+            const std::uint32_t allocaId = m_Context->NewTempId();
+            Exir::Instruction allocaInst;
+            allocaInst.Op = Exir::OpCode::Alloca;
+            allocaInst.ResultTy = ptrTy;
+            allocaInst.DstId = allocaId;
+            allocaInst.Operands[0] = byteCount;
+            m_Context->Emit(std::move(allocaInst));
+
+            const Exir::Value dst = EmitAddress(
+                *m_Context,
+                Exir::Value::MakeLocal(slotId, ptrTy),
+                node.EvaluatedType);
+
+            Exir::Instruction storeInst;
+            storeInst.Op = Exir::OpCode::Store;
+            storeInst.ResultTy = ptrTy;
+            storeInst.Operands[0] = Exir::Value::MakeTemp(allocaId, ptrTy);
+            storeInst.Operands[1] = dst;
+            m_Context->Emit(std::move(storeInst));
+            return;
+        }
+
         // Um bloco local ou array e uma regiao dentro do slot, nao um valor: o
         // arranque zero-a a capacidade e depois copia-lhe os bytes do
         // inicializador. A frame nao nasce limpa, ao contrario da .bss.

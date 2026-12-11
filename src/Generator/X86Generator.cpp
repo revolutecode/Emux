@@ -2041,6 +2041,15 @@ void X86Generator::EmitInstruction(std::ostringstream& out, const Exir::Instruct
     switch (inst.Op)
     {
         case Exir::OpCode::Addr: EmitAddress(out, inst, slots); return;
+        case Exir::OpCode::Alloca:
+        {
+            LoadScalar(inst.Operands[0], "eax", out, slots);
+            out << "    add eax, 15\n";
+            out << "    and eax, -16\n";
+            out << "    sub esp, eax\n";
+            StoreScalarAt(Memory(ScratchAddress(inst.DstId, slots)), 4, "esp", out);
+            return;
+        }
         case Exir::OpCode::Gep: EmitGep(out, inst, slots); return;
         case Exir::OpCode::Load: EmitLoad(out, inst, slots); return;
         case Exir::OpCode::Store: EmitStore(out, inst, slots); return;

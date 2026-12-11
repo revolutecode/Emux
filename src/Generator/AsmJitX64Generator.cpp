@@ -98,6 +98,7 @@ const char* OpName(Exir::OpCode op)
     switch (op)
     {
         case Exir::OpCode::Addr: return "addr";
+        case Exir::OpCode::Alloca: return "alloca";
         case Exir::OpCode::Load: return "load";
         case Exir::OpCode::Store: return "store";
         case Exir::OpCode::Gep: return "gep";
@@ -1729,6 +1730,17 @@ void EmitInstruction(
             return;
         }
 
+        case Exir::OpCode::Alloca:
+        {
+            EmitOperand(e, inst.Operands[0], inst.Operands[0].Ty, x86::rax, slots);
+            EMUX_ASM(e.Asm->add(x86::rax, imm(15)));
+            EMUX_ASM(e.Asm->and_(x86::rax, imm(-16)));
+            EMUX_ASM(e.Asm->sub(x86::rsp, x86::rax));
+            EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(x86::rsp, 32)));
+            StoreSlot(e, slots, inst.DstId, x86::rax);
+            return;
+        }
+
         case Exir::OpCode::Gep:
         {
             EmitPointer(e, inst.Operands[0], x86::rax, slots);
@@ -2041,6 +2053,7 @@ void EmitFunction(
     // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
     // empilhados (5+): veja comentario no X64Generator.
     const bool frameless = function.IsNoFrame &&
+        !function.HasDynamicAlloca &&
         function.Parameters.size() <= 4;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 

@@ -1,6 +1,7 @@
 #include <Emux/Compiler/Comptime/ComptimeValue.hpp>
 
 #include <Emux/Compiler/AST/BinaryNode.hpp>
+#include <Emux/Compiler/AST/CastNode.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Utilities/BigInt.hpp>
@@ -562,11 +563,27 @@ std::optional<BigInt> EvaluateConstExpr(const Node& node)
             return std::nullopt;
         }
 
+        // O tipo da operacao vem dos operandos, nao do resultado: o resultado
+        // de uma constante larga pode ter sido refinado para o tipo minimo do
+        // valor, e reavaliar na largura minima mudaria a conta (ex.:
+        // '10^30 % 7' avaliado em u8 da 0 em vez de 1).
+        Type operationType = binary.EvaluatedType;
+        const Type& leftType = binary.Children[0]->EvaluatedType;
+        const Type& rightType = binary.Children[1]->EvaluatedType;
+        if (leftType.IsValid() && rightType.IsValid())
+        {
+            const Type common = leftType.GetCommonType(rightType);
+            if (common.IsValid())
+            {
+                operationType = common;
+            }
+        }
+
         return ApplyBinaryConst(
             binary.Operation,
             *left,
             *right,
-            binary.EvaluatedType
+            operationType
         );
     }
 
@@ -588,6 +605,33 @@ std::optional<BigInt> EvaluateConstExpr(const Node& node)
         return ApplyUnaryConst(unary.Operation, *value, unary.EvaluatedType);
     }
 
+    if (node.GetType() == NodeType::Cast)
+    {
+        // static_cast para inteiro e transparente no valor: converte-se
+        // truncando/estendendo a representacao alvo, como em runtime.
+        const auto& cast = static_cast<const CastNode&>(node);
+
+        if (cast.Kind != CastKind::Static || cast.Children.empty() ||
+            !cast.Children[0])
+        {
+            return std::nullopt;
+        }
+
+        const Type repr = cast.EvaluatedType.Representation();
+        if (!cast.EvaluatedType.IsInteger())
+        {
+            return std::nullopt;
+        }
+
+        const auto value = EvaluateConstExpr(*cast.Children[0]);
+        if (!value)
+        {
+            return std::nullopt;
+        }
+
+        return value->WrappedTo(repr.Bits, repr.IsSigned());
+    }
+
     return std::nullopt;
 }
 
@@ -595,6 +639,26 @@ bool IsNullPointerConstant(const Node& node)
 {
     const auto value = EvaluateConstExpr(node);
     return value.has_value() && value->IsZero();
+}
+
+void RefineConstantType(Node& node)
+{
+    if (!node.EvaluatedType.IsInteger() || node.EvaluatedType.Bits <= 64)
+    {
+        return;
+    }
+
+    const auto value = EvaluateConstExpr(node);
+    if (!value.has_value())
+    {
+        return;
+    }
+
+    const Type minimal = MinimalTypeForValue(*value);
+    if (minimal.Bits < node.EvaluatedType.Bits)
+    {
+        node.EvaluatedType = minimal;
+    }
 }
 
 void FoldConstant(Node& node)
@@ -611,15 +675,7 @@ void FoldConstant(Node& node)
     }
 
     node.FoldedValue = *value;
-
-    if (node.EvaluatedType.Bits > 64)
-    {
-        const Type minimal = MinimalTypeForValue(*value);
-        if (minimal.Bits < node.EvaluatedType.Bits)
-        {
-            node.EvaluatedType = minimal;
-        }
-    }
+    RefineConstantType(node);
 }
 
 } // namespace Emux

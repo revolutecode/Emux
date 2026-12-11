@@ -553,6 +553,7 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     // o que exige saber o rsp do chamador — nao suportado sem salvar rsp num
     // registrador. Nesses casos usamos frame pointer.
     const bool frameless = function.IsNoFrame &&
+        !function.HasDynamicAlloca &&
         function.Parameters.size() <= 4;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
@@ -658,6 +659,17 @@ void X64Generator::EmitInstruction(
             }
 
             out << "    mov qword " << mem << ", rax\n";
+            return;
+        }
+
+        case Exir::OpCode::Alloca:
+        {
+            EmitOperand(out, inst.Operands[0], inst.Operands[0].Ty, "rax", slots);
+            out << "    add rax, 15\n";
+            out << "    and rax, -16\n";
+            out << "    sub rsp, rax\n";
+            out << "    lea rax, [rsp + 32]\n";
+            out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
             return;
         }
 

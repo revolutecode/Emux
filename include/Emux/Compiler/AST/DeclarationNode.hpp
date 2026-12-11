@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Emux/Compiler/AST/Node.hpp>
+#include <Emux/Compiler/AST/NodePtr.hpp>
 #include <Emux/Compiler/Token.hpp>
+#include <cstdint>
 
 namespace Emux
 {
@@ -41,6 +43,11 @@ public:
     // declaracao privada; 'global' (ou a ausencia de prefixo num local de
     // corpo, onde isto nao se aplica) deixa-a exportada.
     bool IsExported = true;
+
+    // Para VLAs (ex.: local a : i32[n]): expressao de contagem e tamanho de
+    // cada elemento em bytes. Nulo em declaracoes de tamanho fixo.
+    NodePtr VlaCountExpr;
+    std::uint32_t VlaElementBytes = 0;
 };
 
 }

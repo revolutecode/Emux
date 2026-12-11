@@ -69,6 +69,7 @@ bool HasSideEffects(const Instruction& inst)
         case OpCode::CallPtr:
         case OpCode::Asm:
         case OpCode::Trap:
+        case OpCode::Alloca:
             return true;
         case OpCode::Load:
             return IsVolatileOp(inst);
@@ -616,7 +617,8 @@ bool IsInlineCandidate(const Function& caller, const Function& callee)
         if (b->Terminator.Op == OpCode::Switch) return false;
         for (const Instruction& inst : b->Instructions)
         {
-            if (inst.Op == OpCode::Asm || inst.Op == OpCode::Trap || inst.Op == OpCode::CallPtr) return false;
+            if (inst.Op == OpCode::Asm || inst.Op == OpCode::Trap ||
+                inst.Op == OpCode::CallPtr || inst.Op == OpCode::Alloca) return false;
             if (inst.Op == OpCode::Call && inst.Extra && inst.Extra->Text == callee.Name) return false;
         }
     }

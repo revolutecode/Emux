@@ -98,6 +98,11 @@ std::unique_ptr<Node> CloneNode(const Node& node)
             auto clone = std::make_unique<DeclarationNode>(declaration.Storage, location);
             clone->Type = declaration.Type;
             clone->IsExported = declaration.IsExported;
+            clone->VlaElementBytes = declaration.VlaElementBytes;
+            if (declaration.VlaCountExpr)
+            {
+                clone->VlaCountExpr = CloneNode(*declaration.VlaCountExpr);
+            }
             return CloneWithCommon(node, std::move(clone));
         }
 

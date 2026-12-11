@@ -317,31 +317,75 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
         Advance();
     }
 
-    // Sufixo de array: T[N] ou T[N][M]...
+    // Sufixo de array: T[N] ou T[expr] (VLA)...
     while (Check(TokenType::LeftBracket))
     {
+        const SourceLocation bracketLoc = Current().Location;
         Advance(); // Consome '['
         SkipNewLines();
 
-        auto countTok = Consume(
-            TokenType::Number,
-            "Expected array size in '[' ... ']'."
-        );
-        if (!countTok)
+        int depth = 1;
+        std::string sizeText;
+        while (!IsAtEnd() && depth > 0)
         {
+            const Token& tok = Current();
+            if (tok.Type == TokenType::LeftBracket)
+            {
+                ++depth;
+            }
+            else if (tok.Type == TokenType::RightBracket)
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    Advance();
+                    break;
+                }
+            }
+
+            if (tok.Type == TokenType::NewLine)
+            {
+                if (!sizeText.empty() && sizeText.back() != ' ') sizeText.push_back(' ');
+                Advance();
+                continue;
+            }
+
+            if (!sizeText.empty())
+            {
+                const char last = sizeText.back();
+                const char first = tok.Text.empty() ? '\0' : tok.Text.front();
+                if ((std::isalnum(static_cast<unsigned char>(last)) || last == '_') &&
+                    (std::isalnum(static_cast<unsigned char>(first)) || first == '_'))
+                {
+                    sizeText.push_back(' ');
+                }
+            }
+
+            sizeText += tok.Text;
+            Advance();
+        }
+
+        if (depth != 0)
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                bracketLoc,
+                "Expected ']' after array size."
+            );
             return std::nullopt;
         }
 
-        type.Text += '[' + countTok->get().Text + ']';
-
-        SkipNewLines();
-        if (!Consume(
-            TokenType::RightBracket,
-            "Expected ']' after array size."
-        ))
+        if (sizeText.empty())
         {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                bracketLoc,
+                "Expected array size in '[' ... ']'."
+            );
             return std::nullopt;
         }
+
+        type.Text += '[' + sizeText + ']';
     }
 
     // Alternancia de tipos A || B: decisao em tempo de compilacao (o resultado

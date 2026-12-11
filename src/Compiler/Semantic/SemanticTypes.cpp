@@ -69,14 +69,6 @@ std::uint32_t ParseAlignValue(std::string_view text)
     return value;
 }
 
-bool ContainsAnyWidth(const TypeExpression& expr)
-{
-    if (expr.Kind == TypeExpressionKind::AnyWidth) return true;
-    if (expr.Left && ContainsAnyWidth(*expr.Left)) return true;
-    if (expr.Right && ContainsAnyWidth(*expr.Right)) return true;
-    return false;
-}
-
 bool CollectAnyWidthClasses(const TypeExpression& expr, std::string& classes)
 {
     if (expr.Kind == TypeExpressionKind::AnyWidth && !expr.Text.empty())
