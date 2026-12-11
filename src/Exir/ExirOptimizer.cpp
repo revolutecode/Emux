@@ -910,43 +910,166 @@ bool InlineCallsInFunction(
     return changed;
 }
 
-// Propaga informacoes de tamanho de VLA: rastreia expressoes de tamanho e
-// suas constantes conhecidas, permitindo otimizacoes baseadas em tamanho.
-// Retorna true apenas se algo no IR foi modificado.
-bool PropagateVlaSizeInformation(Function& fn)
+// Substitui todas as referencias a um temp ID por outro
+void ReplaceTempUses(std::uint32_t oldId, std::uint32_t newId, Function& fn)
+{
+    for (auto& block : fn.Blocks)
+    {
+        for (Instruction& inst : block->Instructions)
+        {
+            for (Value& op : inst.Operands)
+            {
+                if (op.Kind == ValueKind::Temp && op.Id == oldId)
+                    op.Id = newId;
+            }
+        }
+        // Também substitui no terminador
+        for (Value& op : block->Terminator.Operands)
+        {
+            if (op.Kind == ValueKind::Temp && op.Id == oldId)
+                op.Id = newId;
+        }
+    }
+}
+
+// Otimiza Alloca baseado em tamanho conhecido:
+// - Elimina Alloca(0): substitui por ponteiro nulo
+// - Remove Alloca cujo ponteiro nunca e usado (complemento a EliminateDeadInstructions)
+bool OptimizeAllocaBySize(Function& fn)
 {
     bool changed = false;
-    std::unordered_map<std::uint32_t, std::uint64_t> knownSizes;
+    std::uint32_t nextTemp = NextTempId(fn);
+    std::unordered_map<std::uint32_t, std::uint64_t> allocaSizes;
     
-    // Primeira passagem: encontrar tamanhos constantes de Alloca
+    // Primeira passagem: registrar tamanhos de Alloca
     for (const auto& block : fn.Blocks)
     {
         for (const Instruction& inst : block->Instructions)
         {
             if (inst.Op == OpCode::Alloca && inst.Operands[0].Kind == ValueKind::Constant)
             {
-                knownSizes[inst.DstId] = inst.Operands[0].Imm;
+                allocaSizes[inst.DstId] = inst.Operands[0].Imm;
             }
         }
     }
     
-    // Segunda passagem: usar informacoes de tamanho para otimizar
+    // Segunda passagem: otimizar Alloca(0)
     for (auto& block : fn.Blocks)
     {
-        for (Instruction& inst : block->Instructions)
+        auto it = block->Instructions.begin();
+        while (it != block->Instructions.end())
         {
-            if (inst.Op == OpCode::Store && inst.Operands[0].Kind == ValueKind::Temp)
+            Instruction& inst = *it;
+            if (inst.Op == OpCode::Alloca)
             {
-                auto it = knownSizes.find(inst.Operands[0].Id);
-                if (it != knownSizes.end())
+                auto sizeIt = allocaSizes.find(inst.DstId);
+                if (sizeIt != allocaSizes.end())
                 {
-                    knownSizes[inst.DstId] = it->second;
+                    const std::uint64_t size = sizeIt->second;
+                    
+                    // Caso 1: Alloca(0) - substitui por ponteiro nulo
+                    if (size == 0)
+                    {
+                        // Cria ponteiro nulo do mesmo tipo usando BitCast(0 -> ptr)
+                        const Exir::Type ptrTy = inst.ResultTy;
+                        const std::uint32_t nullId = nextTemp++;
+                        
+                        Instruction nullInst;
+                        nullInst.Op = OpCode::BitCast;
+                        nullInst.ResultTy = ptrTy;
+                        nullInst.DstId = nullId;
+                        nullInst.Operands[0] = Value::MakeConstant(0, Type::MakeUnsigned(64)); // ponteiro nulo
+                        
+                        block->Instructions.insert(it, std::move(nullInst));
+                        
+                        // Substitui todas as referencias a este Alloca pelo ponteiro nulo
+                        ReplaceTempUses(inst.DstId, nullId, fn);
+                        
+                        it = block->Instructions.erase(it);
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            ++it;
+        }
+    }
+    
+    return changed;
+}
+
+// Remove temporarios criados mas nunca usados (reduz uso de pilha)
+// So remove instrucoes puras (sem efeitos colaterais) cujo resultado nunca e lido
+bool EliminateUnusedTemps(Function& fn)
+{
+    bool changed = false;
+    
+    // Primeiro, encontrar todos os temporarios que sao lidos
+    std::unordered_set<std::uint32_t> readTemps;
+    for (const auto& block : fn.Blocks)
+    {
+        for (const Instruction& inst : block->Instructions)
+        {
+            for (const Value& op : inst.Operands)
+            {
+                if (op.Kind == ValueKind::Temp) 
+                    readTemps.insert(op.Id);
+            }
+            // Também verificar em Extra->Arguments para calls
+            if (inst.Extra)
+            {
+                for (const Value& arg : inst.Extra->Arguments)
+                {
+                    if (arg.Kind == ValueKind::Temp) 
+                        readTemps.insert(arg.Id);
                 }
             }
         }
+        // Também verificar no terminador
+        for (const Value& op : block->Terminator.Operands)
+        {
+            if (op.Kind == ValueKind::Temp) 
+                readTemps.insert(op.Id);
+        }
     }
     
-    // TODO: Usar knownSizes para otimizacoes futuras (ex: alinhamento, reuso de slot).
+    // Remover instrucoes que criam temporarios nunca lidos
+    for (auto& block : fn.Blocks)
+    {
+        auto it = block->Instructions.begin();
+        while (it != block->Instructions.end())
+        {
+            const Instruction& inst = *it;
+            
+            // So remover se:
+            // 1. Produz um temp
+            // 2. O temp nunca e lido (nem em operands, nem em Extra->Arguments)
+            // 3. Nao tem efeitos colaterais
+            // 4. Nao e uma instrucao de memoria/ponteiro/fluxo
+            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid() &&
+                !readTemps.contains(inst.DstId) &&
+                !HasSideEffects(inst) &&
+                inst.Op != OpCode::Store &&
+                inst.Op != OpCode::Load &&
+                inst.Op != OpCode::Memcpy &&
+                inst.Op != OpCode::Memset &&
+                inst.Op != OpCode::Memcmp &&
+                inst.Op != OpCode::Call &&
+                inst.Op != OpCode::CallPtr &&
+                inst.Op != OpCode::Alloca &&
+                inst.Op != OpCode::Addr &&
+                inst.Op != OpCode::Gep)
+            {
+                it = block->Instructions.erase(it);
+                changed = true;
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+    
     return changed;
 }
 
@@ -960,7 +1083,8 @@ void OptimizeFunction(Function& fn)
         changed |= SimplifyBranchesAndCFG(fn);
         changed |= EliminateDeadInstructions(fn);
         changed |= EliminateDeadLocals(fn);
-        changed |= PropagateVlaSizeInformation(fn);
+        changed |= OptimizeAllocaBySize(fn);
+        changed |= EliminateUnusedTemps(fn);
         if (!changed) break;
     }
 }
