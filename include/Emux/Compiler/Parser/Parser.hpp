@@ -188,6 +188,12 @@ private:
     // Contador monotonico para gerar nomes mangled unicos de locais.
     std::uint32_t m_LocalCounter = 0;
 
+    // Nomes simples de todos os locais ja declarados na funcao atual, mesmo
+    // em blocos que ja fecharam. Dois blocos irmaos (if/else, dois while)
+    // podem declarar o mesmo nome; cada um precisa de uma chave unica para a
+    // semantica, senao a segunda declaracao colide com a primeira.
+    std::unordered_set<std::string> m_FunctionLocalNames;
+
     // Empilha um novo escopo lexical (inicio de corpo de funcao ou bloco {}).
     void PushLocalScope();
     // Desempilha o escopo lexical mais interno.

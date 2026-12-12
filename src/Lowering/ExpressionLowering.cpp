@@ -6,6 +6,7 @@
 #include "Emux/Compiler/AST/LiteralNode.hpp"
 #include "Emux/Compiler/AST/MemberAccessNode.hpp"
 #include "Emux/Compiler/AST/NodeType.hpp"
+#include "Emux/Compiler/AST/TernaryNode.hpp"
 #include "Emux/Compiler/AST/UnaryNode.hpp"
 #include "Emux/Compiler/AST/VariableCallNode.hpp"
 #include "Emux/Compiler/Comptime/ComptimeValue.hpp"
@@ -903,6 +904,108 @@ ExprResult LowerBinary(BinaryNode& node, LoweringContext& ctx)
     return EmitBinaryInst(op, left, right, resultType, ctx);
 }
 
+// cond ? a : b avalia apenas um dos ramos, como em C. O resultado e escrito
+// num slot da frame e relido no bloco de juncao; usar cmov/select obrigaria a
+// avaliar os dois ramos (e os seus efeitos laterais).
+ExprResult LowerTernary(TernaryNode& node, LoweringContext& ctx)
+{
+    ExprResult cond = GetValue(*node.Children[0], ctx);
+    ExprResult zero = ExprResult{
+        Exir::Value::MakeConstant(0, cond.Val.Ty), false };
+    ExprResult truth = EmitBinaryInst(
+        Exir::OpCode::CmpNe, cond, zero, Type::MakeUnsigned(1), ctx);
+
+    const Type resTy = node.EvaluatedType.IsValid()
+        ? node.EvaluatedType
+        : Type::MakeVoid();
+
+    const bool hasResult = !resTy.IsVoid();
+    std::uint32_t resSlot = 0;
+
+    if (hasResult)
+    {
+        resSlot = ctx.localCounter++;
+        Exir::LocalSlot slot;
+        slot.Id = resSlot;
+        slot.Name = "__tern_" + std::to_string(resSlot);
+        slot.Ty = ToExirType(resTy);
+        slot.ByteSize = resTy.GetByteSize();
+        ctx.CurrentFunction->Locals.push_back(std::move(slot));
+    }
+
+    Exir::BasicBlock* thenBb = ctx.CreateBlock("tern.then");
+    Exir::BasicBlock* elseBb = ctx.CreateBlock("tern.else");
+    Exir::BasicBlock* mergeBb = ctx.CreateBlock("tern.end");
+
+    Exir::Instruction cbr;
+    cbr.Op = Exir::OpCode::CBr;
+    cbr.Operands[0] = truth.Val;
+    cbr.Operands[1] = Exir::Value::MakeBlock(thenBb->Id);
+    cbr.Operands[2] = Exir::Value::MakeBlock(elseBb->Id);
+    ctx.Emit(std::move(cbr));
+
+    const auto lowerBranch = [&](Node& branch, Exir::BasicBlock* target)
+    {
+        ctx.SetInsertPoint(target);
+        ExprResult value = branch.EvaluatedType.IsVoid() && !hasResult
+            ? ExprResult{ Exir::Value::MakeNone(), false }
+            : GetValue(branch, ctx);
+
+        if (hasResult)
+        {
+            ExprResult coerced = Coerce(value, resTy, ctx);
+
+            const std::uint32_t addrId = ctx.NewTempId();
+            Exir::Instruction addrInst;
+            addrInst.Op = Exir::OpCode::Addr;
+            addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
+            addrInst.DstId = addrId;
+            addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
+            ctx.Emit(std::move(addrInst));
+
+            Exir::Instruction storeInst;
+            storeInst.Op = Exir::OpCode::Store;
+            storeInst.ResultTy = ToExirType(resTy);
+            storeInst.Operands[0] = coerced.Val;
+            storeInst.Operands[1] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
+            ctx.Emit(std::move(storeInst));
+        }
+
+        Exir::Instruction br;
+        br.Op = Exir::OpCode::Br;
+        br.Operands[0] = Exir::Value::MakeBlock(mergeBb->Id);
+        ctx.Emit(std::move(br));
+    };
+
+    lowerBranch(*node.Children[1], thenBb);
+    lowerBranch(*node.Children[2], elseBb);
+
+    ctx.SetInsertPoint(mergeBb);
+
+    if (!hasResult)
+    {
+        return ExprResult{ Exir::Value::MakeNone(), false };
+    }
+
+    const std::uint32_t loadAddr = ctx.NewTempId();
+    Exir::Instruction addrInst;
+    addrInst.Op = Exir::OpCode::Addr;
+    addrInst.ResultTy = ToExirType(Type::MakePointer(resTy, ctx.pointerBits));
+    addrInst.DstId = loadAddr;
+    addrInst.Operands[0] = Exir::Value::MakeLocal(resSlot, ToExirType(resTy));
+    ctx.Emit(std::move(addrInst));
+
+    const std::uint32_t loadId = ctx.NewTempId();
+    Exir::Instruction loadInst;
+    loadInst.Op = Exir::OpCode::Load;
+    loadInst.ResultTy = ToExirType(resTy);
+    loadInst.DstId = loadId;
+    loadInst.Operands[0] = Exir::Value::MakeTemp(loadAddr, addrInst.ResultTy);
+    ctx.Emit(std::move(loadInst));
+
+    return ExprResult{ Exir::Value::MakeTemp(loadId, ToExirType(resTy)), false };
+}
+
 ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
 {
     Node& childNode = *node.Children[0];
@@ -1412,6 +1515,9 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
 
         case NodeType::Binary:
             return LowerBinary(static_cast<BinaryNode&>(node), ctx);
+
+        case NodeType::Ternary:
+            return LowerTernary(static_cast<TernaryNode&>(node), ctx);
 
         case NodeType::Unary:
             return LowerUnary(static_cast<UnaryNode&>(node), ctx);

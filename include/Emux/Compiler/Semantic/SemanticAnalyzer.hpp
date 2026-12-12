@@ -14,6 +14,7 @@
 #include <Emux/Compiler/AST/Program.hpp>
 #include <Emux/Compiler/AST/SizeNode.hpp>
 #include <Emux/Compiler/AST/StructNode.hpp>
+#include <Emux/Compiler/AST/TernaryNode.hpp>
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
 #include <Emux/Compiler/Module.hpp>
@@ -277,6 +278,10 @@ private:
 
     Type AnalyzeBinary(
         BinaryNode& node
+    );
+
+    Type AnalyzeTernary(
+        TernaryNode& node
     );
 
     Type AnalyzeCast(

@@ -928,6 +928,13 @@ void Lowering::LowerStatements(const std::vector<NodePtr>& statements)
             case NodeType::Block:
                 LowerStatements(static_cast<const BlockNode&>(*stmt).Statements);
                 break;
+            case NodeType::Trap:
+            {
+                Exir::Instruction trapInst;
+                trapInst.Op = Exir::OpCode::Trap;
+                m_Context->Emit(std::move(trapInst));
+                break;
+            }
             default:
                 LowerExpression(*stmt);
                 break;

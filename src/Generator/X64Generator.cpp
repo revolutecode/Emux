@@ -635,6 +635,11 @@ void X64Generator::EmitInstruction(
 {
     switch (inst.Op)
     {
+        case Exir::OpCode::Trap:
+            // UD2 aborta com SIGILL/illegal instruction, como um trap explicito.
+            out << "    ud2\n";
+            return;
+
         case Exir::OpCode::Addr:
         {
             const Exir::Value& base = inst.Operands[0];

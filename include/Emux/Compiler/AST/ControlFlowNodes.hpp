@@ -85,4 +85,15 @@ public:
     }
 };
 
+// 'trap' pede ao processador para abortar de imediato (ud2 em x86). Nao
+// carrega filhos nem produz valor; o lowering emite o opcode Trap.
+class TrapNode final : public Node
+{
+public:
+    explicit TrapNode(const SourceLocation& location)
+        : Node(NodeType::Trap, location)
+    {
+    }
+};
+
 }

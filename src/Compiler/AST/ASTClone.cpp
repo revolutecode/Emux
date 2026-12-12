@@ -265,6 +265,9 @@ std::unique_ptr<Node> CloneNode(const Node& node)
         case NodeType::Continue:
             return std::make_unique<ContinueNode>(location);
 
+        case NodeType::Trap:
+            return std::make_unique<TrapNode>(location);
+
         case NodeType::Ternary:
         {
             auto clone = std::make_unique<TernaryNode>(nullptr, nullptr, nullptr, location);

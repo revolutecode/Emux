@@ -2040,6 +2040,7 @@ void X86Generator::EmitInstruction(std::ostringstream& out, const Exir::Instruct
 
     switch (inst.Op)
     {
+        case Exir::OpCode::Trap: out << "    ud2\n"; return;
         case Exir::OpCode::Addr: EmitAddress(out, inst, slots); return;
         case Exir::OpCode::Alloca:
         {

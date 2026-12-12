@@ -951,7 +951,7 @@ bool Parser::ParseDeclaration(
         // unico com #N para evitar colisao. Caso contrario mantem o nome
         // simples (sem #N), preservando as mensagens de diagnostico atuais.
         std::string localName = name->get().Text;
-        if (LocalNameExists(localName))
+        if (LocalNameExists(localName) || m_FunctionLocalNames.contains(localName))
         {
             scopedName = MangleLocalName(localName);
         }
@@ -959,6 +959,7 @@ bool Parser::ParseDeclaration(
         {
             scopedName = m_CurrentScope.Name.Text + "::" + localName;
         }
+        m_FunctionLocalNames.insert(localName);
         // Registra no escopo lexical mais interno para resolucao de referencias.
         if (!m_LocalScopeStack.empty())
         {
@@ -1619,6 +1620,7 @@ void Parser::ParseFunction(
     // Escopo lexical do corpo da funcao: locais declarados aqui sao visiveis
     // ate o fim do corpo, e blocos internos podem fazer shadowing.
     PushLocalScope();
+    m_FunctionLocalNames.clear();
 
     // Parse statements do corpo
     while (!Check(TokenType::RightBrace) && !IsAtEnd())
@@ -2232,8 +2234,10 @@ std::unique_ptr<Node> Parser::ParseExpression(int precedence)
 
     // Operador ternario: cond ? trueVal : falseVal
     // Tem precedencia menor que todos os operadores binarios e e associativo
-    // à direita.
-    if (Check(TokenType::Question))
+    // à direita. So e consumido no nivel mais baixo: dentro do operando direito
+    // de um binario (precedence > 0), 'a < b ? c : d' tem de construir o
+    // ternario com 'a < b' como condicao, nao 'a < (b ? c : d)'.
+    if (precedence == 0 && Check(TokenType::Question))
     {
         Advance(); // Consome '?'
 
@@ -3104,6 +3108,15 @@ void Parser::ParseStatement(Node& node)
             ParseReturn(node);
             return;
 
+        case TokenType::Trap:
+        {
+            const SourceLocation loc = Current().Location;
+            Advance();
+            node.Children.push_back(std::make_unique<TrapNode>(loc));
+            EndStatement();
+            return;
+        }
+
         case TokenType::Exir:
             ParseIR(node);
             return;
@@ -3323,9 +3336,20 @@ void Parser::ParseIf(Node& node)
                 elseBlock->Statements.push_back(std::move(child));
             }
         }
-        else
+        else if (Check(TokenType::LeftBrace))
         {
             ParseBlock(*elseBlock);
+        }
+        else
+        {
+            // Corpo de uma linha sem chaves: ex. 'else return 0' ou
+            // 'else x = 1'. Sem isto, o 'else' de uma linha exigia chaves.
+            Node holder(NodeType::Program, Current().Location);
+            ParseStatement(holder);
+            for (auto& child : holder.Children)
+            {
+                elseBlock->Statements.push_back(std::move(child));
+            }
         }
 
         ifNode->Else = std::move(elseBlock);

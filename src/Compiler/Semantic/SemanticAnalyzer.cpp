@@ -3671,6 +3671,118 @@ Type SemanticAnalyzer::AnalyzeBinary(
     return node.EvaluatedType;
 }
 
+Type SemanticAnalyzer::AnalyzeTernary(
+    TernaryNode& node
+)
+{
+    if (node.Children.size() < 3 || !node.Children[0] || !node.Children[1] ||
+        !node.Children[2])
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            "Malformed ternary operator; expected 'condition ? trueValue : falseValue'."
+        );
+        node.EvaluatedType = Type::MakeInvalid();
+        return node.EvaluatedType;
+    }
+
+    // A condicao obedece as mesmas regras de um 'if': inteiro ou ponteiro.
+    AnalyzeCondition(node.Children[0].get(), node.GetLocation());
+
+    Type trueType = AnalyzeExpression(*node.Children[1]);
+    Type falseType = AnalyzeExpression(*node.Children[2]);
+
+    if (!trueType.IsValid() || !falseType.IsValid())
+    {
+        node.EvaluatedType = Type::MakeInvalid();
+        return node.EvaluatedType;
+    }
+
+    // Um literal decimal sem contexto adota o tipo fixed/float do outro ramo,
+    // tal como num operador binario.
+    if (trueType.IsFixed() || trueType.IsFloat())
+    {
+        ResolveDecimalLiteral(*node.Children[2], trueType);
+        falseType = node.Children[2]->EvaluatedType;
+    }
+
+    if (falseType.IsFixed() || falseType.IsFloat())
+    {
+        ResolveDecimalLiteral(*node.Children[1], falseType);
+        trueType = node.Children[1]->EvaluatedType;
+    }
+
+    if (trueType.IsVoid() || falseType.IsVoid())
+    {
+        if (!trueType.IsVoid() || !falseType.IsVoid())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.GetLocation(),
+                "Ternary branches must both produce a value or both be void; got '" +
+                trueType.DisplayName() + "' and '" + falseType.DisplayName() + "'."
+            );
+            node.EvaluatedType = Type::MakeInvalid();
+            return node.EvaluatedType;
+        }
+
+        node.EvaluatedType = Type::MakeVoid();
+        return node.EvaluatedType;
+    }
+
+    Type result;
+
+    if (trueType.IsPointer() || falseType.IsPointer())
+    {
+        // Um literal nulo do outro lado herda o tipo do ponteiro.
+        if (trueType.IsPointer() && falseType.IsInteger() &&
+            IsNullPointerConstant(*node.Children[2]))
+        {
+            result = trueType;
+        }
+        else if (falseType.IsPointer() && trueType.IsInteger() &&
+                 IsNullPointerConstant(*node.Children[1]))
+        {
+            result = falseType;
+        }
+        else if (trueType.IsPointer() && falseType.IsPointer() &&
+                 trueType.GetByteSize() == falseType.GetByteSize())
+        {
+            result = trueType;
+        }
+        else
+        {
+            result = Type::MakeInvalid();
+        }
+    }
+    else if (trueType.IsBuffer() || falseType.IsBuffer() ||
+             trueType.IsArray() || falseType.IsArray())
+    {
+        // Blocos e arrays so combinam quando sao exatamente o mesmo tipo.
+        result = (trueType == falseType) ? trueType : Type::MakeInvalid();
+    }
+    else
+    {
+        result = trueType.GetCommonType(falseType);
+    }
+
+    if (!result.IsValid())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            "Ternary branches have incompatible types '" +
+            trueType.DisplayName() + "' and '" + falseType.DisplayName() + "'."
+        );
+        node.EvaluatedType = Type::MakeInvalid();
+        return node.EvaluatedType;
+    }
+
+    node.EvaluatedType = result;
+    return node.EvaluatedType;
+}
+
 Type SemanticAnalyzer::AnalyzeCast(
     CastNode& node
 )
@@ -3993,6 +4105,12 @@ Type SemanticAnalyzer::AnalyzeExpression(
             return AnalyzeBinary(binary);
         }
 
+        case NodeType::Ternary:
+        {
+            TernaryNode& ternary = static_cast<TernaryNode&>(node);
+            return AnalyzeTernary(ternary);
+        }
+
         case NodeType::Cast:
         {
             CastNode& cast = static_cast<CastNode&>(node);
@@ -4133,6 +4251,10 @@ Type SemanticAnalyzer::AnalyzeExpression(
             }
             return Type::MakeVoid();
         }
+
+        case NodeType::Trap:
+            // Aborta a execucao; nao produz valor.
+            return Type::MakeVoid();
 
         default:
             return Type::MakeVoid();

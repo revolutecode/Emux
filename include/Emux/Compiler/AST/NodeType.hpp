@@ -40,7 +40,9 @@ enum class NodeType
     Continue,
     IR,
     // Operador ternario: cond ? a : b
-    Ternary
+    Ternary,
+    // trap: instrucao de trap explicita (ud2 em x86).
+    Trap
 };
 
 }

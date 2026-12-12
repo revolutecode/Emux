@@ -31,6 +31,8 @@ enum class TokenType
     Sizeof,
     // bitsof(Type) / bitsof(expr): constante de compilacao (largura em bits).
     Bitsof,
+    // trap: instrucao de trap explicita (ud2 em x86).
+    Trap,
 
     // Identificadores
     Identifier,
@@ -127,6 +129,7 @@ inline bool IsKeyword(TokenType type)
         case TokenType::ReinterpretCast:
         case TokenType::Sizeof:
         case TokenType::Bitsof:
+        case TokenType::Trap:
             return true;
         default:
             return false;
