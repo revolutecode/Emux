@@ -438,6 +438,78 @@ global __emux_wnot(dst : u8*, a : u8*, n : u32) void {
     }
 }
 
+// Mascara os bits acima da largura util do tipo: o ultimo byte fica so com
+// 'bits % 8' bits e, se o tipo tem sinal, o bit de sinal propaga-se dentro
+// desse byte. Espelha o antigo EmitWideMask do backend x64.
+global __emux_wnorm(dst : u8*, bytes : u32, bits : u32, sign : u32) void {
+    local top : u32 = bits & 7
+    if (top == 0 || bytes == 0) {
+        return
+    }
+
+    local mask : u32 = (1 << top) - 1
+    local last : u32 = bytes - 1
+    dst[last] = static_cast<u8>(static_cast<u32>(dst[last]) & mask)
+
+    if (sign != 0 && (static_cast<u32>(dst[last]) & (1 << (top - 1))) != 0) {
+        dst[last] = static_cast<u8>(static_cast<u32>(dst[last]) | (0xFF ^ mask))
+    }
+}
+
+// Estende 'src' para 'dst_bytes' bytes: copia o que couber e preenche o resto
+// com zero ou com o byte de sinal (o bit mais alto do ultimo byte da origem).
+// Substitui o extend-fill inline que o backend x64 emitia nos casts largos.
+global __emux_wext(dst : u8*, dst_bytes : u32, src : u8*, src_bytes : u32, sign : u32) void {
+    if (dst_bytes == 0 || src_bytes == 0) {
+        return
+    }
+
+    local copy : u32 = src_bytes < dst_bytes ? src_bytes : dst_bytes
+    rt_copy(dst, src, copy)
+
+    if (src_bytes >= dst_bytes) {
+        return
+    }
+
+    local fill : u8 = 0
+    if (sign != 0 && (src[src_bytes - 1] & 0x80) != 0) {
+        fill = 0xFF
+    }
+
+    local i : u32 = copy
+    while (i < dst_bytes) {
+        dst[i] = fill
+        i = i + 1
+    }
+}
+
+// Contagem de shift saturada: le os 32 bits baixos e devolve 0xFFFFFFFF quando
+// qualquer byte acima do quarto e nao nulo ou quando a contagem ja excede os
+// bits do tipo. Os helpers de shift tratam qualquer contagem >= n*8 como
+// 'preenche tudo', por isso saturar e equivalente ao que o backend fazia.
+global __emux_wcount(src : u8*, bytes : u32, bits : u32) u32 {
+    local low : u32 = 0
+    local i : u32 = 0
+
+    while (i < 4 && i < bytes) {
+        low = low | (static_cast<u32>(src[i]) << (i * 8))
+        i = i + 1
+    }
+
+    while (i < bytes) {
+        if (src[i] != 0) {
+            return 0xFFFFFFFF
+        }
+        i = i + 1
+    }
+
+    if (bytes != 0 && low >= bits) {
+        return 0xFFFFFFFF
+    }
+
+    return low
+}
+
 global __emux_wshl(dst : u8*, a : u8*, count : u32, n : u32) void {
     rt_shl(dst, a, n, count)
 }
@@ -1371,6 +1443,23 @@ global __emux_f_mul(dst : u8*, a : u8*, b : u8*, spec : u64) void {
 
 global __emux_f_div(dst : u8*, a : u8*, b : u8*, spec : u64) void {
     rt_f_div(dst, a, b, spec)
+}
+
+// Negacao de float: e so inverter o bit de sinal, o resto do padrao (incluindo
+// NaN e infinitos) fica intacto. Em fN o sinal e o bit N-1, que nem sempre e o
+// bit 7 do ultimo byte (f12, f20, ...).
+global __emux_f_neg(dst : u8*, a : u8*, spec : u64) void {
+    local bytes : u32 = rt_make_fmt_bytes(spec)
+    if (bytes == 0) {
+        return
+    }
+
+    rt_copy(dst, a, bytes)
+
+    local bits : u32 = spec & 0xFFFFF
+    local top : u32 = bytes - 1
+    local sign_bit : u32 = 1 << ((bits - 1) & 7)
+    dst[top] = static_cast<u8>(static_cast<u32>(dst[top]) ^ sign_bit)
 }
 
 global __emux_f_from_int(dst : u8*, src : u8*, packed : u64, spec : u64) void {

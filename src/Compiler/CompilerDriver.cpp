@@ -13,6 +13,7 @@
 #include "Emux/Core/Version.hpp"
 #include "Emux/Exir/ExirOptimizer.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
+#include "Emux/Exir/NonNativeLowering.hpp"
 #include "Emux/Generator/AsmJitX64Generator.hpp"
 #include "Emux/Generator/AsmJitX86Generator.hpp"
 #include "Emux/Generator/CoffWriter.hpp"
@@ -1494,6 +1495,20 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!RunLowering(modules, project, jobs, diagnostics)) return false;
     // Injeta o runtime (escrito em Emux) no IR de cada modulo antes do otimizador
     if (!LoadAndInjectRuntime(modules, project, jobs, diagnostics)) return false;
+    // Reescreve as operacoes nao nativas em chamadas ao runtime injetado, para
+    // que o otimizador as veja (e possa inlinar os helpers pequenos) e o
+    // gerador so tenha de baixar operacoes nativas.
+    for (Module& module : modules)
+    {
+        // Modulos vindos da cache nao tem IR carregado: reescrever apagaria o
+        // texto guardado no objeto.
+        if (module.FromCache) continue;
+
+        RewriteNonNativeOps(module.Ir);
+        // O texto do IR e o registo do que seguiu para o gerador; sem isto o
+        // dump .pre.exir (e o .exir a -O0) mostraria o IR anterior a injecao.
+        module.IrText = Exir::Printer::ToString(module.Ir);
+    }
     if (m_Options.dumpExir) WriteDebugExirSidecar(layout.Base, modules, ".pre.exir");
     if (!RunExirOptimization(modules, project.opt)) return false;
 
