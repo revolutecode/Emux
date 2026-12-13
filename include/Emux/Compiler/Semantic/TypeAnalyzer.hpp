@@ -48,6 +48,7 @@ public:
     // no TypeContext e resolve as que nao precisam de comptime.
     // Nao emite diagnosticos; nomes desconhecidos ficam diferidos.
     static void AnalyzeAll(std::vector<Module>& modules, std::uint32_t pointerBits);
+    static void AnalyzeModule(Module& module, std::uint32_t pointerBits);
 
     // Segunda passagem: resolve as expressoes diferidas no TypeContext usando
     // informacoes ja disponiveis (apos ComptimeResolver). Deve ser chamada

@@ -2,7 +2,7 @@
 // Escrito em Emux restrito a u1..u64/i1..u64, ponteiros e buffers
 // Injetado no modulo antes do ExirOptimizer para otimizacao conjunta
 
-[NumericRuntime]
+[Runtime]
 
 // ============================================================================
 // Constantes e macros
@@ -58,7 +58,9 @@ global rt_add(dst : u8*, a : u8*, b : u8*, n : u32) u32 {
     local i : u32 = 0
     local carry : u32 = 0
     while (i < n) {
-        local sum : u32 = a[i] + b[i] + carry
+        // Casts explicitos: em Emux 'u8 + u8' fica em u8 e perderia o
+        // transporte antes de chegar ao u32 de 'sum'.
+        local sum : u32 = static_cast<u32>(a[i]) + static_cast<u32>(b[i]) + carry
         dst[i] = sum & 0xFF
         carry = sum >> 8
         i = i + 1
@@ -70,7 +72,7 @@ global rt_sub(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local i : u32 = 0
     local borrow : i32 = 0
     while (i < n) {
-        local diff : i32 = a[i] - b[i] - borrow
+        local diff : i32 = static_cast<i32>(a[i]) - static_cast<i32>(b[i]) - borrow
         dst[i] = diff & 0xFF
         borrow = diff < 0 ? 1 : 0
         i = i + 1
@@ -81,7 +83,7 @@ global rt_neg(dst : u8*, a : u8*, n : u32) void {
     local i : u32 = 0
     local carry : u32 = 1
     while (i < n) {
-        local value : u32 = ~a[i] + carry
+        local value : u32 = static_cast<u32>(~a[i]) + carry
         dst[i] = value & 0xFF
         carry = value >> 8
         i = i + 1
@@ -566,6 +568,83 @@ global rt_f_decode(a : u8*, spec : u64, sign : u32*, exponent : i64*, significan
 
     rt_bit_set(significand, precision - 1, 1)
     exponent[0] = static_cast<i64>(field) - static_cast<i64>(rt_make_fmt_bias(spec))
+    return 0
+}
+
+// Comparacao de floats (classificacao + sinal + expoente + mantissa).
+// Devolve -1, 0 ou +1; 127 quando algum operando e NaN.
+global rt_f_cmp(a : u8*, b : u8*, spec : u64) i32 {
+    local bits : u32 = spec & 0xFFFFF
+    local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
+    local precision : u32 = bits - exp_bits
+
+    local sign_a : u32 = 0
+    local sign_b : u32 = 0
+    local exp_a : i64 = 0
+    local exp_b : i64 = 0
+    local sig_a : u8[16]
+    local sig_b : u8[16]
+    rt_zero(sig_a, 16)
+    rt_zero(sig_b, 16)
+
+    local class_a : u32 = rt_f_decode(a, spec, &sign_a, &exp_a, sig_a, 16)
+    local class_b : u32 = rt_f_decode(b, spec, &sign_b, &exp_b, sig_b, 16)
+
+    // Qualquer NaN: codigo especial.
+    if (class_a == 3 || class_b == 3) {
+        return 127
+    }
+
+    // -Zero == +Zero.
+    if (class_a == 1 && class_b == 1) {
+        return 0
+    }
+
+    // Infinito negativo e o menor; infinito positivo o maior.
+    if (class_a == 2 && class_b == 2) {
+        if (sign_a == sign_b) {
+            return 0
+        }
+        return sign_a != 0 ? -1 : 1
+    }
+    if (class_a == 2) {
+        return sign_a != 0 ? -1 : 1
+    }
+    if (class_b == 2) {
+        return sign_b != 0 ? 1 : -1
+    }
+
+    // Zero vs finito: o sinal do zero decide.
+    if (class_a == 1) {
+        return sign_b != 0 ? 1 : -1
+    }
+    if (class_b == 1) {
+        return sign_a != 0 ? -1 : 1
+    }
+
+    // Ambos finitos: sinal primeiro.
+    if (sign_a != sign_b) {
+        return sign_a != 0 ? -1 : 1
+    }
+
+    // Mesmo sinal: expoente decide.
+    if (exp_a != exp_b) {
+        if (exp_a < exp_b) {
+            return sign_a != 0 ? 1 : -1
+        }
+        return sign_a != 0 ? -1 : 1
+    }
+
+    // Mesmo expoente: mantissa decide. Para negativos, maior magnitude
+    // corresponde a menor valor.
+    local i : u32 = precision / 8
+    while (i > 0) {
+        i = i - 1
+        if (sig_a[i] != sig_b[i]) {
+            local order : i32 = sig_a[i] < sig_b[i] ? -1 : 1
+            return sign_a != 0 ? -order : order
+        }
+    }
     return 0
 }
 
@@ -1312,4 +1391,10 @@ global __emux_f_from_fixed(dst : u8*, src : u8*, packed : u64, spec : u64) void 
 
 global __emux_f_to_fixed(dst : u8*, src : u8*, packed : u64, spec : u64) void {
     rt_f_to_fixed(dst, static_cast<u32>(packed & 0xFFFF), static_cast<u32>((packed >> 16) & 0xFFFF), src, spec)
+}
+
+// Comparacao IEEE 754 com a mesma convencao dos helpers nativos:
+// devolve -1/0/+1, ou 127 quando algum operando e NaN.
+global __emux_f_cmp(a : u8*, b : u8*, spec : u64) i32 {
+    return rt_f_cmp(a, b, spec)
 }

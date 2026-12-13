@@ -42,7 +42,36 @@ std::string NasmGeneratorBase::GlobalLabel(const Exir::Value& value) const
 
 void NasmGeneratorBase::AddExtern(std::string_view symbol)
 {
-    m_AutoExterns.insert(GlobalSymbol(symbol));
+    const std::string decorated = GlobalSymbol(symbol);
+    // Nao declarar 'extern' para simbolos definidos neste modulo
+    // (evita 'extern __emux_wneg' + definicao local quando runtime injetado)
+    if (!m_DefinedSymbols.contains(decorated))
+    {
+        m_AutoExterns.insert(decorated);
+    }
+}
+
+std::string NasmGeneratorBase::GetRuntimeFunctionName(std::string_view baseName) const
+{
+    if (!m_CurrentModule) return std::string(baseName);
+
+    // Procura a função no módulo atual que comece com o nome base
+    // As funções do runtime injetado têm o formato: <baseName>_<ModuleName>
+    for (const auto& func : m_CurrentModule->Functions)
+    {
+        if (func && func->Name.size() > baseName.size() + 1)
+        {
+            // Verifica se o nome começa com baseName + "_"
+            if (func->Name.compare(0, baseName.size(), baseName) == 0 &&
+                func->Name[baseName.size()] == '_')
+            {
+                return func->Name;
+            }
+        }
+    }
+
+    // Fallback: retorna o nome base (para casos onde o runtime não foi injetado)
+    return std::string(baseName);
 }
 
 namespace
@@ -75,6 +104,9 @@ void EmitBytes(std::ostringstream& out, const std::vector<std::uint8_t>& bytes)
 std::string NasmGeneratorBase::TranslateModule(const Exir::Ir& module)
 {
     m_CurrentModule = &module;
+
+    // Detecta se o runtime Emux foi injetado neste modulo
+    m_RuntimeInjected = (module.Name == "RuntimeInjected");
 
     // Aliases [[export]] indexados pelo nome IR do simbolo.
     std::map<std::string, std::vector<std::string>> aliases;
@@ -111,19 +143,20 @@ std::string NasmGeneratorBase::TranslateModule(const Exir::Ir& module)
         out << GlobalSymbol(g.Name) << ":\n";
     };
 
-    // Simbolos definidos por este modulo, para o bloco de 'global'.
-    std::set<std::string> defined;
+    // Simbolos definidos por este modulo, para o bloco de 'global' e para
+    // evitar declaracoes 'extern' duplicadas (AddExtern).
+    m_DefinedSymbols.clear();
     for (const auto& func : module.Functions)
     {
-        if (func && func->IsExported) defined.insert(GlobalSymbol(func->Name));
+        if (func) m_DefinedSymbols.insert(GlobalSymbol(func->Name));
     }
     for (const auto& g : module.Globals)
     {
-        if (!IsPrivateDataLabel(g.Name) && g.IsExported) defined.insert(GlobalSymbol(g.Name));
+        if (!IsPrivateDataLabel(g.Name)) m_DefinedSymbols.insert(GlobalSymbol(g.Name));
     }
     for (const auto& exported : module.Exports)
     {
-        defined.insert(GlobalSymbol(exported.Alias));
+        m_DefinedSymbols.insert(GlobalSymbol(exported.Alias));
     }
 
     // Simbolos que este modulo nao define: globais de outros ficheiros e
@@ -167,7 +200,12 @@ std::string NasmGeneratorBase::TranslateModule(const Exir::Ir& module)
         text << "\n";
     }
 
-    EmitArchHelpers(text);
+    // Pula EmitArchHelpers quando o runtime Emux foi injetado (as rotinas
+    // __emux_* ja estao no IR do modulo como funcoes internas).
+    if (!m_RuntimeInjected)
+    {
+        EmitArchHelpers(text);
+    }
 
     // As rotinas do runtime numerico sao descobertas durante a emissao, por
     // isso o bloco 'extern' so se fecha depois do corpo.
@@ -184,7 +222,7 @@ std::string NasmGeneratorBase::TranslateModule(const Exir::Ir& module)
     }
     out << "bits " << m_PointerBits << "\n\n";
 
-    for (const std::string& symbol : defined)
+    for (const std::string& symbol : m_DefinedSymbols)
     {
         out << "global " << symbol << "\n";
     }

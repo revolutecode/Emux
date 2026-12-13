@@ -70,6 +70,9 @@ public:
     bool RunSemantic(std::vector<Module>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
     bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<Module>& modules, BuildLayout& layout, Diagnostics& diagnostics);
     bool RunLowering(std::vector<Module>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
+    // Carrega runtime.ex do diretorio do executavel, passa pelo pipeline completo
+    // e injeta as funcoes no IR de cada modulo do usuario (antes do otimizador).
+    bool LoadAndInjectRuntime(std::vector<Module>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
     // Etapa dedicada de otimizacao sobre Exir::Ir (pos-Lowering, pre-Generator).
     bool RunExirOptimization(std::vector<Module>& modules, unsigned optLevel);
     bool RunCodegen(std::vector<Module>& modules, const Config::Project& project, const BuildLayout& layout, unsigned jobs, Diagnostics& diagnostics, std::size_t& compiledCount);

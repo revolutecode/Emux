@@ -466,7 +466,7 @@ void WalkNode(
     }
 }
 
-void AnalyzeModule(Module& module, std::uint32_t pointerBits)
+void TypeAnalyzer::AnalyzeModule(Module& module, std::uint32_t pointerBits)
 {
     module.Types = TypeContext(pointerBits);
     if (!module.Frontend.AST)

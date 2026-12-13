@@ -78,19 +78,19 @@ completa e a suite fica verde (regra 1).
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
-11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: aprovada]
+11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: em curso]
    - Em vez de manter o runtime numérico em C (`runtime/emux_rt.c`) compilado
      por `gcc`/`libtcc` ou pré-compilado por alvo (ponte atual da 0.9.0), o
-     runtime numérico passa a viver em Exir (escrito em `.ex`
+     runtime numérico passa a viver em Emux como um módulo (escrito em `.ex`
      restrito a `u1..u64`/`i1..u64`, ponteiros e buffers), sendo injetado no
      módulo antes do `ExirOptimizer`.
-   - Separação nativo vs runtime na Exir: a Exir mantém as operações tipadas
+   - Separação nativo vs runtime na Emux: a Emux mantém as operações tipadas
      (ex.: `Add`, `Mul`, `Conv`); um passo de lowering anterior ao otimizador
      verifica quais tipos são nativos no alvo (`i1..i64`, `u1..u64` e `f32`/
      `f64` IEEE-754 em hardware) e reescreve apenas os não-nativos (`f16`/
      `f80`/`f128`, `qN.S`, `dN`, `bigint`, `>64` bits) para chamadas `__emux_*`,
      injetando seletivamente só as rotinas alcançáveis.
-   - Otimização única: com o runtime em Exir antes do otimizador comum, uma só
+   - Otimização única: com o runtime em Emux antes do otimizador comum, uma só
      passagem realiza DCE (remove rotinas não usadas), propagação de
      constantes, inlining guiado por contexto semântico (ex.: função usada
      apenas uma vez ou com argumentos constantes) e dobragem, sem duplicar

@@ -186,6 +186,25 @@ struct Instruction
                Op == OpCode::Switch || Op == OpCode::Ret ||
                Op == OpCode::Unreachable;
     }
+
+    // Deep clone: copia todos os campos, incluindo Extra (se existir).
+    Instruction Clone() const
+    {
+        Instruction copy;
+        copy.Op = Op;
+        copy.ResultTy = ResultTy;
+        copy.DstId = DstId;
+        copy.Operands[0] = Operands[0];
+        copy.Operands[1] = Operands[1];
+        copy.Operands[2] = Operands[2];
+        copy.SourceLine = SourceLine;
+        copy.SourceCol = SourceCol;
+        if (Extra)
+        {
+            copy.Extra = std::make_unique<InstructionExtra>(*Extra);
+        }
+        return copy;
+    }
 };
 
 struct BasicBlock
@@ -199,6 +218,23 @@ struct BasicBlock
     // Arestas do Grafo de Controle de Fluxo (CFG)
     std::vector<BasicBlock*> Predecessors;
     std::vector<BasicBlock*> Successors;
+
+    // Deep clone: copia instrucoes e terminador. Os ponteiros CFG sao limpos
+    // e devem ser reconstruidos apos a clonagem (o otimizador faz isso).
+    std::unique_ptr<BasicBlock> Clone() const
+    {
+        auto copy = std::make_unique<BasicBlock>();
+        copy->Id = Id;
+        copy->Name = Name;
+        copy->Instructions.reserve(Instructions.size());
+        for (const auto& inst : Instructions)
+        {
+            copy->Instructions.push_back(inst.Clone());
+        }
+        copy->Terminator = Terminator.Clone();
+        // Predecessors e Successors sao limpos - serao reconstruidos
+        return copy;
+    }
 };
 
 struct LocalSlot
@@ -248,6 +284,30 @@ struct Function
     BasicBlock* GetEntryBlock() const
     {
         return Blocks.empty() ? nullptr : Blocks[0].get();
+    }
+
+    // Deep clone: copia todos os campos e clona os blocos basicos.
+    std::unique_ptr<Function> Clone() const
+    {
+        auto copy = std::make_unique<Function>();
+        copy->Name = Name;
+        copy->ReturnType = ReturnType;
+        copy->Convention = Convention;
+        copy->IsExported = IsExported;
+        copy->Inline = Inline;
+        copy->IsNoFrame = IsNoFrame;
+        copy->HasDynamicAlloca = HasDynamicAlloca;
+        copy->Parameters = Parameters;
+        copy->Locals = Locals;
+        copy->Blocks.reserve(Blocks.size());
+        for (const auto& block : Blocks)
+        {
+            if (block)
+            {
+                copy->Blocks.push_back(block->Clone());
+            }
+        }
+        return copy;
     }
 };
 

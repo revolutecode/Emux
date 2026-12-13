@@ -149,6 +149,11 @@ protected:
     // as rotinas do runtime numérico entram assim no bloco 'extern'.
     void AddExtern(std::string_view symbol);
 
+    // Busca o nome real de uma função de runtime no módulo atual.
+    // Se a função existir no módulo (injetada), retorna o nome com sufixo do módulo.
+    // Caso contrário, retorna o nome base (para compatibilidade).
+    std::string GetRuntimeFunctionName(std::string_view baseName) const;
+
     Architecture m_Arch;
     std::uint32_t m_PointerBits;
     unsigned m_OptLevel = 0;
@@ -157,6 +162,8 @@ protected:
 
 private:
     std::set<std::string> m_AutoExterns;
+    std::set<std::string> m_DefinedSymbols; // Simbolos definidos neste modulo
+    bool m_RuntimeInjected = false;         // Flag: runtime Emux injetado
 };
 
 } // namespace Emux

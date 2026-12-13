@@ -110,6 +110,20 @@ add_custom_target(emux-std ALL
 )
 add_dependencies(emux-std emux)
 
+# O runtime numerico Emux acompanha o executavel, tal como a STD: o driver
+# procura <dir do emux.exe>/runtime/runtime.ex antes de cair no diretorio
+# atual. Copiar so o runtime.ex evita distribuir o emux_rt.c antigo.
+add_custom_target(emux-runtime ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:emux>/runtime"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/runtime.ex"
+        "$<TARGET_FILE_DIR:emux>/runtime/runtime.ex"
+    COMMENT "Copying numeric runtime next to emux.exe"
+    VERBATIM
+)
+add_dependencies(emux-runtime emux)
+
 # O linker TinyCC procura os headers, import libs (.def) e o stub alloca.S em
 # <dir do emux.exe>/libs/tcc, o mesmo modelo de distribuicao da std/.
 if(WIN32)

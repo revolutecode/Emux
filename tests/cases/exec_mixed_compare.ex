@@ -1,5 +1,8 @@
 // case: mixed_compare
 // Comparacoes mistas completas: null pointer, wide signed/unsigned, float, fixed.
+// Total esperado: 14. O 15 historico vinha de um bug de ABI no runtime C, que
+// lia o 'spec' de __emux_f_cmp de um registo errado e tratava qualquer
+// comparacao float como igual.
 
 [Main]
 

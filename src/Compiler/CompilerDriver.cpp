@@ -20,7 +20,6 @@
 #include "Emux/Generator/IGenerator.hpp"
 #include "Emux/Generator/NasmToolchain.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
-#include "Emux/Generator/NumericRuntime.hpp"
 #include "Emux/Generator/X64Generator.hpp"
 #include "Emux/Generator/X86Generator.hpp"
 #include "Emux/Linker/Linker.hpp"
@@ -770,7 +769,6 @@ std::string ComputeLinkKey(
     hasher.AddDelimited(layout.ExePath.string());
     for (const std::string& lib : libraries) hasher.AddDelimited(lib);
     for (const Module& mod : modules) hasher.AddDelimited(mod.CacheKey);
-    if (project.arch == Architecture::X86_64) hasher.AddDelimited("rt:" + NumericRuntimeKey());
     return hasher.Hex();
 }
 
@@ -860,21 +858,8 @@ bool CollectLinkObjects(
         }
         objects.push_back(entryObj);
 
-        // O linker TinyCC compila o runtime em memoria; so o gcc precisa do
-        // objeto COFF preparado aqui.
-        if (project.arch == Architecture::X86_64 && project.linker == LinkerKind::Gcc)
-        {
-            const fs::path rtDir = runtimeCacheDir.empty() ? (layout.CacheRoot / "runtime") : runtimeCacheDir;
-            const fs::path rtLog = layout.LinkDir / "runtime.log";
-            fs::path rtObj;
-            if (!PrepareNumericRuntime(rtDir, rtObj, rtLog))
-            {
-                diagnostics.Add(DiagnosticCode::E0405_LinkFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not compile the numeric runtime with gcc.");
-                PrintToolLog(rtLog);
-                return false;
-            }
-            objects.push_back(rtObj);
-        }
+        // Runtime numerico agora e injetado como IR Emux (runtime.ex) antes do
+        // otimizador. Nao ha necessidade de compilar/linkar emux_rt.c.
 
     } // !isStatic
 
@@ -1103,6 +1088,245 @@ bool CompilerDriver::RunLowering(
     return Lowering::LowerAll(modules, PointerBits(project.arch), jobs, diagnostics);
 }
 
+// Carrega runtime.ex do diretorio do executavel, passa pelo pipeline completo
+// e injeta as funcoes no IR de cada modulo do usuario (antes do otimizador).
+bool CompilerDriver::LoadAndInjectRuntime(
+    std::vector<Module>& modules,
+    const Config::Project& project,
+    unsigned jobs,
+    Diagnostics& diagnostics
+)
+{
+    // Localiza runtime/ex/runtime.ex relativo ao executavel
+    fs::path rtPath = m_Options.executablePath.parent_path() / "runtime" / "runtime.ex";
+    if (!fs::exists(rtPath))
+    {
+        // Fallback: tenta no diretorio de trabalho
+        rtPath = fs::current_path() / "runtime" / "runtime.ex";
+    }
+    if (!fs::exists(rtPath))
+    {
+        diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
+            "Runtime file not found at: " + rtPath.string());
+        return false;
+    }
+
+    // Cria um modulo temporario para o runtime
+    Module rtModule;
+    rtModule.Path = rtPath;
+    rtModule.Key = "runtime:internal";
+    rtModule.Name = "Runtime";
+    rtModule.Id = "runtime";
+
+    // 1. Frontend: lexico -> preprocessador -> parser
+    try
+    {
+        SourceFile file = FileReader::Read(rtModule.Path);
+        rtModule.SourceHash = Hash::Hex(file.GetContent());
+
+        const std::string sourceKey = file.GetName();
+        rtModule.Frontend.Sources[sourceKey] = std::move(file);
+
+        Lexer lexer(rtModule.Frontend, rtModule.Frontend.Sources[sourceKey]);
+        lexer.Tokenize();
+
+        if (rtModule.Frontend.Diagnostics.HasErrors())
+        {
+            diagnostics.Append(rtModule.Frontend.Diagnostics);
+            return false;
+        }
+
+        Preprocessor preprocessor(rtModule.Frontend);
+        preprocessor.Process();
+
+        if (rtModule.Frontend.Diagnostics.HasErrors())
+        {
+            diagnostics.Append(rtModule.Frontend.Diagnostics);
+            return false;
+        }
+
+        Parser parser(rtModule.Frontend);
+        parser.Parse();
+
+        if (rtModule.Frontend.Diagnostics.HasErrors())
+        {
+            diagnostics.Append(rtModule.Frontend.Diagnostics);
+            return false;
+        }
+    }
+    catch (const std::exception& e)
+    {
+        diagnostics.Add(DiagnosticLevel::Fatal, SourceLocation{}, "Runtime frontend error: " + std::string(e.what()));
+        return false;
+    }
+
+    // 2. TypeAnalyzer
+    TypeAnalyzer::AnalyzeModule(rtModule, PointerBits(project.arch));
+
+    // 3. SemanticAnalyzer - estrutura + completa (runtime e autossuficiente, sem templates)
+    {
+        SemanticAnalyzer analyzer(*rtModule.Frontend.AST, rtModule.Semantic, diagnostics, PointerBits(project.arch), &rtModule.Types);
+
+        analyzer.RegisterTypeAliases();
+        analyzer.RegisterEnums();
+        analyzer.RegisterStructs();
+        analyzer.RegisterDeclarations();
+        analyzer.AnalyzeBodies();
+    }
+    if (diagnostics.HasErrors()) return false;
+
+    // 4. Lowering
+    try
+    {
+        Lowering lowering;
+        lowering.Lower(rtModule, PointerBits(project.arch));
+    }
+    catch (const std::exception& e)
+    {
+        diagnostics.Add(DiagnosticLevel::Fatal, SourceLocation{}, "Runtime lowering error: " + std::string(e.what()));
+        return false;
+    }
+
+    // Extrai as funcoes do runtime
+    std::vector<std::unique_ptr<Exir::Function>> rtFunctions;
+    std::unordered_map<std::string, std::string> nameMap; // old name -> new name
+    for (auto& func : rtModule.Ir.Functions)
+    {
+        if (func)
+        {
+            // Cada modulo recebe uma copia com sufixo proprio. Marcamos como
+            // exportada para o otimizador nao eliminar funcoes que so o
+            // codegen (fora da IR) referencia, como __emux_wcopy/__emux_wcmp.
+            func->IsExported = true;
+            // Remove o prefixo do modulo 'Runtime_' (ReplaceDoublePoints converte '::' para '_')
+            // para que as funcoes tenham o nome esperado pelo codigo do usuario (ex: '__emux_q_div')
+            std::string oldName = func->Name;
+            std::string newName = func->Name;
+            if (newName.rfind("Runtime_", 0) == 0)
+            {
+                newName = newName.substr(8); // remove "Runtime_"
+            }
+            if (oldName != newName)
+            {
+                nameMap[oldName] = newName;
+            }
+            func->Name = newName;
+            rtFunctions.push_back(std::move(func));
+        }
+    }
+    rtModule.Ir.Functions.clear();
+
+    // Injeta em cada modulo do usuario
+    for (Module& module : modules)
+    {
+        if (!module.Frontend.AST) continue;
+
+        // Sufixo unico por modulo para evitar conflitos de link (cada modulo tem copia privada)
+        const std::string moduleSuffix = "_" + module.Name;
+
+        // Mapa de renomeacao: nome original -> nome com sufixo do modulo
+        std::unordered_map<std::string, std::string> moduleNameMap;
+        for (const auto& [oldName, newName] : nameMap)
+        {
+            moduleNameMap[oldName] = newName + moduleSuffix;
+            moduleNameMap[newName] = newName + moduleSuffix; // tambem cobre o nome ja renomeado
+        }
+
+        // Adiciona as funcoes do runtime com nomes unicos por modulo
+        for (auto& rtFunc : rtFunctions)
+        {
+            // Clona a funcao para cada modulo (deep clone com CFG)
+            auto clone = rtFunc->Clone();
+
+            // Renomeia a funcao clonada com sufixo do modulo
+            clone->Name = clone->Name + moduleSuffix;
+
+            // Atualiza chamadas dentro da funcao clonada para usar os novos nomes
+            for (auto& block : clone->Blocks)
+            {
+                if (!block) continue;
+                for (auto& inst : block->Instructions)
+                {
+                    if (inst.Op == Exir::OpCode::Call && inst.Extra && !inst.Extra->Text.empty())
+                    {
+                        auto it = moduleNameMap.find(inst.Extra->Text);
+                        if (it != moduleNameMap.end())
+                        {
+                            inst.Extra->Text = it->second;
+                        }
+                    }
+                }
+                // Tambem verifica o terminador
+                if (block->Terminator.Op == Exir::OpCode::Call && block->Terminator.Extra && !block->Terminator.Extra->Text.empty())
+                {
+                    auto it = moduleNameMap.find(block->Terminator.Extra->Text);
+                    if (it != moduleNameMap.end())
+                    {
+                        block->Terminator.Extra->Text = it->second;
+                    }
+                }
+            }
+
+            module.Ir.Functions.push_back(std::move(clone));
+        }
+
+        // Atualiza chamadas DO CODIGO DO USUARIO para as funcoes do runtime
+        // (o lowering do usuario ja gerou calls para os nomes originais sem sufixo)
+        for (auto& func : module.Ir.Functions)
+        {
+            if (!func) continue;
+            // Pula as funcoes do runtime (ja processadas acima)
+            if (func->Name.size() > moduleSuffix.size() &&
+                func->Name.compare(func->Name.size() - moduleSuffix.size(), moduleSuffix.size(), moduleSuffix) == 0)
+            {
+                continue;
+            }
+            for (auto& block : func->Blocks)
+            {
+                if (!block) continue;
+                for (auto& inst : block->Instructions)
+                {
+                    if (inst.Op == Exir::OpCode::Call && inst.Extra && !inst.Extra->Text.empty())
+                    {
+                        auto it = moduleNameMap.find(inst.Extra->Text);
+                        if (it != moduleNameMap.end())
+                        {
+                            inst.Extra->Text = it->second;
+                        }
+                    }
+                }
+                if (block->Terminator.Op == Exir::OpCode::Call && block->Terminator.Extra && !block->Terminator.Extra->Text.empty())
+                {
+                    auto it = moduleNameMap.find(block->Terminator.Extra->Text);
+                    if (it != moduleNameMap.end())
+                    {
+                        block->Terminator.Extra->Text = it->second;
+                    }
+                }
+            }
+        }
+
+        // Remove simbolos do runtime de ExternalFunctions (evita extern + definicao local)
+        std::unordered_set<std::string> rtNames;
+        for (const auto& rtFunc : rtFunctions)
+        {
+            rtNames.insert(rtFunc->Name + moduleSuffix);
+        }
+        auto& extFuncs = module.Ir.ExternalFunctions;
+        extFuncs.erase(
+            std::remove_if(extFuncs.begin(), extFuncs.end(),
+                [&rtNames](const std::string& name) { return rtNames.contains(name); }),
+            extFuncs.end()
+        );
+
+        // Marca que o runtime foi injetado (para desativar EmitArchHelpers no gerador)
+        module.Ir.Name = "RuntimeInjected"; // flag simples
+    }
+
+    if (!m_Options.quiet) Logger::Info("Runtime injected into " + std::to_string(modules.size()) + " module(s).");
+    return true;
+}
+
 bool CompilerDriver::RunExirOptimization(std::vector<Module>& modules, unsigned optLevel)
 {
     Exir::ExirOptimizer::Optimize(modules, static_cast<int>(optLevel));
@@ -1200,8 +1424,8 @@ bool CompilerDriver::RunLink(
     request.Libraries = libraries;
     request.Kind = project.linker;
     request.Target = project.target;
-    request.IncludeNumericRuntime =
-        (project.linker == LinkerKind::Tcc || project.linker == LinkerKind::Builtin) && project.arch == Architecture::X86_64 && project.target == TargetFormat::Pe;
+    // Runtime numerico injetado como IR Emux; nao incluido no linker.
+    request.IncludeNumericRuntime = false;
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
     request.CreateArchive = project.type == "static";
@@ -1268,6 +1492,8 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!PrepareBuildLayout(project, projectInterface, modules, layout, diagnostics)) return false;
     if (m_Options.dumpAst) DumpAstSidecar(layout.Base, modules);
     if (!RunLowering(modules, project, jobs, diagnostics)) return false;
+    // Injeta o runtime (escrito em Emux) no IR de cada modulo antes do otimizador
+    if (!LoadAndInjectRuntime(modules, project, jobs, diagnostics)) return false;
     if (m_Options.dumpExir) WriteDebugExirSidecar(layout.Base, modules, ".pre.exir");
     if (!RunExirOptimization(modules, project.opt)) return false;
 
