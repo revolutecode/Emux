@@ -117,14 +117,16 @@ private:
 
     // Interpreta headers C declarados via cimport nos modulos frontend e
     // registra os simbolos extraidos na tabela de simbolos unificada.
-    bool ProcessCImports(std::vector<Module>& modules, Diagnostics& diagnostics);
+    // Recebe tanto os modulos agregados quanto os sources originais (para
+    // acessar as diretivas cImport que podem ter sido perdidas na agregacao).
+    bool ProcessCImports(
+        std::vector<Module>& modules,
+        const std::vector<Module>& sourceModules,
+        Diagnostics& diagnostics);
 
     // Copia as funcoes C importadas para o SemanticContext, para que o
     // SemanticAnalyzer as reconheca como externas.
     void RegisterCImportedFunctions(SemanticContext& semanticContext) const;
-
-    // Tabela de símbolos unificada do projeto.
-    Emux::SymbolTable m_SymbolTable;
 
     // Funcoes C importadas via cimport, com seus tipos Emux.
     struct CImportedFunction

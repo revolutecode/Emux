@@ -2304,27 +2304,66 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
     {
         // Fallback para a tabela de simbolos unificada (funcoes importadas via
         // cimport de outros modulos ou headers C).
-        auto symEntry = m_Semantic.GetSymbolTable().lookup(m_Semantic.ModuleName, name);
+        // Tenta primeiro o nome completo (ex: Main::add), depois apenas o nome
+        // simples (ex: add) para lidar com o prefixo de modulo automatico.
+        auto tryLookup = [&](std::string_view lookupName) -> std::optional<SymbolEntry> {
+            return m_Semantic.GetSymbolTable().lookup(m_Semantic.ModuleName, lookupName);
+        };
+
+        auto symEntry = tryLookup(name);
+        if (!symEntry.has_value() || symEntry->kind != SymbolKind::Function)
+        {
+            // Se o nome tem '::', tenta apenas a parte apos o '::'.
+            auto colonPos = name.find("::");
+            if (colonPos != std::string::npos)
+            {
+                symEntry = tryLookup(name.substr(colonPos + 2));
+            }
+        }
+        if (!symEntry.has_value() || symEntry->kind != SymbolKind::Function)
+        {
+            // Fallback: procurar em qualquer modulo (cimport pode ter usado
+            // o nome do arquivo como modulo, nao o nome da secao).
+            symEntry = m_Semantic.GetSymbolTable().lookup_any_module(name);
+            if (!symEntry.has_value() || symEntry->kind != SymbolKind::Function)
+            {
+                // Tenta com a parte apos '::' no lookup_any_module tambem.
+                auto colonPos = name.find("::");
+                if (colonPos != std::string::npos)
+                {
+                    symEntry = m_Semantic.GetSymbolTable().lookup_any_module(name.substr(colonPos + 2));
+                }
+            }
+        }
         if (symEntry.has_value() && symEntry->kind == SymbolKind::Function)
         {
-            // Converte SymbolEntry para FunctionSignature. A assinatura completa
-            // pode estar serializada em entry.data; senao usa valores padrao.
+            // Converte SymbolEntry para FunctionSignature.
+            // Tenta deserializar a assinatura de entry.data primeiro.
             FunctionSignature sig;
-            sig.ReturnType = Type::MakeSigned(32);
             sig.CallingConvention = Abi::Cdecl;
             sig.Location = symEntry->location;
             sig.IsExported = symEntry->is_exported;
 
-            // Se houver dados serializados, tenta extrair a assinatura.
             if (symEntry->data.has_value())
             {
-                // TODO: deserializar assinatura de entry.data quando implementado.
-                (void)symEntry->data;
+                auto deserialized = DeserializeSignature(*symEntry->data);
+                if (deserialized.has_value())
+                {
+                    sig = *deserialized;
+                }
+                else
+                {
+                    // Fallback se a desserializacao falhar
+                    sig.ReturnType = Type::MakeSigned(32);
+                }
+            }
+            else
+            {
+                // Sem dados serializados: usa valores padrao
+                sig.ReturnType = Type::MakeSigned(32);
             }
 
             // Armazena em m_Semantic.Functions para uso posterior nesta analise.
-            // Isto evita duplicacao de logica e permite que o resto do codigo
-            // continue usando m_Semantic.Functions.
             functionIt = m_Semantic.Functions.emplace(name, sig).first;
             functionSignature = &functionIt->second;
         }

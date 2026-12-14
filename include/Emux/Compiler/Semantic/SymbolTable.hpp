@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Emux/Compiler/SourceLocation.hpp"
+#include "Emux/Compiler/Semantic/FunctionSignature.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -113,6 +114,11 @@ public:
         std::string_view module_name,
         std::string_view current_name) const;
 
+    // Consulta uma entrada pelo nome atual em qualquer modulo.
+    // Devolve a primeira encontrada. Adquire bloqueio compartilhado.
+    std::optional<SymbolEntry> lookup_any_module(
+        std::string_view current_name) const;
+
     // Consulta pelo nome interno (nome real no objeto/linker).
     // Adquire bloqueio compartilhado.
     std::optional<SymbolEntry> lookup_by_internal(
@@ -156,5 +162,14 @@ private:
 
     static std::string make_key(std::string_view module_name, std::string_view current_name);
 };
+
+// Funções auxiliares para serialização de FunctionSignature em SymbolEntry.data.
+// Formato:
+//   Byte 0: número de parâmetros (n)
+//   Bytes 1..n: tipo de cada parâmetro (1 byte cada)
+//   Byte n+1: tipo de retorno
+// Tipos: 0=void, 1=i8, 2=u8, 3=i16, 4=u16, 5=i32, 6=u32, 7=i64, 8=u64, 9=f32, 10=f64
+std::vector<std::uint8_t> SerializeSignature(const FunctionSignature& sig);
+std::optional<FunctionSignature> DeserializeSignature(const std::vector<std::uint8_t>& data);
 
 } // namespace Emux

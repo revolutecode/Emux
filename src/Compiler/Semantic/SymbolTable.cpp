@@ -1,4 +1,5 @@
 #include "Emux/Compiler/Semantic/SymbolTable.hpp"
+#include "Emux/Compiler/Semantic/FunctionSignature.hpp"
 
 #include <cstring>
 
@@ -127,6 +128,23 @@ std::optional<SymbolEntry> SymbolTable::lookup(
     return it->second;
 }
 
+std::optional<SymbolEntry> SymbolTable::lookup_any_module(
+    std::string_view current_name) const
+{
+    std::shared_lock lock(*m_Mutex);
+    for (const auto& [key, entry] : m_Entries)
+    {
+        // key e "module_name\0current_name". Encontra o '\0' e compara a parte apos.
+        auto nullPos = key.find('\0');
+        if (nullPos != std::string::npos &&
+            key.compare(nullPos + 1, std::string::npos, current_name) == 0)
+        {
+            return entry;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<SymbolEntry> SymbolTable::lookup_by_internal(
     std::string_view internal_name) const
 {
@@ -217,4 +235,81 @@ bool SymbolTable::has_conflict(
     return m_Entries.contains(key);
 }
 
+// ---------------------------------------------------------------------------
+// Serialização de FunctionSignature para SymbolEntry.data
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::uint8_t TypeToByte(const Type& t)
+{
+    if (t.IsVoid()) return 0;
+    if (t.IsSigned() && t.Bits == 8) return 1;
+    if (!t.IsSigned() && t.Bits == 8) return 2;
+    if (t.IsSigned() && t.Bits == 16) return 3;
+    if (!t.IsSigned() && t.Bits == 16) return 4;
+    if (t.IsSigned() && t.Bits == 32) return 5;
+    if (!t.IsSigned() && t.Bits == 32) return 6;
+    if (t.IsSigned() && t.Bits == 64) return 7;
+    if (!t.IsSigned() && t.Bits == 64) return 8;
+    if (t.IsFloat() && t.Bits == 32) return 9;
+    if (t.IsFloat() && t.Bits == 64) return 10;
+    return 0; // void como fallback
+}
+
+Type ByteToType(std::uint8_t b)
+{
+    switch (b)
+    {
+        case 0: return Type::MakeVoid();
+        case 1: return Type::MakeSigned(8);
+        case 2: return Type::MakeUnsigned(8);
+        case 3: return Type::MakeSigned(16);
+        case 4: return Type::MakeUnsigned(16);
+        case 5: return Type::MakeSigned(32);
+        case 6: return Type::MakeUnsigned(32);
+        case 7: return Type::MakeSigned(64);
+        case 8: return Type::MakeUnsigned(64);
+        case 9: return Type::MakeFloat(32);
+        case 10: return Type::MakeFloat(64);
+        default: return Type::MakeVoid();
+    }
+}
+
+} // namespace
+
+std::vector<std::uint8_t> SerializeSignature(const FunctionSignature& sig)
+{
+    std::vector<std::uint8_t> data;
+    data.push_back(static_cast<std::uint8_t>(sig.ParameterTypes.size()));
+    for (const auto& p : sig.ParameterTypes)
+    {
+        data.push_back(TypeToByte(p));
+    }
+    data.push_back(TypeToByte(sig.ReturnType));
+    return data;
+}
+
+std::optional<FunctionSignature> DeserializeSignature(const std::vector<std::uint8_t>& data)
+{
+    if (data.empty()) return std::nullopt;
+
+    std::size_t nParams = data[0];
+    if (data.size() < nParams + 1) return std::nullopt;
+
+    FunctionSignature sig;
+    sig.ParameterTypes.reserve(nParams);
+    for (std::size_t i = 0; i < nParams; ++i)
+    {
+        sig.ParameterTypes.push_back(ByteToType(data[1 + i]));
+    }
+    sig.ReturnType = ByteToType(data[1 + nParams]);
+    sig.CallingConvention = Abi::Cdecl;
+    sig.IsExported = true;
+
+    return sig;
+}
+
 } // namespace Emux
+

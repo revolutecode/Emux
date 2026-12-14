@@ -1117,31 +1117,51 @@ Type StringToEmuxType(std::string_view typeStr)
 
 // Interpreta headers C declarados via cimport nos modulos frontend e
 // registra os simbolos extraidos na tabela de simbolos unificada.
+// Recebe tanto os modulos agregados (modules) quanto os sources originais
+// (sourceModules) para acessar as diretivas cImport que podem ter sido
+// perdidas na agregacao.
 bool CompilerDriver::ProcessCImports(
     std::vector<Module>& modules,
+    const std::vector<Module>& sourceModules,
     Diagnostics& diagnostics
 )
 {
     CHeaderInterpreter interpreter;
 
+    // Coleta todas as diretivas cImport de todos os sourceModules.
+    // Cada diretiva sera processada em cada modulo agregado.
+    std::vector<FrontendContext::CImportDirective> allCImports;
+    for (const auto& source : sourceModules)
+    {
+        for (const auto& cimport : source.Frontend.CImports)
+        {
+            allCImports.push_back(cimport);
+        }
+    }
+
     for (Module& module : modules)
     {
         if (module.FromCache || !module.Frontend.AST) continue;
 
-        for (const auto& cimport : module.Frontend.CImports)
+        for (const auto& cimport : allCImports)
         {
-            // Resolve o caminho do header: tenta ao lado do arquivo fonte,
-            // depois nos caminhos de include do projeto.
+            // Resolve o caminho do header: tenta ao lado do arquivo fonte
+            // do sourceModule que originou a diretiva, depois nos caminhos
+            // de include do projeto.
             std::filesystem::path resolvedPath;
             std::error_code ec;
 
-            // Tenta caminho relativo ao diretorio do arquivo fonte
-            if (!module.Path.empty())
+            // Tenta caminho relativo ao diretorio de cada sourceModule
+            for (const auto& source : sourceModules)
             {
-                auto candidate = module.Path.parent_path() / cimport.HeaderPath;
-                if (std::filesystem::exists(candidate, ec) && !ec)
+                if (!source.Path.empty())
                 {
-                    resolvedPath = candidate;
+                    auto candidate = source.Path.parent_path() / cimport.HeaderPath;
+                    if (std::filesystem::exists(candidate, ec) && !ec)
+                    {
+                        resolvedPath = candidate;
+                        break;
+                    }
                 }
             }
 
@@ -1184,11 +1204,14 @@ bool CompilerDriver::ProcessCImports(
                 return false;
             }
 
-            // Registra cada funcao extraida na tabela de simbolos unificada
+            // Registra cada funcao extraida na tabela de simbolos unificada.
+            // O current_name e apenas o nome da funcao C (sem prefixo de modulo)
+            // porque o parser do Emux ainda nao suporta '::'. Quando o suporte
+            // a '::' for adicionado, o modulo pode ser usado como qualificador.
             for (const auto& func : interpretation->Functions)
             {
                 SymbolEntry entry;
-                entry.current_name = cimport.ModuleName + "::" + func.Name;
+                entry.current_name = func.Name;
                 entry.internal_name = func.Name;
                 entry.location = func.Location;
                 entry.kind = SymbolKind::Function;
@@ -1228,25 +1251,24 @@ bool CompilerDriver::ProcessCImports(
                     }
                 }
 
-                if (!m_SymbolTable.insert(module.Name, entry))
+                // Serializa a assinatura para o SymbolEntry.data, para que o
+                // SemanticAnalyzer possa recuperá-la depois.
+                FunctionSignature sig;
+                sig.ReturnType = retType;
+                sig.ParameterTypes = paramTypes;
+                sig.CallingConvention = Abi::Cdecl;
+                sig.Location = func.Location;
+                sig.IsExported = true;
+                entry.data = SerializeSignature(sig);
+
+                if (!module.Semantic.Symbols.insert(module.Name, entry))
                 {
-                    diagnostics.Add(
-                        DiagnosticCode::E0400_CodegenError,
-                        DiagnosticLevel::Error,
-                        func.Location,
-                        "cimport: conflito de nome de simbolo '" + entry.current_name + "'"
-                    );
-                    return false;
+                    // Conflito de nomes ja tratados: ignora se ja existe.
+                    continue;
                 }
 
                 // Registra no SemanticContext do modulo, para que o
                 // SemanticAnalyzer reconheca a funcao como externa.
-                FunctionSignature sig;
-                sig.ReturnType = retType;
-                sig.ParameterTypes = std::move(paramTypes);
-                sig.CallingConvention = Abi::Cdecl;
-                sig.Location = func.Location;
-                sig.IsExported = true;
                 module.Semantic.Functions[entry.current_name] = sig;
 
                 // Registra como Import para o linker saber que e externa
@@ -1265,29 +1287,21 @@ bool CompilerDriver::ProcessCImports(
                     .ParameterTypes = sig.ParameterTypes,
                     .Location = func.Location,
                 });
-
-                Logger::Info("cimport: simbolo registrado @" + entry.current_name);
             }
 
             // Registra structs extraidas
             for (const auto& str : interpretation->Structs)
             {
                 SymbolEntry entry;
-                entry.current_name = cimport.ModuleName + "::" + str.Name;
+                entry.current_name = str.Name;
                 entry.internal_name = str.Name;
                 entry.location = str.Location;
                 entry.kind = SymbolKind::Struct;
                 entry.is_exported = true;
 
-                if (!m_SymbolTable.insert(module.Name, entry))
+                if (!module.Semantic.Symbols.insert(module.Name, entry))
                 {
-                    diagnostics.Add(
-                        DiagnosticCode::E0400_CodegenError,
-                        DiagnosticLevel::Error,
-                        str.Location,
-                        "cimport: conflito de nome de struct '" + entry.current_name + "'"
-                    );
-                    return false;
+                    continue;
                 }
             }
         }
@@ -1301,24 +1315,15 @@ void CompilerDriver::RegisterCImportedFunctions(
 {
     for (const auto& func : m_CImportedFunctions)
     {
-        FunctionSignature signature;
-        signature.ReturnType = func.ReturnType;
-        signature.ParameterTypes = func.ParameterTypes;
-        signature.CallingConvention = Abi::Cdecl;
-        signature.Location = func.Location;
-        signature.IsExported = true;
-
-        semanticContext.Functions[func.Name] = signature;
-
-        // Também registra como Import para que o linker saiba que é externa
+        // Só registra como Import para o linker saber que é externa.
+        // Não adiciona a Functions para evitar E0202 no SemanticAnalyzer,
+        // que já encontra a função via SymbolTable.
         ImportInfo importInfo;
         importInfo.Symbol = func.Symbol;
         importInfo.Library = "";
         importInfo.CallingConvention = Abi::Cdecl;
         importInfo.StackSize = 0;
         semanticContext.Imports[func.Name] = importInfo;
-
-        Logger::Info("SemanticContext: funcao C registrada @" + func.Name);
     }
 }
 
@@ -1858,25 +1863,27 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!RunFrontend(sourceModules, jobs, diagnostics)) return false;
 
     // Interpreta headers C declarados via cimport e registra os simbolos
-    // extraídos na tabela de símbolos unificada.
-    if (!ProcessCImports(sourceModules, diagnostics)) return false;
-
+    // extraídos na tabela de símbolos unificada de cada módulo.
+    // Isso deve ser feito ANTES do AggregateModules, pois as diretivas CImports
+    // estão nos sourceModules individuais.
     std::vector<Module> modules;
     if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;
     if (diagnostics.HasErrors()) return false;
 
+    if (!ProcessCImports(modules, sourceModules, diagnostics)) return false;
+
     // Primeira passagem de tipos, por modulo: classifica os tipos obvios e
-    // guarda todas as expressoes no TypeContext antes da semantica.
+    // guarda todas as expressões no TypeContext antes da semântica.
     TypeAnalyzer::AnalyzeAll(modules, PointerBits(project.arch));
 
     // SemanticAnalyzer(1): validacao estrutural por modulo, sem tipos
-    // resolvidos. Corre antes da agregacao de modulos.
+    // resolvidos. Corre antes da agregação de módulos.
     SemanticAnalyzer::AnalyzeStructure(modules, diagnostics);
     if (diagnostics.HasErrors()) return false;
 
     SemanticContext projectInterface;
     // Registra funcoes C importadas via cimport no SemanticContext, para que
-    // o SemanticAnalyzer as reconheca como externas.
+    // o SemanticAnalyzer as reconheça como externas.
     RegisterCImportedFunctions(projectInterface);
     if (!RunSemantic(modules, project, diagnostics, projectInterface)) return false;
 
