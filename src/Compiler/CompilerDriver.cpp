@@ -1205,13 +1205,12 @@ bool CompilerDriver::ProcessCImports(
             }
 
             // Registra cada funcao extraida na tabela de simbolos unificada.
-            // O current_name e apenas o nome da funcao C (sem prefixo de modulo)
-            // porque o parser do Emux ainda nao suporta '::'. Quando o suporte
-            // a '::' for adicionado, o modulo pode ser usado como qualificador.
+            // O current_name e o nome qualificado: Modulo::FuncaoC
+            // (ex: Math::add), pois o parser agora suporta '::'.
             for (const auto& func : interpretation->Functions)
             {
                 SymbolEntry entry;
-                entry.current_name = func.Name;
+                entry.current_name = cimport.ModuleName + "::" + func.Name;
                 entry.internal_name = func.Name;
                 entry.location = func.Location;
                 entry.kind = SymbolKind::Function;
@@ -1265,6 +1264,17 @@ bool CompilerDriver::ProcessCImports(
                 {
                     // Conflito de nomes ja tratados: ignora se ja existe.
                     continue;
+                }
+
+                // Registra tambem o nome simples (sem qualificador de modulo)
+                // como entrada adicional na SymbolTable, para que chamadas
+                // como 'add(...)' funcionem sem precisar escrever 'Math::add'.
+                SymbolEntry simpleEntry = entry;
+                simpleEntry.current_name = func.Name;
+                simpleEntry.internal_name = func.Name;
+                if (!module.Semantic.Symbols.insert(module.Name, simpleEntry))
+                {
+                    // Conflito com nome simples ja existente: ignora.
                 }
 
                 // Registra no SemanticContext do modulo, para que o

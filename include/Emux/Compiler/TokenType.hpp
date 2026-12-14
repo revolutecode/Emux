@@ -56,6 +56,7 @@ enum class TokenType
     RightBrace, // }
 
     Colon, // :
+    DoubleColon, // :: (qualificador de módulo)
     Question, // ?
     Comma, // ,
     Dot, // . (acesso a campo: base.campo)
@@ -133,6 +134,7 @@ inline bool IsKeyword(TokenType type)
         case TokenType::Bitsof:
         case TokenType::Trap:
         case TokenType::CImport:
+        case TokenType::DoubleColon:
             return true;
         default:
             return false;

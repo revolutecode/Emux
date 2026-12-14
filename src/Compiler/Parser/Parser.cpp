@@ -298,9 +298,8 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
     }
 
     // Tipo qualificado por escopo: Secao::Tipo (usings definidos noutro módulo).
-    while (Check(TokenType::Colon) && Peek(1).Type == TokenType::Colon)
+    while (Check(TokenType::DoubleColon))
     {
-        Advance();
         Advance();
 
         auto part = Consume(TokenType::Identifier, message);
@@ -479,10 +478,9 @@ bool Parser::IsCallStart() const
         return true;
     }
 
-    return Peek(1).Type == TokenType::Colon &&
-        Peek(2).Type == TokenType::Colon &&
-        Peek(3).Type == TokenType::Identifier &&
-        Peek(4).Type == TokenType::LeftParen;
+    return Peek(1).Type == TokenType::DoubleColon &&
+        Peek(2).Type == TokenType::Identifier &&
+        Peek(3).Type == TokenType::LeftParen;
 }
 
 // Reconhece 'Nome<Tipo, ...>(' sem consumir. Aceita tipos simples,
@@ -519,15 +517,14 @@ bool Parser::IsTemplateCallStart() const
             continue;
         }
 
-        if (token.Type == TokenType::Colon &&
-            Peek(i + 1).Type == TokenType::Colon)
+        if (token.Type == TokenType::DoubleColon)
         {
-            if (Peek(i + 2).Type != TokenType::Identifier)
+            if (Peek(i + 1).Type != TokenType::Identifier)
             {
                 return false;
             }
 
-            i += 3;
+            i += 2;
             continue;
         }
 
@@ -572,10 +569,9 @@ bool Parser::IsAssignmentStart() const
         return true;
     }
 
-    return Peek(1).Type == TokenType::Colon &&
-        Peek(2).Type == TokenType::Colon &&
-        Peek(3).Type == TokenType::Identifier &&
-        IsAssignToken(Peek(4).Type);
+    return Peek(1).Type == TokenType::DoubleColon &&
+        Peek(2).Type == TokenType::Identifier &&
+        IsAssignToken(Peek(3).Type);
 }
 
 void Parser::Parse()
@@ -1300,10 +1296,9 @@ void Parser::ParseStruct(
         Token baseToken = baseFirst->get();
         // Se vier '::Ident' e um qualificador de modulo ('Escopo::Nome'),
         // consume os dois ':' e o sufixo (mesmo mecanismo de ParseTypeToken).
-        if (Check(TokenType::Colon) && Peek(1).Type == TokenType::Colon)
+        if (Check(TokenType::DoubleColon))
         {
-            Advance(); // consume primeiro ':'
-            Advance(); // consume segundo ':'
+            Advance(); // consume '::'
             const OptionalToken baseSuffix = Consume(TokenType::Identifier,
                 "Expected struct name after '::'.");
             if (!baseSuffix)
@@ -2076,11 +2071,10 @@ bool Parser::IsIndexAssignment() const
     std::size_t i = 1;
 
     // Salta qualificadores de escopo: '::' Identifier.
-    while (Peek(i).Type == TokenType::Colon &&
-           Peek(i + 1).Type == TokenType::Colon &&
-           Peek(i + 2).Type == TokenType::Identifier)
+    while (Peek(i).Type == TokenType::DoubleColon &&
+           Peek(i + 1).Type == TokenType::Identifier)
     {
-        i += 3;
+        i += 2;
     }
 
     if (Peek(i).Type != TokenType::LeftBracket)
@@ -2495,10 +2489,9 @@ bool Parser::IsDerefAssignment() const
         return true;
     }
 
-    return Peek(2).Type == TokenType::Colon &&
-        Peek(3).Type == TokenType::Colon &&
-        Peek(4).Type == TokenType::Identifier &&
-        IsAssignToken(Peek(5).Type);
+    return Peek(2).Type == TokenType::DoubleColon &&
+        Peek(3).Type == TokenType::Identifier &&
+        IsAssignToken(Peek(4).Type);
 }
 
 void Parser::ParseDerefAssignment(Node& node)
@@ -2631,11 +2624,10 @@ bool Parser::IsIncrementStart() const
 
     std::size_t i = 1;
 
-    while (Peek(i).Type == TokenType::Colon &&
-           Peek(i + 1).Type == TokenType::Colon &&
-           Peek(i + 2).Type == TokenType::Identifier)
+    while (Peek(i).Type == TokenType::DoubleColon &&
+           Peek(i + 1).Type == TokenType::Identifier)
     {
-        i += 3;
+        i += 2;
     }
 
     return Peek(i).Type == TokenType::PlusPlus ||
@@ -3453,9 +3445,8 @@ std::optional<std::string> Parser::HelperScopedName()
 
     std::vector<std::string> parts{first->get().Text};
 
-    while (Check(TokenType::Colon) && Peek(1).Type == TokenType::Colon)
+    while (Check(TokenType::DoubleColon))
     {
-        Advance();
         Advance();
 
         auto next = Consume(TokenType::Identifier, "Expected identifier part");

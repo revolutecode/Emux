@@ -132,9 +132,10 @@ std::optional<SymbolEntry> SymbolTable::lookup_any_module(
     std::string_view current_name) const
 {
     std::shared_lock lock(*m_Mutex);
+
+    // Tenta corresponder o nome completo primeiro.
     for (const auto& [key, entry] : m_Entries)
     {
-        // key e "module_name\0current_name". Encontra o '\0' e compara a parte apos.
         auto nullPos = key.find('\0');
         if (nullPos != std::string::npos &&
             key.compare(nullPos + 1, std::string::npos, current_name) == 0)
@@ -142,6 +143,23 @@ std::optional<SymbolEntry> SymbolTable::lookup_any_module(
             return entry;
         }
     }
+
+    // Se o nome tem '::', tenta apenas a parte apos o ultimo '::'.
+    auto lastColon = current_name.rfind("::");
+    if (lastColon != std::string_view::npos)
+    {
+        auto shortName = current_name.substr(lastColon + 2);
+        for (const auto& [key, entry] : m_Entries)
+        {
+            auto nullPos = key.find('\0');
+            if (nullPos != std::string::npos &&
+                key.compare(nullPos + 1, std::string::npos, shortName) == 0)
+            {
+                return entry;
+            }
+        }
+    }
+
     return std::nullopt;
 }
 

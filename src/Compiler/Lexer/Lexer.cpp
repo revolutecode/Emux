@@ -451,6 +451,20 @@ Token Lexer::ScanToken()
 
 
         case ':':
+            // Verifica se o próximo caractere é ':' para formar '::' (qualificador de módulo).
+            if (Peek() == ':')
+            {
+                Advance(); // consome o primeiro ':'
+                Advance(); // consome o segundo ':'
+
+                return
+                {
+                    TokenType::DoubleColon,
+                    "::",
+                    location
+                };
+            }
+
             Advance();
 
             return
