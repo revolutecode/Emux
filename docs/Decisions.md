@@ -2268,3 +2268,52 @@ Validacao:
 - `cmake --build build/debug --parallel 4`.
 - `build/debug/emux.exe --test tests/suite.json`: 102/102 verde (inclui
   `exec_implicit` e `exec_implicit_O2`).
+
+=== 2026-12-14: Runtime numérico em Exir integrado antes do otimizador (ideia 11) ===
+
+Objetivo: Substituir o runtime numérico em C (runtime/emux_rt.c compilado por gcc/libtcc) por uma versão escrita em Emux (runtime/runtime.ex) parseada para Exir IR e injetada no módulo do usuário antes do ExirOptimizer, eliminando a dependência de compilador C.
+
+Fases implementadas:
+
+Fase 1 (commits 5899d4e, 4dcd53d): Injeção do runtime.ex como módulo Exir no pipeline.
+- Renomeado runtime/numeric_rt.ex para runtime/runtime.ex
+- Loader parseia o Emux e produz Exir IR, injetado antes do ExirOptimizer
+- Símbolos __emux_* exportados e visíveis para chamadas do código do usuário
+
+Fase 2 (commits 67fd4de, 64449c1): Lowering pré-otimizador nativo vs não-nativo.
+- Novo passo RewriteNonNativeOps entre injeção e otimizador
+- Tipos nativos no alvo (i1..i64, u1..u64, f32/f64 IEEE-754 em hardware) ficam baixados diretamente
+- Não-nativos (f16/f80/f128, qN.S, dN, bigint, >64 bits) reescritos para chamadas __emux_*
+- Removidos caminhos não-nativos dos geradores x64 (NASM + AsmJitX64) — guardas lançam erro se chegarem
+- AsmJit: nome real (<base>_<Módulo>) como chave de Externals para relocações
+
+Fase 3 (commit 58402b2): Injeção seletiva (apenas rotinas alcançáveis).
+- Lowering não-nativo corre antes da injeção; registra helpers usados
+- ResolveHelper valida contra available e devolve nome base
+- Fecho transitivo por módulo segue chamadas internas (rt_*, __emux_*)
+- __emux_wcopy sempre injetada (codegen usa sem passar pela IR)
+- Módulo típico: 14 helpers no Main, 1 em std/windows; suite de ~875s para ~102s
+
+Fase 4 (commit 05cbeb8): Otimização única com DCE e inlining por contexto.
+- DCE remove rotinas de runtime não usadas (não exportadas; só __emux_wcopy raiz quando há regiões)
+- Inlining por contexto: limite base 16; até 64 se uso único; até 32 se argumentos constantes
+- Propagação store→load: ForwardLocalSlots resolve loads pelo valor guardado (incluindo entre blocos via dominadores e store único); remove stores de locais nunca lidos
+- Bug exposto e corrigido: inlining de bloco único substituía resultado só no bloco da chamada; agora resolvido na função inteira com cadeias
+- mixed ops: 14 → 5 helpers __emux_* após DCE/inlining
+
+Fase 5 (commit 07255fd): Eliminar dependência de compilador C para runtime numérico.
+- Removido IncludeNumericRuntime do LinkRequest
+- Removido NumericRuntime.cpp/hpp, PrepareNumericRuntime()
+- Removido runtime COFF embutido do BuiltinLinker (e define EMUX_HAS_EMBEDDED_RUNTIME_COFF_X64)
+- Removido compilação do runtime numérico do TccLinker
+- Mantido TccRuntimeDir para libtcc (libs/alloca.S, lib/*.def) — libtcc fica para futura compilação de C (stb_image, etc.)
+- Limpo CMakeLists.txt: removido geração/embed do emux_rt.c
+- runtime/emux_rt.c mantido para referência (não mais compilado)
+
+Resultados:
+- Suite: 102/102 verde
+- NASM vs AsmJit idênticos a -O0/-O1/-O2 em mixed ops, conv ops, q128, i128/u128, regiões largas, floats
+- TCC linker validado
+- Cross-compile PE x64 sem gcc/libtcc para runtime numérico
+
+Nota: O libtcc permanece linkado (emux::tinycc) e o TccRuntimeDir continua distribuído com o emux, permitindo futura ideia 11 (libtcc para compilação de C embutida / stb_image).

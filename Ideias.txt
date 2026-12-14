@@ -78,55 +78,23 @@ completa e a suite fica verde (regra 1).
    Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
    limitada a Windows.
 
-11. Runtime numérico em Exir integrado antes do otimizador [criada: 2026-12-02 | estado: em curso]
-   - Em vez de manter o runtime numérico em C (`runtime/emux_rt.c`) compilado
-     por `gcc`/`libtcc` ou pré-compilado por alvo (ponte atual da 0.9.0), o
-     runtime numérico passa a viver em Emux como um módulo (escrito em `.ex`
-     restrito a `u1..u64`/`i1..u64`, ponteiros e buffers), sendo injetado no
-     módulo antes do `ExirOptimizer`.
-   - Separação nativo vs runtime na Emux: a Emux mantém as operações tipadas
-     (ex.: `Add`, `Mul`, `Conv`); um passo de lowering anterior ao otimizador
-     verifica quais tipos são nativos no alvo (`i1..i64`, `u1..u64` e `f32`/
-     `f64` IEEE-754 em hardware) e reescreve apenas os não-nativos (`f16`/
-     `f80`/`f128`, `qN.S`, `dN`, `bigint`, `>64` bits) para chamadas `__emux_*`,
-     injetando seletivamente só as rotinas alcançáveis.
-   - Otimização única: com o runtime em Emux antes do otimizador comum, uma só
-     passagem realiza DCE (remove rotinas não usadas), propagação de
-     constantes, inlining guiado por contexto semântico (ex.: função usada
-     apenas uma vez ou com argumentos constantes) e dobragem, sem duplicar
-     passes nem depender de LTO externo.
-   - Primitivas integradas no backend: operações fundamentais (`i1..i64`,
-     `u1..u64` e, a avaliar, `f1..f64` ou IEEE `f32`/`f64`) permanecem
-     baixadas diretamente pelos geradores para evitar dependência circular no
-     próprio runtime.
-   - Argumentos a favor:
-     * Elimina completamente a dependência de compilador C (`gcc`/`libtcc`)
-       tanto no build do `emux` como no link/cross-compile (PE x64, PE x86,
-       ELF x64/x86).
-     * Permite otimização interprocedural real entre código do utilizador e
-       rotinas `qN.S`, `dN`, `fN`, `bigint` e `>64` bits.
-     * Desbloqueia automaticamente floats/fixed/inteiros largos em `x86` (32
-       bits) sem precisar de manter outra cópia do runtime.
-   - Contra-propostas e pontos de atenção:
-     * (A) Escrever o runtime em `.ex` (Emux restrito a `u1..u64`/`i1..i64`,
-       ponteiros e buffers) e compilar/embutir a Exir resultante, em vez de
-       construir ~1600 linhas de IR `Exir::Instruction` manualmente em C++.
-     * (B) Manter `f32`/`f64` IEEE-754 em hardware (SSE/x87) nos geradores e
-       deixar em Exir apenas software-math (`f16`/`f80`/`f128`/arbitrários,
-       `qN.S`, `dN`, `bigint` e inteiros `>64` bits), evitando regressão de
-       desempenho em floats nativos.
-     * (C) Injeção seletiva (copiar para o módulo Exir apenas as rotinas
-       realmente alcançáveis a partir das chamadas do módulo) e limite de
-       inlining para rotinas grandes (`__emux_wdiv`, `__emux_f_add`) quando
-       houver múltiplos call sites, evitando explosão de código e lentidão no
-       otimizador.
-     * (D) Separação de plataforma: rotinas de ABI/SO como `___chkstk_ms`
-       (sonda de pilha Win64) não pertencem à Exir e continuam no linker/stub
-       de plataforma.
-   - Progresso: fase 3.1 (tipos de projeto `executable`/`static`/`dynamic`/
-     `interface`) concluída em 2026-12-09. A continuação (VLAs e injeção do
-     projeto `interface`) fica para depois da ideia 16, que substitui o plano
-     anterior de 3.2/3.3 por uma divisão em fases de análise.
+11. libtcc para compilação de C embutida (stb_image, etc.) [criada: 2026-12-14 | estado: pendente]
+   - O `libtcc` (já linkado no emux via `emux::tinycc`) permanece disponível.
+   - Objetivo: permitir que o emux compile/interpretar C em tempo de compilação
+     para usar bibliotecas C header-only (ex.: `stb_image.h`, `stb_vorbis.h`,
+     `miniaudio.h`) diretamente do código Emux.
+   - Casos de uso:
+     * `#include <stb_image.h>` em código Emux → o emux usa o libtcc para
+       compilar o C e expor as funções/símbolos à Exir.
+     * Inline de C dentro de funções Emux via bloco `asm { ... }` estilo GCC
+       ou região `c { ... }` dedicada.
+     * Comptime: avaliar expressões C em tempo de compilação (constantes,
+       tamanhos, offsets de structs C).
+   - Requer: análise de headers C, mapeamento de tipos C ↔ Emux, gestão de
+     ciclo de vida do estado TCC (um por módulo ou global), e integração com
+     o pipeline de metaprogramação (ideia 16).
+   - O `TccRuntimeDir` (libs/tcc/include, libs/tcc/lib) já é distribuído com
+     o emux; o trabalho é a ponte Emux ↔ libtcc.
 
 12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
    - Reescrever todo o frontend do Emux compiler em Emux.
@@ -220,10 +188,10 @@ completa e a suite fica verde (regra 1).
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
-As ideias 13 (sintaxe dos parâmetros), 14 (Exir V3.1) e 16 (metaprogramação e
-fases de análise) foram concluídas. A seguir retomam 11 (runtime numérico em
-Exir, com VLAs e injeção do projeto interface), 8 (ABI SysV, runtime portável
-e alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representação explícita
+As ideias 11 (runtime numérico em Exir), 13 (sintaxe dos parâmetros), 14 (Exir
+V3.1) e 16 (metaprogramação e fases de análise) foram concluídas. A seguir
+retomam a nova 11 (libtcc para C embutido), 8 (ABI SysV, runtime portável e
+alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representação explícita
 e projetos como módulos) entra com o grafo de projetos.
 A ideia 5 fica adiada por decisão de 2026-12-03.
 A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
