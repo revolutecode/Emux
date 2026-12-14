@@ -69,6 +69,49 @@ namespace Emux
 namespace
 {
 
+// Um tipo ocupa uma regiao quando nao cabe num registo (o mesmo criterio do
+// lowering e dos geradores).
+bool IsWideType(const Exir::Type& type)
+{
+    return type.IsValid() && std::max<std::uint32_t>(type.GetByteSize(), 1) > 8;
+}
+
+// O codegen copia regioes com __emux_wcopy sem passar pela IR. Se o modulo nao
+// tem nenhum valor maior que um registo, a rotina e inalcancavel e nao precisa
+// de ser injetada (nem mantida viva pelo otimizador).
+bool UsesWideStorage(const Exir::Ir& ir)
+{
+    for (const auto& func : ir.Functions)
+    {
+        if (!func) continue;
+
+        for (const auto& param : func->Parameters)
+            if (IsWideType(param.Ty)) return true;
+        for (const auto& slot : func->Locals)
+            if (IsWideType(slot.Ty)) return true;
+
+        auto scanInst = [](const Exir::Instruction& inst)
+        {
+            if (IsWideType(inst.ResultTy)) return true;
+            for (const Exir::Value& operand : inst.Operands)
+                if (IsWideType(operand.Ty)) return true;
+            if (inst.Extra)
+                for (const Exir::Value& arg : inst.Extra->Arguments)
+                    if (IsWideType(arg.Ty)) return true;
+            return false;
+        };
+
+        for (const auto& block : func->Blocks)
+        {
+            if (!block) continue;
+            for (const Exir::Instruction& inst : block->Instructions)
+                if (scanInst(inst)) return true;
+            if (scanInst(block->Terminator)) return true;
+        }
+    }
+    return false;
+}
+
 fs::path ExecutableDirectory(const fs::path& executablePath)
 {
 #ifdef _WIN32
@@ -1196,9 +1239,12 @@ bool CompilerDriver::LoadRuntime(
     {
         if (!func) continue;
 
-        // Marcamos como exportada para o otimizador nao eliminar rotinas que
-        // so o codegen (fora da IR) referencia, como __emux_wcopy.
-        func->IsExported = true;
+        // O runtime e privado de cada modulo e so existe para o codigo que o
+        // chama. Deixa de ser exportado para o DCE poder remover as rotinas que
+        // o inlining tornou inalcancaveis; a excecao e __emux_wcopy, que o
+        // codegen chama sem passar pela IR (marcada na injecao, e so quando o
+        // modulo tem regioes).
+        func->IsExported = false;
 
         // Remove o prefixo do modulo 'Runtime_' (ReplaceDoublePoints converte
         // '::' para '_') para que as funcoes tenham o nome esperado pelo
@@ -1259,9 +1305,12 @@ void CompilerDriver::InjectRuntime(
         // Conjunto alcancavel a partir das chamadas do codigo deste modulo.
         Exir::HelperSet reachable = i < used.size() ? used[i] : Exir::HelperSet{};
 
-        // O codegen copia regioes com __emux_wcopy sem passar pela IR; a rotina
-        // tem de existir mesmo que nenhuma operacao reescrita a tenha pedido.
-        reachable.insert("__emux_wcopy");
+        // O codegen copia regioes com __emux_wcopy sem passar pela IR; se o
+        // modulo tem valores maiores que um registo, a rotina tem de existir.
+        if (UsesWideStorage(module.Ir))
+        {
+            reachable.insert("__emux_wcopy");
+        }
 
         // Fecho transitivo: as rotinas do runtime chamam outras (rt_* e
         // __emux_*), por isso uma rotina usada arrasta as suas dependencias.
@@ -1313,6 +1362,11 @@ void CompilerDriver::InjectRuntime(
 
             // Renomeia a funcao clonada com sufixo do modulo
             clone->Name = clone->Name + moduleSuffix;
+
+            // __emux_wcopy e o unico helper que o codegen referencia fora da
+            // IR; fica exportado para o DCE o manter. Os restantes seguem o uso
+            // real e sao removidos quando o inlining os torna inalcancaveis.
+            clone->IsExported = rtFunc->Name == "__emux_wcopy";
 
             // Atualiza chamadas dentro da funcao clonada para usar os novos nomes
             for (auto& block : clone->Blocks)

@@ -20,6 +20,15 @@ constexpr int kMaxOptPasses = 4;
 constexpr std::size_t kInlineMaxInstructions = 16;
 constexpr std::size_t kAlwaysInlineMaxInstructions = 128;
 
+// Rotinas do runtime injetado que nao sejam helpers minusculos continuam como
+// chamadas (__emux_wdiv, __emux_f_add). So se abre excecao quando ha contexto
+// que o justifique sem multiplicar codigo:
+//   - uma unica chamada no modulo: inlinar nao duplica o corpo;
+//   - argumentos constantes: a inlining expoe o valor em ponto fixo e permite
+//     dobrar as condicoes que dependem dele (n, bytes, sign).
+constexpr std::size_t kSingleUseInlineMaxInstructions = 64;
+constexpr std::size_t kConstantArgInlineMaxInstructions = 32;
+
 bool ProducesTemp(const Instruction& inst)
 {
     return inst.ResultTy.IsValid() &&
@@ -128,6 +137,49 @@ void RewriteValue(Value& v, const std::unordered_map<std::uint32_t, Value>& repl
 void ApplyTempReplacements(Instruction& inst, const std::unordered_map<std::uint32_t, Value>& replacements)
 {
     VisitOperandValues(inst, [&](Value& op) { RewriteValue(op, replacements); });
+}
+
+// Resolve uma substituicao do inlining ate ao valor final. Uma cadeia aparece
+// quando o valor devolvido por uma rotina e ele proprio o resultado de outra
+// chamada ja inlinada; os valores apontam sempre para temporarios definidos
+// antes, por isso a resolucao termina.
+Value ResolveInlinedValue(
+    Value v,
+    const std::unordered_map<std::uint32_t, Value>& replacements,
+    int depth = 0
+)
+{
+    if (v.Kind != ValueKind::Temp || depth >= 32) return v;
+    auto it = replacements.find(v.Id);
+    if (it == replacements.end()) return v;
+
+    const Type operandTy = v.Ty;
+    Value resolved = ResolveInlinedValue(it->second, replacements, depth + 1);
+    if (operandTy.IsValid() && resolved.Kind == ValueKind::Constant &&
+        operandTy.IsInteger() && resolved.Ty.IsInteger())
+    {
+        resolved.Ty = operandTy;
+    }
+    return resolved;
+}
+
+// O resultado de uma chamada inlinada pode ser usado em blocos seguintes (a
+// rotina de origem tinha um unico bloco, mas o chamador nao). A substituicao
+// aplicada a medida que o bloco e reconstruido nao chega a esses usos, por isso
+// no fim da funcao todas as referencias sao resolvidas de uma vez.
+void ApplyInlinedValueReplacements(
+    Function& fn,
+    const std::unordered_map<std::uint32_t, Value>& replacements
+)
+{
+    if (replacements.empty()) return;
+    for (auto& block : fn.Blocks)
+    {
+        if (!block) continue;
+        for (Instruction& inst : block->Instructions)
+            VisitOperandValues(inst, [&](Value& op) { op = ResolveInlinedValue(op, replacements); });
+        VisitOperandValues(block->Terminator, [&](Value& op) { op = ResolveInlinedValue(op, replacements); });
+    }
 }
 
 std::optional<std::uint64_t> EvalBinaryConst(OpCode op, std::uint64_t lhs, std::uint64_t rhs, const Type& opTy)
@@ -286,15 +338,162 @@ std::unordered_set<std::uint32_t> FindEscapedOrProtectedLocals(const Function& f
     return protectedLocals;
 }
 
+// Valor escrito por um store, com a normalizacao de constantes que o backend
+// aplica ao guardar num tipo inteiro.
+Value StoredValue(const Instruction& store)
+{
+    Value stored = store.Operands[0];
+    if (stored.Kind == ValueKind::Constant && IsFoldableIntType(stored.Ty) && IsFoldableIntType(store.ResultTy))
+    {
+        stored.Ty = store.ResultTy;
+        stored.Imm = MaskForBits(stored.Imm, store.ResultTy.Bits);
+    }
+    return stored;
+}
+
+// Conjunto de dominadores por bloco (fixpoint classico). Preciso para aceitar
+// o valor de um store unico numa leitura que nao esta no mesmo bloco nem tem um
+// unico predecessor, como as condicoes de um ciclo inlined.
+std::unordered_map<const BasicBlock*, std::unordered_set<const BasicBlock*>> ComputeDominators(const Function& fn)
+{
+    std::unordered_set<const BasicBlock*> all;
+    for (const auto& block : fn.Blocks) all.insert(block.get());
+
+    std::unordered_map<const BasicBlock*, std::unordered_set<const BasicBlock*>> doms;
+    for (const auto& block : fn.Blocks)
+    {
+        if (block->Predecessors.empty()) doms[block.get()] = { block.get() };
+        else doms[block.get()] = all;
+    }
+
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (const auto& block : fn.Blocks)
+        {
+            if (block->Predecessors.empty()) continue;
+
+            std::unordered_set<const BasicBlock*> next = doms[block->Predecessors[0]];
+            for (std::size_t p = 1; p < block->Predecessors.size(); ++p)
+            {
+                const auto& predDoms = doms[block->Predecessors[p]];
+                for (auto it = next.begin(); it != next.end();)
+                {
+                    if (predDoms.contains(*it)) ++it;
+                    else it = next.erase(it);
+                }
+            }
+            next.insert(block.get());
+
+            if (next != doms[block.get()])
+            {
+                doms[block.get()] = std::move(next);
+                changed = true;
+            }
+        }
+    }
+    return doms;
+}
+
 bool ForwardLocalSlots(Function& fn)
 {
     bool changed = false;
     const auto protectedLocals = FindEscapedOrProtectedLocals(fn);
+
+    // O endereco de um local e o mesmo em todo o CFG, por isso o mapa e global:
+    // um bloco inlined le locais cujo 'addr' foi emitido antes da chamada.
+    std::unordered_map<std::uint32_t, std::uint32_t> addrTempToLocal;
+    for (const auto& block : fn.Blocks)
+    {
+        for (const Instruction& inst : block->Instructions)
+        {
+            if (inst.Op == OpCode::Addr && inst.Operands[0].Kind == ValueKind::LocalSlot)
+                addrTempToLocal[inst.DstId] = inst.Operands[0].Id;
+        }
+    }
+
+    // Stores mortos: um local que nunca e lido nao precisa de ser escrito. Os
+    // loads ja substituidos foram removidos pelo DCE na passagem anterior; os
+    // stores restantes seriam mantidos pelo DCE generico por terem efeito
+    // colateral.
+    {
+        std::unordered_set<std::uint32_t> loaded;
+        for (const auto& block : fn.Blocks)
+        {
+            for (const Instruction& inst : block->Instructions)
+            {
+                if (inst.Op != OpCode::Load || inst.Operands[0].Kind != ValueKind::Temp) continue;
+                auto it = addrTempToLocal.find(inst.Operands[0].Id);
+                if (it != addrTempToLocal.end()) loaded.insert(it->second);
+            }
+        }
+
+        for (auto& block : fn.Blocks)
+        {
+            auto& insts = block->Instructions;
+            const std::size_t before = insts.size();
+            insts.erase(std::remove_if(insts.begin(), insts.end(), [&](const Instruction& inst)
+            {
+                if (inst.Op != OpCode::Store || inst.Operands[1].Kind != ValueKind::Temp) return false;
+                auto it = addrTempToLocal.find(inst.Operands[1].Id);
+                return it != addrTempToLocal.end() &&
+                    !protectedLocals.contains(it->second) &&
+                    !loaded.contains(it->second);
+            }), insts.end());
+            if (insts.size() != before) changed = true;
+        }
+    }
+
+    // Local com um unico store no modulo. Se esse store domina a leitura, o
+    // valor lido e sempre o mesmo, mesmo que o bloco da leitura junte varios
+    // predecessores (ex.: cabecalho de um ciclo inlined).
+    struct StoreSite
+    {
+        std::size_t Block = 0;
+        std::size_t Index = 0;
+        Value Stored;
+    };
+    std::unordered_map<std::uint32_t, StoreSite> singleStore;
+    std::unordered_set<std::uint32_t> multiStore;
+    for (std::size_t bi = 0; bi < fn.Blocks.size(); ++bi)
+    {
+        const auto& insts = fn.Blocks[bi]->Instructions;
+        for (std::size_t ii = 0; ii < insts.size(); ++ii)
+        {
+            const Instruction& inst = insts[ii];
+            if (inst.Op != OpCode::Store || inst.Operands[1].Kind != ValueKind::Temp) continue;
+
+            auto it = addrTempToLocal.find(inst.Operands[1].Id);
+            if (it == addrTempToLocal.end() || protectedLocals.contains(it->second)) continue;
+
+            const std::uint32_t local = it->second;
+            if (singleStore.contains(local))
+            {
+                multiStore.insert(local);
+                continue;
+            }
+            singleStore.emplace(local, StoreSite{ bi, ii, StoredValue(inst) });
+        }
+    }
+    for (const std::uint32_t local : multiStore) singleStore.erase(local);
+
+    const auto doms = singleStore.empty()
+        ? std::unordered_map<const BasicBlock*, std::unordered_set<const BasicBlock*>>{}
+        : ComputeDominators(fn);
+
+    auto storedValueDominates = [&](const StoreSite& site, std::size_t loadBlock, std::size_t loadIndex)
+    {
+        if (site.Block == loadBlock) return site.Index < loadIndex;
+        auto it = doms.find(fn.Blocks[loadBlock].get());
+        return it != doms.end() && it->second.contains(fn.Blocks[site.Block].get());
+    };
+
     std::unordered_map<const BasicBlock*, std::unordered_map<std::uint32_t, Value>> blockEndLocals;
 
-    for (auto& block : fn.Blocks)
+    for (std::size_t bi = 0; bi < fn.Blocks.size(); ++bi)
     {
-        std::unordered_map<std::uint32_t, std::uint32_t> addrTempToLocal;
+        auto& block = fn.Blocks[bi];
         std::unordered_map<std::uint32_t, Value> localValues;
         if (block->Predecessors.size() == 1)
         {
@@ -303,26 +502,17 @@ bool ForwardLocalSlots(Function& fn)
         }
         std::unordered_map<std::uint32_t, Value> tempReplacements;
 
-        for (Instruction& inst : block->Instructions)
+        for (std::size_t ii = 0; ii < block->Instructions.size(); ++ii)
         {
+            Instruction& inst = block->Instructions[ii];
             ApplyTempReplacements(inst, tempReplacements);
 
-            if (inst.Op == OpCode::Addr && inst.Operands[0].Kind == ValueKind::LocalSlot)
-            {
-                addrTempToLocal[inst.DstId] = inst.Operands[0].Id;
-            }
-            else if (inst.Op == OpCode::Store && inst.Operands[1].Kind == ValueKind::Temp)
+            if (inst.Op == OpCode::Store && inst.Operands[1].Kind == ValueKind::Temp)
             {
                 auto it = addrTempToLocal.find(inst.Operands[1].Id);
                 if (it != addrTempToLocal.end() && !protectedLocals.contains(it->second))
                 {
-                    Value stored = inst.Operands[0];
-                    if (stored.Kind == ValueKind::Constant && IsFoldableIntType(stored.Ty) && IsFoldableIntType(inst.ResultTy))
-                    {
-                        stored.Ty = inst.ResultTy;
-                        stored.Imm = MaskForBits(stored.Imm, inst.ResultTy.Bits);
-                    }
-                    localValues[it->second] = stored;
+                    localValues[it->second] = StoredValue(inst);
                 }
                 else
                 {
@@ -334,11 +524,24 @@ bool ForwardLocalSlots(Function& fn)
                 auto addrIt = addrTempToLocal.find(inst.Operands[0].Id);
                 if (addrIt != addrTempToLocal.end() && !protectedLocals.contains(addrIt->second))
                 {
-                    auto valIt = localValues.find(addrIt->second);
+                    const std::uint32_t local = addrIt->second;
+
+                    auto valIt = localValues.find(local);
                     if (valIt != localValues.end() && valIt->second.Ty == inst.ResultTy)
                     {
                         tempReplacements[inst.DstId] = valIt->second;
                         changed = true;
+                    }
+                    else
+                    {
+                        auto storeIt = singleStore.find(local);
+                        if (storeIt != singleStore.end() &&
+                            storeIt->second.Stored.Ty == inst.ResultTy &&
+                            storedValueDominates(storeIt->second, bi, ii))
+                        {
+                            tempReplacements[inst.DstId] = storeIt->second.Stored;
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -611,7 +814,25 @@ std::uint32_t NextBlockId(const Function& fn)
     return maxId;
 }
 
-bool IsInlineCandidate(const Function& caller, const Function& callee)
+// Contexto de uma chamada concreta, para o limite de inlining nao ser apenas
+// o tamanho da rotina.
+struct InlineContext
+{
+    bool SingleUse = false;    // callee chamado uma unica vez no modulo
+    bool ConstantArgs = false; // pelo menos um argumento e constante
+};
+
+bool HasConstantArgument(const Instruction& call)
+{
+    if (!call.Extra) return false;
+    for (const Value& arg : call.Extra->Arguments)
+    {
+        if (arg.Kind == ValueKind::Constant) return true;
+    }
+    return false;
+}
+
+bool IsInlineCandidate(const Function& caller, const Function& callee, const InlineContext& ctx)
 {
     if (&caller == &callee || callee.Inline == Exir::Function::InlineMode::Never) return false;
     if (callee.Blocks.empty() || callee.Locals.size() < callee.Parameters.size()) return false;
@@ -619,7 +840,16 @@ bool IsInlineCandidate(const Function& caller, const Function& callee)
     for (const LocalSlot& slot : callee.Locals)
         if (slot.IsFramePinned || slot.IsVolatile) return false;
 
-    const std::size_t limit = (callee.Inline == Exir::Function::InlineMode::Always) ? kAlwaysInlineMaxInstructions : kInlineMaxInstructions;
+    std::size_t limit = kInlineMaxInstructions;
+    if (callee.Inline == Exir::Function::InlineMode::Always)
+    {
+        limit = kAlwaysInlineMaxInstructions;
+    }
+    else
+    {
+        if (ctx.SingleUse) limit = std::max(limit, kSingleUseInlineMaxInstructions);
+        if (ctx.ConstantArgs) limit = std::max(limit, kConstantArgInlineMaxInstructions);
+    }
     std::size_t totalInsts = 0;
     for (const auto& b : callee.Blocks)
     {
@@ -834,6 +1064,7 @@ void InlineMultiBlockCall(
 bool InlineCallsInFunction(
     Function& caller,
     const std::unordered_map<std::string, Function*>& funcsByName,
+    const std::unordered_map<std::string, std::size_t>& callSites,
     std::uint32_t ptrBits
 )
 {
@@ -841,10 +1072,14 @@ bool InlineCallsInFunction(
     std::uint32_t nextTemp = NextTempId(caller);
     std::uint32_t nextLocal = NextLocalId(caller);
 
+    // Resultado das chamadas de bloco unico ja inlinadas, por id de temporario
+    // da chamada. E da funcao inteira porque o valor pode ser usado num bloco
+    // posterior ao da chamada.
+    std::unordered_map<std::uint32_t, Value> retReplacements;
+
     for (std::size_t bIdx = 0; bIdx < caller.Blocks.size(); ++bIdx)
     {
         std::vector<Instruction> rebuilt;
-        std::unordered_map<std::uint32_t, Value> retReplacements;
         auto& block = caller.Blocks[bIdx];
         rebuilt.reserve(block->Instructions.size());
 
@@ -860,7 +1095,18 @@ bool InlineCallsInFunction(
             }
 
             auto fit = funcsByName.find(inst.Extra->Text);
-            if (fit == funcsByName.end() || !IsInlineCandidate(caller, *fit->second) ||
+            if (fit == funcsByName.end())
+            {
+                rebuilt.push_back(std::move(inst));
+                continue;
+            }
+
+            InlineContext ctx;
+            const auto countIt = callSites.find(fit->second->Name);
+            ctx.SingleUse = countIt != callSites.end() && countIt->second == 1;
+            ctx.ConstantArgs = HasConstantArgument(inst);
+
+            if (!IsInlineCandidate(caller, *fit->second, ctx) ||
                 inst.Extra->Arguments.size() != fit->second->Parameters.size())
             {
                 rebuilt.push_back(std::move(inst));
@@ -907,6 +1153,10 @@ bool InlineCallsInFunction(
             block->Instructions = std::move(rebuilt);
         }
     }
+
+    // Usos em blocos seguintes ao da chamada: a reconstrucao bloco a bloco nao
+    // os ve. Resolve as cadeias de substituicoes de uma vez.
+    ApplyInlinedValueReplacements(caller, retReplacements);
     return changed;
 }
 
@@ -1168,6 +1418,29 @@ void PruneUnusedImportsAndExterns(Ir& ir)
     );
 }
 
+// Conta as chamadas de cada funcao no modulo inteiro. O inlining por contexto
+// usa esta contagem para distinguir uma rotina usada uma vez de uma partilhada
+// por varios call sites.
+std::unordered_map<std::string, std::size_t> CountCallSites(const Ir& ir)
+{
+    std::unordered_map<std::string, std::size_t> counts;
+    for (const auto& fn : ir.Functions)
+    {
+        if (!fn) continue;
+        for (const auto& block : fn->Blocks)
+        {
+            if (!block) continue;
+            for (const Instruction& inst : block->Instructions)
+            {
+                if (inst.Op == OpCode::Call && inst.Extra) ++counts[inst.Extra->Text];
+            }
+            if (block->Terminator.Op == OpCode::Call && block->Terminator.Extra)
+                ++counts[block->Terminator.Extra->Text];
+        }
+    }
+    return counts;
+}
+
 } // namespace
 
 void ExirOptimizer::Optimize(Ir& ir, int optLevel)
@@ -1178,13 +1451,15 @@ void ExirOptimizer::Optimize(Ir& ir, int optLevel)
     for (auto& fn : ir.Functions)
         if (fn) funcsByName[fn->Name] = fn.get();
 
+    const std::unordered_map<std::string, std::size_t> callSites = CountCallSites(ir);
+
     for (auto& fn : ir.Functions)
     {
         if (!fn) continue;
         OptimizeFunction(*fn);
         for (int inlineRound = 0; inlineRound < 2; ++inlineRound)
         {
-            if (!InlineCallsInFunction(*fn, funcsByName, ir.TargetPointerBits)) break;
+            if (!InlineCallsInFunction(*fn, funcsByName, callSites, ir.TargetPointerBits)) break;
             OptimizeFunction(*fn);
         }
     }
