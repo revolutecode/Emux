@@ -1556,8 +1556,6 @@ bool CompilerDriver::RunLink(
     request.Libraries = libraries;
     request.Kind = project.linker;
     request.Target = project.target;
-    // Runtime numerico injetado como IR Emux; nao incluido no linker.
-    request.IncludeNumericRuntime = false;
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
     request.CreateArchive = project.type == "static";

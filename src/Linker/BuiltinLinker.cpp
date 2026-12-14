@@ -2,10 +2,6 @@
 #include "Emux/Linker/CoffReader.hpp"
 #include "Emux/Linker/ElfReader.hpp"
 
-#ifdef EMUX_HAS_EMBEDDED_RUNTIME_COFF_X64
-#include "Emux/Generator/RuntimeObject.hpp"
-#endif
-
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -735,21 +731,6 @@ int BuiltinLinker::Link(const LinkRequest& request)
         objects.push_back(std::move(obj));
         objectNames.push_back(path.filename().string());
     }
-
-#ifdef EMUX_HAS_EMBEDDED_RUNTIME_COFF_X64
-    if (request.IncludeNumericRuntime)
-    {
-        CoffObject rtObj;
-        std::string err;
-        if (!ParseCoffObject(std::span<const std::uint8_t>(NumericRuntimeCoffX64, NumericRuntimeCoffX64Size), rtObj, err))
-        {
-            WriteLog(request.LogPath, "embedded runtime COFF invalid: " + err + "\n");
-            return 1;
-        }
-        objects.push_back(std::move(rtObj));
-        objectNames.push_back("<embedded-runtime>");
-    }
-#endif
 
     // 1. Merge sections into Text / RData / Data / Bss buckets.
     std::vector<std::uint8_t> textBytes;

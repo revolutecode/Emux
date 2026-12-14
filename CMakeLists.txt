@@ -10,8 +10,6 @@ project(Emux
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${EMUX_VERSION_FILE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.hpp.in"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeSource.hpp.in"
-    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/emux_rt.c"
 )
 
 
@@ -59,39 +57,8 @@ configure_file(
 # O runtime numerico vive como texto C dentro do emux e e compilado com o gcc
 # do utilizador na altura do link.
 file(MAKE_DIRECTORY "${EMUX_GENERATED_INCLUDE_DIR}/Emux/Generator")
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/runtime/emux_rt.c" EMUX_RUNTIME_SOURCE)
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RuntimeSource.hpp.in"
-    "${EMUX_GENERATED_INCLUDE_DIR}/Emux/Generator/RuntimeSource.hpp"
-    @ONLY
-)
 
 add_executable(emux ${EMUX_SOURCES})
-
-if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MSVC)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(EMUX_RT_X64_OBJ "${EMUX_GENERATED_INCLUDE_DIR}/Emux/Generator/emux_rt_x64.obj")
-    set(EMUX_RT_X64_HPP "${EMUX_GENERATED_INCLUDE_DIR}/Emux/Generator/RuntimeObject.hpp")
-    add_custom_command(
-        OUTPUT "${EMUX_RT_X64_OBJ}" "${EMUX_RT_X64_HPP}"
-        COMMAND "${CMAKE_C_COMPILER}"
-            -c -O2 -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
-            -fno-asynchronous-unwind-tables -fno-ident -m64
-            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/emux_rt.c"
-            -o "${EMUX_RT_X64_OBJ}"
-        COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-            "${EMUX_RT_X64_OBJ}"
-            "${EMUX_RT_X64_HPP}"
-            NumericRuntimeCoffX64
-        DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/emux_rt.c"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_binary.py"
-        COMMENT "Precompiling and embedding numeric runtime COFF x64"
-        VERBATIM
-    )
-    add_custom_target(emux-runtime-obj DEPENDS "${EMUX_RT_X64_HPP}")
-endif()
 
 target_compile_options(emux PRIVATE $<$<CONFIG:Debug>:-g;-O0>)
 
@@ -169,8 +136,4 @@ target_link_libraries(
 
 if(WIN32)
     target_link_libraries(emux PRIVATE emux::tinycc)
-    if(TARGET emux-runtime-obj)
-        add_dependencies(emux emux-runtime-obj)
-        target_compile_definitions(emux PRIVATE EMUX_HAS_EMBEDDED_RUNTIME_COFF_X64=1)
-    endif()
 endif()

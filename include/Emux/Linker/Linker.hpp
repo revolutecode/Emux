@@ -27,9 +27,6 @@ struct LinkRequest
     LinkerKind Kind = LinkerKind::Gcc;
     TargetFormat Target = DefaultTargetFormat();
 
-    // O linker TinyCC compila o runtime C em memoria em vez de receber um
-    // objeto compilado pelo gcc (que seria COFF e o libtcc so le ELF).
-    bool IncludeNumericRuntime = false;
     bool CreateArchive = false;
     // Diretorio com os assets do TinyCC (include/, lib/*.def, alloca.S),
     // tipicamente <dir do emux.exe>/libs/tcc.

@@ -1,7 +1,5 @@
 #include "Emux/Linker/Linker.hpp"
 
-#include "Emux/Generator/RuntimeSource.hpp"
-
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -112,18 +110,7 @@ int TccLinker::Link(const LinkRequest& request)
         return 1;
     }
 
-    if (request.IncludeNumericRuntime)
-    {
-        if (tcc_compile_string(state, NumericRuntimeSourceText) != 0)
-        {
-            tcc_delete(state);
-            WriteLog(request.LogPath, log.empty() ? "could not compile the numeric runtime.\n" : log);
-            return 1;
-        }
-    }
-
-    // O runtime usa VLA; o TinyCC baixa-as para chamadas a alloca, que vive em
-    // lib/alloca.S. O ficheiro e compilado como parte do link.
+    // O TinyCC usa alloca para VLA; o stub vive em lib/alloca.S do runtime do tcc.
     const std::filesystem::path allocaSource = request.TccRuntimeDir / "lib" / "alloca.S";
     if (std::filesystem::exists(allocaSource))
     {

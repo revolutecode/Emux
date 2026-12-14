@@ -11,7 +11,6 @@
 #include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 #include <Emux/Compiler/DiagnosticCode.hpp>
 #include <Emux/Core/Logger.hpp>
-#include <Emux/Generator/NumericRuntime.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -1162,16 +1161,6 @@ int TestRunner::Run()
                 break;
             }
         }
-    }
-    // O linker TinyCC compila o runtime em memoria; so o caminho gcc precisa
-    // do objeto COFF pre-compilado.
-    if (m_Options.target == Emux::TargetFormat::Pe && needsX64Runtime && m_Options.linker == LinkerKind::Gcc)
-    {
-        std::error_code ec;
-        const fs::path runtimeDir = fs::path("tests/out") / ".runtime";
-        fs::create_directories(runtimeDir, ec);
-        fs::path rtObj;
-        PrepareNumericRuntime(runtimeDir, rtObj, runtimeDir / "runtime.log");
     }
 
     unsigned jobs = m_Options.jobs > 0 ? m_Options.jobs : std::thread::hardware_concurrency();
