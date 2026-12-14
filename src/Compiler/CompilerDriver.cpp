@@ -1089,12 +1089,14 @@ bool CompilerDriver::RunLowering(
     return Lowering::LowerAll(modules, PointerBits(project.arch), jobs, diagnostics);
 }
 
-// Carrega runtime.ex do diretorio do executavel, passa pelo pipeline completo
-// e injeta as funcoes no IR de cada modulo do usuario (antes do otimizador).
-bool CompilerDriver::LoadAndInjectRuntime(
-    std::vector<Module>& modules,
+// Carrega runtime.ex do diretorio do executavel e passa-o pelo pipeline
+// completo (frontend, semantica e lowering). As rotinas saem com o nome base
+// (ex.: __emux_wadd); o sufixo privado de cada modulo so e acrescentado na
+// injecao.
+bool CompilerDriver::LoadRuntime(
     const Config::Project& project,
-    unsigned jobs,
+    std::vector<std::unique_ptr<Exir::Function>>& functions,
+    Exir::HelperSet& available,
     Diagnostics& diagnostics
 )
 {
@@ -1188,54 +1190,124 @@ bool CompilerDriver::LoadAndInjectRuntime(
         return false;
     }
 
-    // Extrai as funcoes do runtime
-    std::vector<std::unique_ptr<Exir::Function>> rtFunctions;
-    std::unordered_map<std::string, std::string> nameMap; // old name -> new name
+    // Extrai as funcoes do runtime com o nome base (sem sufixo de modulo).
+    std::unordered_map<std::string, std::string> renamed; // nome antigo -> base
     for (auto& func : rtModule.Ir.Functions)
     {
-        if (func)
+        if (!func) continue;
+
+        // Marcamos como exportada para o otimizador nao eliminar rotinas que
+        // so o codegen (fora da IR) referencia, como __emux_wcopy.
+        func->IsExported = true;
+
+        // Remove o prefixo do modulo 'Runtime_' (ReplaceDoublePoints converte
+        // '::' para '_') para que as funcoes tenham o nome esperado pelo
+        // codigo do usuario (ex: '__emux_q_div').
+        const std::string oldName = func->Name;
+        if (func->Name.rfind("Runtime_", 0) == 0)
         {
-            // Cada modulo recebe uma copia com sufixo proprio. Marcamos como
-            // exportada para o otimizador nao eliminar funcoes que so o
-            // codegen (fora da IR) referencia, como __emux_wcopy/__emux_wcmp.
-            func->IsExported = true;
-            // Remove o prefixo do modulo 'Runtime_' (ReplaceDoublePoints converte '::' para '_')
-            // para que as funcoes tenham o nome esperado pelo codigo do usuario (ex: '__emux_q_div')
-            std::string oldName = func->Name;
-            std::string newName = func->Name;
-            if (newName.rfind("Runtime_", 0) == 0)
-            {
-                newName = newName.substr(8); // remove "Runtime_"
-            }
-            if (oldName != newName)
-            {
-                nameMap[oldName] = newName;
-            }
-            func->Name = newName;
-            rtFunctions.push_back(std::move(func));
+            func->Name = func->Name.substr(8); // remove "Runtime_"
         }
+        if (oldName != func->Name)
+        {
+            renamed.emplace(oldName, func->Name);
+        }
+
+        available.insert(func->Name);
+        functions.push_back(std::move(func));
     }
     rtModule.Ir.Functions.clear();
 
-    // Injeta em cada modulo do usuario
-    for (Module& module : modules)
+    // Normaliza as chamadas dentro do runtime para o nome base. O lowering
+    // qualifica-as com o prefixo 'Runtime_' (Runtime_rt_copy); sem esta troca
+    // ficariam a apontar para simbolos que ja nao existem.
+    auto renameCalls = [&renamed](Exir::Instruction& inst)
     {
+        if (inst.Op != Exir::OpCode::Call || !inst.Extra) return;
+        auto it = renamed.find(inst.Extra->Text);
+        if (it != renamed.end()) inst.Extra->Text = it->second;
+    };
+    for (const auto& func : functions)
+    {
+        for (const auto& block : func->Blocks)
+        {
+            if (!block) continue;
+            for (Exir::Instruction& inst : block->Instructions) renameCalls(inst);
+            renameCalls(block->Terminator);
+        }
+    }
+
+    return true;
+}
+
+void CompilerDriver::InjectRuntime(
+    std::vector<Module>& modules,
+    const std::vector<std::unique_ptr<Exir::Function>>& functions,
+    const Exir::HelperSet& available,
+    const std::vector<Exir::HelperSet>& used
+)
+{
+    std::size_t totalInjected = 0;
+
+    // Injeta em cada modulo do usuario so as rotinas alcancaveis a partir das
+    // chamadas desse modulo.
+    for (std::size_t i = 0; i < modules.size(); ++i)
+    {
+        Module& module = modules[i];
         if (!module.Frontend.AST) continue;
+
+        // Conjunto alcancavel a partir das chamadas do codigo deste modulo.
+        Exir::HelperSet reachable = i < used.size() ? used[i] : Exir::HelperSet{};
+
+        // O codegen copia regioes com __emux_wcopy sem passar pela IR; a rotina
+        // tem de existir mesmo que nenhuma operacao reescrita a tenha pedido.
+        reachable.insert("__emux_wcopy");
+
+        // Fecho transitivo: as rotinas do runtime chamam outras (rt_* e
+        // __emux_*), por isso uma rotina usada arrasta as suas dependencias.
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            for (const auto& func : functions)
+            {
+                if (!func || !reachable.contains(func->Name)) continue;
+
+                auto followCall = [&](const Exir::Instruction& inst)
+                {
+                    if (inst.Op != Exir::OpCode::Call || !inst.Extra) return;
+                    const std::string& callee = inst.Extra->Text;
+                    if (!available.contains(callee)) return;
+                    if (reachable.insert(callee).second) grew = true;
+                };
+
+                for (const auto& block : func->Blocks)
+                {
+                    if (!block) continue;
+                    for (const Exir::Instruction& inst : block->Instructions) followCall(inst);
+                    followCall(block->Terminator);
+                }
+            }
+        }
 
         // Sufixo unico por modulo para evitar conflitos de link (cada modulo tem copia privada)
         const std::string moduleSuffix = "_" + module.Name;
 
-        // Mapa de renomeacao: nome original -> nome com sufixo do modulo
+        // Mapa de renomeacao: nome base -> nome com sufixo do modulo. Cobre as
+        // chamadas dentro das rotinas clonadas e as chamadas do codigo do
+        // usuario criadas pelo lowering nao nativo.
         std::unordered_map<std::string, std::string> moduleNameMap;
-        for (const auto& [oldName, newName] : nameMap)
+        for (const auto& rtFunc : functions)
         {
-            moduleNameMap[oldName] = newName + moduleSuffix;
-            moduleNameMap[newName] = newName + moduleSuffix; // tambem cobre o nome ja renomeado
+            if (!rtFunc || !reachable.contains(rtFunc->Name)) continue;
+            moduleNameMap[rtFunc->Name] = rtFunc->Name + moduleSuffix;
         }
 
         // Adiciona as funcoes do runtime com nomes unicos por modulo
-        for (auto& rtFunc : rtFunctions)
+        for (const auto& rtFunc : functions)
         {
+            if (!rtFunc || !reachable.contains(rtFunc->Name)) continue;
+
             // Clona a funcao para cada modulo (deep clone com CFG)
             auto clone = rtFunc->Clone();
 
@@ -1269,6 +1341,7 @@ bool CompilerDriver::LoadAndInjectRuntime(
             }
 
             module.Ir.Functions.push_back(std::move(clone));
+            ++totalInjected;
         }
 
         // Atualiza chamadas DO CODIGO DO USUARIO para as funcoes do runtime
@@ -1309,8 +1382,9 @@ bool CompilerDriver::LoadAndInjectRuntime(
 
         // Remove simbolos do runtime de ExternalFunctions (evita extern + definicao local)
         std::unordered_set<std::string> rtNames;
-        for (const auto& rtFunc : rtFunctions)
+        for (const auto& rtFunc : functions)
         {
+            if (!rtFunc || !reachable.contains(rtFunc->Name)) continue;
             rtNames.insert(rtFunc->Name + moduleSuffix);
         }
         auto& extFuncs = module.Ir.ExternalFunctions;
@@ -1324,8 +1398,11 @@ bool CompilerDriver::LoadAndInjectRuntime(
         module.Ir.Name = "RuntimeInjected"; // flag simples
     }
 
-    if (!m_Options.quiet) Logger::Info("Runtime injected into " + std::to_string(modules.size()) + " module(s).");
-    return true;
+    if (!m_Options.quiet)
+    {
+        Logger::Info("Runtime injected: " + std::to_string(totalInjected) + " helper copy(ies) across " +
+            std::to_string(modules.size()) + " module(s).");
+    }
 }
 
 bool CompilerDriver::RunExirOptimization(std::vector<Module>& modules, unsigned optLevel)
@@ -1493,18 +1570,37 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!PrepareBuildLayout(project, projectInterface, modules, layout, diagnostics)) return false;
     if (m_Options.dumpAst) DumpAstSidecar(layout.Base, modules);
     if (!RunLowering(modules, project, jobs, diagnostics)) return false;
-    // Injeta o runtime (escrito em Emux) no IR de cada modulo antes do otimizador
-    if (!LoadAndInjectRuntime(modules, project, jobs, diagnostics)) return false;
-    // Reescreve as operacoes nao nativas em chamadas ao runtime injetado, para
-    // que o otimizador as veja (e possa inlinar os helpers pequenos) e o
-    // gerador so tenha de baixar operacoes nativas.
+
+    // Carrega o runtime (escrito em Emux) antes do lowering nao nativo: e a
+    // lista de helpers disponiveis que decide o que pode ser reescrito.
+    std::vector<std::unique_ptr<Exir::Function>> runtimeFunctions;
+    Exir::HelperSet runtimeAvailable;
+    if (!LoadRuntime(project, runtimeFunctions, runtimeAvailable, diagnostics)) return false;
+
+    // Reescreve as operacoes nao nativas em chamadas ao runtime, para que o
+    // otimizador as veja (e possa inlinar os helpers pequenos) e o gerador so
+    // tenha de baixar operacoes nativas. Os helpers efetivamente usados ficam
+    // registados por modulo para a injecao seletiva.
+    std::vector<Exir::HelperSet> usedHelpers(modules.size());
+    for (std::size_t i = 0; i < modules.size(); ++i)
+    {
+        Module& module = modules[i];
+
+        // Modulos vindos da cache nao tem IR carregado: reescrever apagaria o
+        // texto guardado no objeto. Modulos sem AST tambem nao recebem o
+        // runtime, por isso nao podem ficar com chamadas a ele.
+        if (module.FromCache || !module.Frontend.AST) continue;
+
+        RewriteNonNativeOps(module.Ir, runtimeAvailable, usedHelpers[i]);
+    }
+
+    // Injeta so as rotinas do runtime alcancaveis a partir dessas chamadas.
+    InjectRuntime(modules, runtimeFunctions, runtimeAvailable, usedHelpers);
+
     for (Module& module : modules)
     {
-        // Modulos vindos da cache nao tem IR carregado: reescrever apagaria o
-        // texto guardado no objeto.
-        if (module.FromCache) continue;
+        if (module.FromCache || !module.Frontend.AST) continue;
 
-        RewriteNonNativeOps(module.Ir);
         // O texto do IR e o registo do que seguiu para o gerador; sem isto o
         // dump .pre.exir (e o .exir a -O0) mostraria o IR anterior a injecao.
         module.IrText = Exir::Printer::ToString(module.Ir);

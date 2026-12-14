@@ -8,8 +8,10 @@
 #include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
+#include <Emux/Exir/NonNativeLowering.hpp>
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -70,9 +72,26 @@ public:
     bool RunSemantic(std::vector<Module>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
     bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<Module>& modules, BuildLayout& layout, Diagnostics& diagnostics);
     bool RunLowering(std::vector<Module>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
-    // Carrega runtime.ex do diretorio do executavel, passa pelo pipeline completo
-    // e injeta as funcoes no IR de cada modulo do usuario (antes do otimizador).
-    bool LoadAndInjectRuntime(std::vector<Module>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
+    // Carrega runtime.ex do diretorio do executavel e passa-o pelo pipeline
+    // completo. As rotinas ficam com o nome base (ex.: __emux_wadd) e os nomes
+    // base vao para 'available'; o sufixo privado de cada modulo e acrescentado
+    // so na injecao.
+    bool LoadRuntime(
+        const Config::Project& project,
+        std::vector<std::unique_ptr<Exir::Function>>& functions,
+        Exir::HelperSet& available,
+        Diagnostics& diagnostics
+    );
+    // Injeta em cada modulo apenas as rotinas do runtime alcancaveis a partir
+    // das chamadas registadas em 'used' (fecho transitivo sobre as chamadas
+    // dentro do proprio runtime), mais as que o codegen referencia sem passar
+    // pela IR. 'used' tem uma entrada por modulo, na mesma ordem.
+    void InjectRuntime(
+        std::vector<Module>& modules,
+        const std::vector<std::unique_ptr<Exir::Function>>& functions,
+        const Exir::HelperSet& available,
+        const std::vector<Exir::HelperSet>& used
+    );
     // Etapa dedicada de otimizacao sobre Exir::Ir (pos-Lowering, pre-Generator).
     bool RunExirOptimization(std::vector<Module>& modules, unsigned optLevel);
     bool RunCodegen(std::vector<Module>& modules, const Config::Project& project, const BuildLayout& layout, unsigned jobs, Diagnostics& diagnostics, std::size_t& compiledCount);

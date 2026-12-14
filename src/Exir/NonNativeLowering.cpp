@@ -137,9 +137,11 @@ bool IsRuntimeFunctionName(std::string_view name)
 class FunctionRewriter
 {
 public:
-    FunctionRewriter(Function& function, const Ir& ir)
+    FunctionRewriter(Function& function, const Ir& ir,
+                     const HelperSet& available, HelperSet& used)
         : m_Fn(function)
-        , m_Ir(ir)
+        , m_Available(available)
+        , m_Used(used)
         , m_AddrTy(Type::MakePointer(Type::MakeUnsigned(8), ir.TargetPointerBits))
     {
         for (const auto& block : m_Fn.Blocks)
@@ -192,24 +194,17 @@ private:
 
     std::uint32_t NewTemp() { return m_NextTemp++; }
 
-    // Procura o nome real do helper no modulo: o runtime injetado acrescenta
-    // "_<Modulo>" a cada funcao (ex: __emux_wadd_Main).
+    // Procura o helper no conjunto de rotinas que o runtime carregado oferece.
+    // O nome devolvido e o nome base: a injecao acrescenta depois o sufixo do
+    // modulo a todas as chamadas.
     std::string ResolveHelper(std::string_view base) const
     {
-        for (const auto& fn : m_Ir.Functions)
+        if (!m_Available.contains(std::string(base)))
         {
-            if (!fn) continue;
-
-            const std::string& name = fn->Name;
-            if (name.size() > base.size() &&
-                name.compare(0, base.size(), base) == 0 &&
-                name[base.size()] == '_')
-            {
-                return name;
-            }
+            return {};
         }
 
-        return {};
+        return std::string(base);
     }
 
     // Endereco de um local de rascunho com pelo menos 'bytes' uteis.
@@ -329,6 +324,10 @@ private:
                     const std::string& symbol, const Type& returnType,
                     std::vector<Value> arguments, Value* result = nullptr)
     {
+        // Toda a chamada sai daqui, logo e aqui que os helpers efetivamente
+        // usados ficam registados para a injecao seletiva.
+        m_Used.insert(symbol);
+
         Instruction call;
         call.Op = OpCode::Call;
         call.ResultTy = returnType;
@@ -980,7 +979,8 @@ private:
     }
 
     Function& m_Fn;
-    const Ir& m_Ir;
+    const HelperSet& m_Available;
+    HelperSet& m_Used;
     Type m_AddrTy;
 
     std::uint32_t m_NextTemp = 0;
@@ -992,7 +992,7 @@ private:
 
 } // namespace
 
-void RewriteNonNativeOps(Ir& ir)
+void RewriteNonNativeOps(Ir& ir, const HelperSet& available, HelperSet& used)
 {
     for (auto& fn : ir.Functions)
     {
@@ -1002,7 +1002,7 @@ void RewriteNonNativeOps(Ir& ir)
         // la dentro viraria uma chamada recursiva.
         if (IsRuntimeFunctionName(fn->Name)) continue;
 
-        FunctionRewriter rewriter(*fn, ir);
+        FunctionRewriter rewriter(*fn, ir, available, used);
         rewriter.Run();
     }
 }
