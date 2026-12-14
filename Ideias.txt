@@ -227,6 +227,22 @@ completa e a suite fica verde (regra 1).
     - Testes alvo: `exec_implicit`, `exec_comptime_types`, `err_type_expression`,
       novos casos de variáveis locais, returns, structs e `using` sem `[[const]]`.
 
+18. JobSystem para paralelismo de fases de compilacao [criada: 2026-12-14 | estado: pendente]
+   - O `Parallel::For` atual executa um corpo sobre indices usando ate N threads,
+     mas bloqueia ate todos terminarem (join no fim). Isso impede que modulos
+     independentes avancem para a proxima fase assim que terminam a sua;
+     todos esperam o modulo mais lento.
+   - Objetivo: substituir/ complementar o Parallel::For por um JobSystem com
+     fila de trabalhos e dependencias entre fases (frontend -> semantica ->
+     lowering -> otimizacao -> codegen -> link).
+   - Cada modulo e um trabalho; quando um modulo termina a fase N, fica
+     elegivel para a fase N+1 imediatamente, sem esperar os outros modulos
+     terminarem a fase N.
+   - Requer: grafo de dependencias entre fases, fila de trabalhos thread-safe,
+     contador de referencias para dependencias, e sinalizacao de conclusao.
+   - Isso melhora o tempo total de compilacao em projetos com muitos modulos
+     de tamanhos heterogeneos.
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
@@ -239,8 +255,9 @@ portável e alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representaç
 explícita e projetos como módulos) entra com o grafo de projetos.
 A ideia 5 fica adiada por decisão de 2026-12-03.
 A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
-As ideias transversais e as lacunas restantes avançam à medida que estes itens
-entram.
+A ideia 18 (JobSystem) é uma otimização transversal da infraestrutura de
+compilação. As ideias transversais e as lacunas restantes avançam à medida que
+estes itens entram.
 
 === Ideias deprecadas ===
 
