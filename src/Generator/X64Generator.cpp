@@ -79,14 +79,6 @@ const char* OpName(Exir::OpCode op)
     }
 }
 
-// Empacotamento entendido pelo runtime: bits | (expoente << 20).
-std::uint64_t FloatSpec(const Exir::Type& type)
-{
-    const Exir::Type repr = type.Representation();
-    return static_cast<std::uint64_t>(repr.Bits) |
-        (static_cast<std::uint64_t>(repr.FloatExponentBits()) << 20);
-}
-
 std::string Hex64(std::uint64_t value)
 {
     static constexpr char digits[] = "0123456789ABCDEF";
@@ -990,22 +982,28 @@ void X64Generator::EmitArithmetic(
     const Exir::Value& left = inst.Operands[0];
     const Exir::Value& right = inst.Operands[1];
 
-    if (type.IsFloat())
+    // Float, regioes largas e as restantes contas em ponto fixo sao baixadas
+    // para o runtime antes do otimizador (NonNativeLowering). A soma e a
+    // subtracao escalares em ponto fixo continuam nativas: os dois lados ja
+    // partilham a escala, pelo que basta a soma inteira do padrao canonico.
+    if (type.IsFloat() || IsRegion(type) || type.IsFixed())
     {
-        EmitFloatBinary(out, inst, slots);
-        return;
-    }
+        const bool fixedAddSub = type.IsFixed() && !IsRegion(type) &&
+            (inst.Op == Exir::OpCode::Add || inst.Op == Exir::OpCode::Sub);
 
-    if (type.IsFixed())
-    {
-        EmitFixedBinary(out, inst, slots);
-        return;
-    }
+        if (!fixedAddSub)
+        {
+            throw std::runtime_error(
+                std::string("Backend x64: operacao nao nativa chegou ao gerador (") +
+                OpName(inst.Op) + ")."
+            );
+        }
 
-    if (IsRegion(type))
-    {
-        EmitWideBinary(out, inst, slots);
-        EmitWideMask(out, inst.DstId, type, slots);
+        EmitOperand(out, left, type, "rax", slots);
+        EmitOperand(out, right, type, "rcx", slots);
+        out << "    " << (inst.Op == Exir::OpCode::Sub ? "sub" : "add") << " rax, rcx\n";
+        EmitIsolate(out, "rax", type);
+        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
         return;
     }
 
@@ -1129,270 +1127,6 @@ void X64Generator::EmitArithmetic(
     EmitIsolate(out, "rax", type);
     out << "    mov qword " << dstMem << ", rax\n";
 }
-
-void X64Generator::EmitWideBinary(
-    std::ostringstream& out,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    const Exir::Type& type = inst.ResultTy;
-    const std::uint32_t bytes = StorageBytes(type);
-    const std::string dstMem = SlotMemory(slots, inst.DstId, SlotBytes(type));
-
-    if (inst.Op == Exir::OpCode::Shl || inst.Op == Exir::OpCode::LShr ||
-        inst.Op == Exir::OpCode::AShr)
-    {
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        out << "    lea rcx, " << dstMem << "\n";
-        EmitShiftCount(out, inst.Operands[1], bytes, slots);
-        out << "    mov r9d, " << bytes << "\n";
-        std::string helper;
-        if (inst.Op == Exir::OpCode::Shl) helper = GetRuntimeFunctionName("__emux_wshl");
-        else if (inst.Op == Exir::OpCode::LShr) helper = GetRuntimeFunctionName("__emux_wshr");
-        else helper = GetRuntimeFunctionName("__emux_wsar");
-        out << "    call " << helper << "\n";
-        return;
-    }
-
-    if (inst.Op == Exir::OpCode::SDiv || inst.Op == Exir::OpCode::UDiv)
-    {
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-        out << "    lea rcx, " << dstMem << "\n";
-        out << "    mov r9d, " << bytes << "\n";
-        std::string helper = (inst.Op == Exir::OpCode::SDiv)
-            ? GetRuntimeFunctionName("__emux_wsdiv")
-            : GetRuntimeFunctionName("__emux_wudiv");
-        out << "    call " << helper << "\n";
-        return;
-    }
-
-    if (inst.Op == Exir::OpCode::SRem)
-    {
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-        out << "    lea rcx, " << dstMem << "\n";
-        out << "    mov r9d, " << bytes << "\n";
-        std::string helper = GetRuntimeFunctionName("__emux_wsrem");
-        out << "    call " << helper << "\n";
-        return;
-    }
-
-    if (inst.Op == Exir::OpCode::URem)
-    {
-        // Mesma ABI das restantes operacoes largas: rcx=dst, rdx=a, r8=b,
-        // r9d=n. A variante antiga (__emux_wudivmod com n em r10d) obrigava
-        // o wrapper Emux a ler um registo que nao e o 5.o argumento da ABI,
-        // pelo que n chegava a zero e o divisor era dado como nulo.
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-        out << "    lea rcx, " << dstMem << "\n";
-        out << "    mov r9d, " << bytes << "\n";
-        out << "    call " << GetRuntimeFunctionName("__emux_wurem") << "\n";
-        return;
-    }
-
-    std::string helper;
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Add: helper = GetRuntimeFunctionName("__emux_wadd"); break;
-        case Exir::OpCode::Sub: helper = GetRuntimeFunctionName("__emux_wsub"); break;
-        case Exir::OpCode::Mul: helper = GetRuntimeFunctionName("__emux_wmul"); break;
-        case Exir::OpCode::And: helper = GetRuntimeFunctionName("__emux_wand"); break;
-        case Exir::OpCode::Or: helper = GetRuntimeFunctionName("__emux_wor"); break;
-        case Exir::OpCode::Xor: helper = GetRuntimeFunctionName("__emux_wxor"); break;
-        default: break;
-    }
-
-    if (helper.empty())
-    {
-        throw std::runtime_error(
-            std::string("Backend x64: operacao larga nao suportada (") + OpName(inst.Op) + ")."
-        );
-    }
-
-    EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-    EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-    out << "    lea rcx, " << dstMem << "\n";
-    out << "    mov r9d, " << bytes << "\n";
-    out << "    call " << helper << "\n";
-}
-
-void X64Generator::EmitShiftCount(
-    std::ostringstream& out,
-    const Exir::Value& count,
-    std::uint32_t bytes,
-    StackSlots& slots
-)
-{
-    const std::string huge = NewLabel("wcnt_huge");
-    const std::string done = NewLabel("wcnt_done");
-    const std::uint64_t bits = static_cast<std::uint64_t>(bytes) * 8;
-
-    if (IsRegion(count.Ty))
-    {
-        // A contagem e um valor largo: so os 32 bits baixos contam, qualquer
-        // byte alto nao nulo excede a largura total.
-        EmitOperandAddress(out, count, slots, "r11", 0);
-
-        const std::string scan = NewLabel("wcnt");
-        out << "    mov r8d, [r11]\n";
-        out << "    mov r10d, 4\n";
-        out << scan << ":\n";
-        out << "    cmp r10d, " << StorageBytes(count.Ty) << "\n";
-        out << "    jae " << done << "\n";
-        out << "    cmp byte [r11+r10], 0\n";
-        out << "    jne " << huge << "\n";
-        out << "    inc r10d\n";
-        out << "    jmp " << scan << "\n";
-    }
-    else
-    {
-        EmitOperand(out, count, count.Ty, "r8", slots);
-        out << "    cmp r8, " << bits << "\n";
-        out << "    jb " << done << "\n";
-    }
-
-    out << huge << ":\n";
-    out << "    mov r8d, -1\n";
-    out << done << ":\n";
-}
-
-void X64Generator::EmitFloatBinary(
-    std::ostringstream& out,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    const Exir::Type& type = inst.ResultTy;
-    const Exir::Type repr = type.Representation();
-
-    std::string helper;
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Add: helper = GetRuntimeFunctionName("__emux_f_add"); break;
-        case Exir::OpCode::Sub: helper = GetRuntimeFunctionName("__emux_f_sub"); break;
-        case Exir::OpCode::Mul: helper = GetRuntimeFunctionName("__emux_f_mul"); break;
-        case Exir::OpCode::SDiv:
-        case Exir::OpCode::UDiv: helper = GetRuntimeFunctionName("__emux_f_div"); break;
-        default: break;
-    }
-
-    if (helper.empty())
-    {
-        throw std::runtime_error(
-            "Backend x64: operacao binaria em float '" + repr.ToString() + "'."
-        );
-    }
-
-    EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-    EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-    out << "    lea rcx, " << SlotMemory(slots, inst.DstId, SlotBytes(type)) << "\n";
-    out << "    mov r9d, " << FloatSpec(repr) << "\n";
-
-    // A função já está definida no módulo (runtime injetado), não precisa de AddExtern
-    out << "    call " << helper << "\n";
-
-    EmitNormalizeSlot(out, inst.DstId, type, slots);
-}
-
-void X64Generator::EmitFixedBinary(
-    std::ostringstream& out,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    const Exir::Type& type = inst.ResultTy;
-    const Exir::Type repr = type.Representation();
-    const std::uint32_t bytes = StorageBytes(type);
-
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Add:
-        case Exir::OpCode::Sub:
-        {
-            const bool subtract = inst.Op == Exir::OpCode::Sub;
-
-            if (IsRegion(type))
-            {
-                EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-                EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-                out << "    lea rcx, " << SlotMemory(slots, inst.DstId, SlotBytes(type)) << "\n";
-                out << "    mov r9d, " << bytes << "\n";
-                out << "    call "
-                    << GetRuntimeFunctionName(subtract ? "__emux_wsub" : "__emux_wadd") << "\n";
-                EmitWideMask(out, inst.DstId, type, slots);
-                return;
-            }
-
-            EmitOperand(out, inst.Operands[0], type, "rax", slots);
-            EmitOperand(out, inst.Operands[1], type, "rcx", slots);
-            out << "    " << (subtract ? "sub" : "add") << " rax, rcx\n";
-            EmitIsolate(out, "rax", type);
-            out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
-            return;
-        }
-
-        case Exir::OpCode::Mul:
-        case Exir::OpCode::SDiv:
-        case Exir::OpCode::UDiv:
-        {
-            const bool divide = inst.Op != Exir::OpCode::Mul;
-            std::string helper = divide ? GetRuntimeFunctionName("__emux_q_div") : GetRuntimeFunctionName("__emux_q_mul");
-
-            EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-            EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-            out << "    lea rcx, " << SlotMemory(slots, inst.DstId, SlotBytes(type)) << "\n";
-
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(bytes) | (static_cast<std::uint64_t>(repr.Scale) << 32);
-
-            out << "    mov r9, " << packed << "\n";
-            // A função já está definida no módulo (runtime injetado), não precisa de AddExtern
-            out << "    call " << helper << "\n";
-
-            if (IsRegion(type))
-            {
-                EmitWideMask(out, inst.DstId, type, slots);
-            }
-            else
-            {
-                EmitNormalizeSlot(out, inst.DstId, type, slots);
-            }
-            return;
-        }
-
-        case Exir::OpCode::SRem:
-        case Exir::OpCode::URem:
-        {
-            // Os dois lados partilham a escala, pelo que o resto cru dos bytes
-            // escalados ja e o resto do numero.
-            EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-            EmitOperandAddress(out, inst.Operands[1], slots, "r8", 1);
-            out << "    lea rcx, " << SlotMemory(slots, inst.DstId, SlotBytes(type)) << "\n";
-            out << "    mov r9d, " << bytes << "\n";
-            out << "    call " << GetRuntimeFunctionName("__emux_wsrem") << "\n";
-
-            if (IsRegion(type))
-            {
-                EmitWideMask(out, inst.DstId, type, slots);
-            }
-            else
-            {
-                EmitNormalizeSlot(out, inst.DstId, type, slots);
-            }
-            return;
-        }
-
-        default:
-            throw std::runtime_error(
-                std::string("Backend x64: operacao binaria em ponto fixo '") +
-                repr.ToString() + "' (" + OpName(inst.Op) + ")."
-            );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Comparacoes
 // ---------------------------------------------------------------------------
@@ -1424,16 +1158,15 @@ void X64Generator::EmitCompare(
 
     const std::string dstMem = SlotMemory(slots, inst.DstId, 8);
 
-    if (valueType.IsFloat())
+    // Comparacoes de float e de regioes largas sao baixadas para o runtime; o
+    // caminho escalar cobre inteiros, ponteiros e ponto fixo (a comparacao de
+    // ponto fixo e a comparacao inteira dos valores ja escalados).
+    if (valueType.IsFloat() || IsRegion(valueType))
     {
-        EmitFloatCompare(out, inst, slots);
-        return;
-    }
-
-    if (IsRegion(valueType))
-    {
-        EmitWideCompare(out, inst, slots);
-        return;
+        throw std::runtime_error(
+            std::string("Backend x64: comparacao nao nativa chegou ao gerador (") +
+            OpName(inst.Op) + ")."
+        );
     }
 
     EmitOperand(out, inst.Operands[0], valueType, "rax", slots);
@@ -1442,68 +1175,6 @@ void X64Generator::EmitCompare(
     const bool isSigned = SignedLike(valueType);
     out << "    cmp rax, rcx\n";
     out << "    " << ComparisonSetcc(inst.Op, isSigned) << " al\n";
-    out << "    movzx eax, al\n";
-    out << "    mov qword " << dstMem << ", rax\n";
-}
-
-void X64Generator::EmitWideCompare(
-    std::ostringstream& out,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    Exir::Type valueType = inst.Operands[0].Ty.Representation();
-    const std::uint32_t bytes = StorageBytes(valueType);
-
-    EmitOperandAddress(out, inst.Operands[0], slots, "rcx", 0);
-    EmitOperandAddress(out, inst.Operands[1], slots, "rdx", 1);
-    out << "    mov r8d, " << bytes << "\n";
-    out << "    mov r9d, " << (SignedLike(valueType) ? 1 : 0) << "\n";
-    out << "    call " << GetRuntimeFunctionName("__emux_wcmp") << "\n";
-
-    // A rotina devolve -1, 0 ou +1: a decisao e sempre a variante com sinal.
-    out << "    cmp eax, 0\n";
-    out << "    " << ComparisonSetcc(inst.Op, true) << " al\n";
-    out << "    movzx eax, al\n";
-    out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
-}
-
-void X64Generator::EmitFloatCompare(
-    std::ostringstream& out,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    Exir::Type valueType = inst.Operands[0].Ty.Representation();
-    const std::string dstMem = SlotMemory(slots, inst.DstId, 8);
-
-    EmitOperandAddress(out, inst.Operands[0], slots, "rcx", 0);
-    EmitOperandAddress(out, inst.Operands[1], slots, "rdx", 1);
-    // __emux_f_cmp(a, b, spec): o terceiro argumento viaja em r8.
-    out << "    mov r8d, " << FloatSpec(valueType) << "\n";
-
-    std::string helper = GetRuntimeFunctionName("__emux_f_cmp");
-    out << "    call " << helper << "\n";
-
-    // O runtime devolve -1/0/1, ou 127 se algum operando for NaN.
-    // IEEE 754: com NaN, eq=false, ne=true, lt/gt/le/ge=false.
-    const std::string nanLabel = ".fcmp_nan_" + std::to_string(inst.DstId);
-    const std::string doneLabel = ".fcmp_done_" + std::to_string(inst.DstId);
-    out << "    cmp eax, 127\n";
-    out << "    je " << nanLabel << "\n";
-    out << "    cmp eax, 0\n";
-    out << "    " << ComparisonSetcc(inst.Op, true) << " al\n";
-    out << "    jmp " << doneLabel << "\n";
-    out << nanLabel << ":\n";
-    if (inst.Op == Exir::OpCode::CmpNe)
-    {
-        out << "    mov al, 1\n";
-    }
-    else
-    {
-        out << "    mov al, 0\n";
-    }
-    out << doneLabel << ":\n";
     out << "    movzx eax, al\n";
     out << "    mov qword " << dstMem << ", rax\n";
 }
@@ -1519,39 +1190,15 @@ void X64Generator::EmitUnary(
 )
 {
     const Exir::Type& type = inst.ResultTy;
-    const Exir::Type repr = type.Representation();
 
-    if (type.IsFloat())
+    // Negacao de float e de regiao larga sao baixadas para o runtime; so os
+    // tipos escalares inteiros/ponto fixo chegam aqui.
+    if (type.IsFloat() || IsRegion(type))
     {
-        if (inst.Op != Exir::OpCode::Neg)
-        {
-            throw std::runtime_error(
-                "Backend x64: operacao unaria em float '" + repr.ToString() + "'."
-            );
-        }
-
-        // Negar um float e inverter o bit de sinal; o resto do padrao nao se
-        // toca, nem o isolamento de largura.
-        if (IsRegion(type))
-        {
-            const std::uint32_t bytes = StorageBytes(type);
-            EmitWideCopy(out, inst.Operands[0], inst.DstId, bytes, slots, false);
-            out << "    xor byte " << AddOffset(SlotMemory(slots, inst.DstId, SlotBytes(type)), bytes - 1)
-                << ", " << (1u << ((repr.Bits - 1) % 8)) << "\n";
-            return;
-        }
-
-        EmitOperand(out, inst.Operands[0], type, "rax", slots);
-        out << "    xor rax, " << Hex64(1ull << (repr.Bits - 1)) << "\n";
-        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
-        return;
-    }
-
-    if (IsRegion(type))
-    {
-        EmitWideUnary(out, inst, slots);
-        EmitWideMask(out, inst.DstId, type, slots);
-        return;
+        throw std::runtime_error(
+            std::string("Backend x64: operacao unaria nao nativa chegou ao gerador (") +
+            OpName(inst.Op) + ")."
+        );
     }
 
     EmitOperand(out, inst.Operands[0], type, "rax", slots);
@@ -1575,35 +1222,6 @@ void X64Generator::EmitUnary(
     out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
 }
 
-void X64Generator::EmitWideUnary(
-    std::ostringstream& out,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    const std::uint32_t bytes = StorageBytes(inst.ResultTy);
-
-    std::string helper;
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Neg: helper = GetRuntimeFunctionName("__emux_wneg"); break;
-        case Exir::OpCode::Not: helper = GetRuntimeFunctionName("__emux_wnot"); break;
-        default: break;
-    }
-
-    if (helper.empty())
-    {
-        throw std::runtime_error(
-            std::string("Backend x64: operacao unaria larga (") + OpName(inst.Op) + ")."
-        );
-    }
-
-    EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-    out << "    lea rcx, " << SlotMemory(slots, inst.DstId, SlotBytes(inst.ResultTy)) << "\n";
-    out << "    mov r8d, " << bytes << "\n";
-    out << "    call " << helper << "\n";
-}
-
 // ---------------------------------------------------------------------------
 // Conversoes e casts
 // ---------------------------------------------------------------------------
@@ -1620,148 +1238,20 @@ void X64Generator::EmitConv(
     const Exir::Type dstRepr = dst.Representation();
     const Exir::Type srcRepr = src.Representation();
 
+    // Inteiro <-> inteiro (ou ponteiro) e so uma mudanca de largura, com
+    // extend-fill quando o destino e uma regiao larga. Qualquer conversao que
+    // envolva float ou ponto fixo e baixada para o runtime.
     if (!dstRepr.IsFloat() && !dstRepr.IsFixed() &&
         !srcRepr.IsFloat() && !srcRepr.IsFixed())
     {
-        // Inteiro <-> inteiro (ou ponteiro): muda a largura, nao o padrao.
         EmitCast(out, inst, slots);
         return;
     }
 
-    const std::uint32_t dstBytes = StorageBytes(dstRepr);
-    const std::uint32_t srcBytes = StorageBytes(srcRepr);
-    const std::string dstMem = SlotMemory(slots, inst.DstId, SlotBytes(dst));
-
-    if (dstRepr.IsFloat())
-    {
-        std::string helper = GetRuntimeFunctionName("__emux_f_from_int");
-
-        if (srcRepr.IsFloat())
-        {
-            helper = GetRuntimeFunctionName("__emux_f_convert");
-        }
-        else if (srcRepr.IsFixed())
-        {
-            helper = GetRuntimeFunctionName("__emux_f_from_fixed");
-        }
-
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        out << "    lea rcx, " << dstMem << "\n";
-
-        if (srcRepr.IsFloat())
-        {
-            out << "    mov r8d, " << FloatSpec(dstRepr) << "\n";
-            out << "    mov r9d, " << FloatSpec(srcRepr) << "\n";
-        }
-        else if (srcRepr.IsFixed())
-        {
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(srcBytes) | (static_cast<std::uint64_t>(srcRepr.Scale) << 16);
-
-            out << "    mov r8, " << packed << "\n";
-            out << "    mov r9d, " << FloatSpec(dstRepr) << "\n";
-        }
-        else
-        {
-            const std::uint64_t signedFlag = srcRepr.IsSigned() ? 1 : 0;
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(srcBytes) | (signedFlag << 16);
-
-            out << "    mov r8, " << packed << "\n";
-            out << "    mov r9d, " << FloatSpec(dstRepr) << "\n";
-        }
-
-        // A função já está definida no módulo (runtime injetado), não precisa de AddExtern
-        out << "    call " << helper << "\n";
-
-        if (IsRegion(dst))
-        {
-            EmitWideMask(out, inst.DstId, dst, slots);
-        }
-        else
-        {
-            EmitNormalizeSlot(out, inst.DstId, dst, slots);
-        }
-        return;
-    }
-
-    if (dstRepr.IsFixed())
-    {
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        out << "    lea rcx, " << dstMem << "\n";
-
-        if (srcRepr.IsFloat())
-        {
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(dstBytes) | (static_cast<std::uint64_t>(dstRepr.Scale) << 16);
-
-            out << "    mov r8, " << packed << "\n";
-            out << "    mov r9d, " << FloatSpec(srcRepr) << "\n";
-            std::string helper = GetRuntimeFunctionName("__emux_f_to_fixed");
-            out << "    call " << helper << "\n";
-        }
-        else
-        {
-            const int sourceScale = srcRepr.IsFixed() ? static_cast<int>(srcRepr.Scale) : 0;
-            const int shift = static_cast<int>(dstRepr.Scale) - sourceScale;
-
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(dstBytes) |
-                (static_cast<std::uint64_t>(srcBytes) << 16) |
-                (SignedLike(srcRepr) ? (1ull << 32) : 0);
-
-            out << "    mov r8, " << packed << "\n";
-            out << "    mov r9d, " << shift << "\n";
-            std::string helper = GetRuntimeFunctionName("__emux_q_rescale");
-            out << "    call " << helper << "\n";
-        }
-
-        if (IsRegion(dst))
-        {
-            EmitWideMask(out, inst.DstId, dst, slots);
-        }
-        else
-        {
-            EmitNormalizeSlot(out, inst.DstId, dst, slots);
-        }
-        return;
-    }
-
-    // Destino inteiro ou ponteiro.
-    if (srcRepr.IsFloat())
-    {
-        EmitOperandAddress(out, inst.Operands[0], slots, "r8", 0);
-        out << "    lea rcx, " << dstMem << "\n";
-        out << "    mov edx, " << dstBytes << "\n";
-        out << "    mov r9d, " << FloatSpec(srcRepr) << "\n";
-        std::string helper = GetRuntimeFunctionName("__emux_f_to_int");
-        out << "    call " << helper << "\n";
-    }
-    else
-    {
-        // Ponto fixo -> inteiro: desfaz a escala.
-        EmitOperandAddress(out, inst.Operands[0], slots, "rdx", 0);
-        out << "    lea rcx, " << dstMem << "\n";
-
-        const std::uint64_t packed =
-            static_cast<std::uint64_t>(dstBytes) |
-            (static_cast<std::uint64_t>(srcBytes) << 16) |
-            (1ull << 32);
-
-        out << "    mov r8, " << packed << "\n";
-        out << "    mov r9d, " << (-static_cast<int>(srcRepr.Scale)) << "\n";
-        std::string helper = GetRuntimeFunctionName("__emux_q_rescale");
-        out << "    call " << helper << "\n";
-    }
-
-    if (IsRegion(dst))
-    {
-        EmitWideMask(out, inst.DstId, dst, slots);
-    }
-    else
-    {
-        EmitNormalizeSlot(out, inst.DstId, dst, slots);
-    }
+    throw std::runtime_error(
+        std::string("Backend x64: conversao nao nativa chegou ao gerador (") +
+        OpName(inst.Op) + ")."
+    );
 }
 
 void X64Generator::EmitCast(
@@ -1923,6 +1413,8 @@ void X64Generator::EmitWideMask(
     out << done << ":\n";
 }
 
+// Restaura o padrao canonico de um slot escalonar depois de uma chamada: o
+// valor devolvido em rax pode trazer lixo acima dos bits uteis do tipo.
 void X64Generator::EmitNormalizeSlot(
     std::ostringstream& out,
     std::uint32_t dstId,

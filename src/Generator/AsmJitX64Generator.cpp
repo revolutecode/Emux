@@ -85,14 +85,6 @@ std::uint64_t Canonicalize(std::uint64_t imm, const Exir::Type& type)
     return (imm ^ signBit) - signBit;
 }
 
-// Empacotamento entendido pelo runtime: bits | (expoente << 20).
-std::uint64_t FloatSpec(const Exir::Type& type)
-{
-    const Exir::Type repr = type.Representation();
-    return static_cast<std::uint64_t>(repr.Bits) |
-        (static_cast<std::uint64_t>(repr.FloatExponentBits()) << 20);
-}
-
 const char* OpName(Exir::OpCode op)
 {
     switch (op)
@@ -163,20 +155,51 @@ struct Emitter
     Section* RData = nullptr;
     Section* Bss = nullptr;
     const ModuleNames* Names = nullptr;
+    const Exir::Ir* Module = nullptr;
     std::unordered_map<std::string, Label> Externals;
     const std::unordered_map<std::uint32_t, Label>* BlockLabels = nullptr;
 };
 
+// Resolve o nome real de uma funcao do runtime injetado: o runtime e copiado
+// para cada modulo com o sufixo _<ModuleName>, pelo que o nome base usado pelo
+// gerador tem de ser traduzido para a copia privada do modulo. Nomes que nao
+// sejam do runtime (libc, simbolos externos) ficam inalterados.
+std::string RuntimeName(Emitter& e, const std::string& name)
+{
+    if (e.Module == nullptr || name.rfind("__emux_", 0) != 0)
+    {
+        return name;
+    }
+
+    for (const auto& function : e.Module->Functions)
+    {
+        if (!function) continue;
+
+        if (function->Name.size() > name.size() &&
+            function->Name.compare(0, name.size(), name) == 0 &&
+            function->Name[name.size()] == '_')
+        {
+            return function->Name;
+        }
+    }
+
+    return name;
+}
+
 Label GetExternal(Emitter& e, const std::string& name)
 {
-    auto it = e.Externals.find(name);
+    const std::string realName = RuntimeName(e, name);
+
+    // A chave e o nome real: as relocacoes e a tabela de simbolos usam-na
+    // diretamente, por isso o nome base de um helper nao pode ficar na chave.
+    auto it = e.Externals.find(realName);
     if (it != e.Externals.end())
     {
         return it->second;
     }
 
-    const Label label = e.Asm->new_external_label(name.c_str());
-    e.Externals.emplace(name, label);
+    const Label label = e.Asm->new_external_label(realName.c_str());
+    e.Externals.emplace(realName, label);
     return label;
 }
 
@@ -730,341 +753,6 @@ void EmitWideMask(
     EMUX_ASM(e.Asm->bind(done));
 }
 
-void EmitShiftCount(
-    Emitter& e,
-    const Exir::Value& count,
-    std::uint32_t bytes,
-    StackSlots& slots
-)
-{
-    const Label huge = e.Asm->new_label();
-    const Label done = e.Asm->new_label();
-    const std::uint64_t bits = static_cast<std::uint64_t>(bytes) * 8;
-
-    if (IsRegion(count.Ty))
-    {
-        // A contagem e um valor largo: so os 32 bits baixos contam, qualquer
-        // byte alto nao nulo excede a largura total.
-        EmitOperandAddress(e, count, slots, x86::r11, 0);
-
-        const Label scan = e.Asm->new_label();
-        EMUX_ASM(e.Asm->mov(x86::r8d, Sized(x86::ptr(x86::r11), 4)));
-        EMUX_ASM(e.Asm->mov(x86::r10d, imm(4)));
-        EMUX_ASM(e.Asm->bind(scan));
-        EMUX_ASM(e.Asm->cmp(x86::r10d, imm(static_cast<int>(StorageBytes(count.Ty)))));
-        EMUX_ASM(e.Asm->jae(done));
-        EMUX_ASM(e.Asm->cmp(Sized(x86::ptr(x86::r11, x86::r10, 0, 0, 1), 1), imm(0)));
-        EMUX_ASM(e.Asm->jne(huge));
-        EMUX_ASM(e.Asm->inc(x86::r10d));
-        EMUX_ASM(e.Asm->jmp(scan));
-    }
-    else
-    {
-        EmitOperand(e, count, count.Ty, x86::r8, slots);
-        EMUX_ASM(e.Asm->cmp(x86::r8, imm(static_cast<std::int64_t>(bits))));
-        EMUX_ASM(e.Asm->jb(done));
-    }
-
-    EMUX_ASM(e.Asm->bind(huge));
-    EMUX_ASM(e.Asm->mov(x86::r8d, imm(-1)));
-    EMUX_ASM(e.Asm->bind(done));
-}
-
-void EmitWideBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
-{
-    const Exir::Type& type = inst.ResultTy;
-    const std::uint32_t bytes = StorageBytes(type);
-    const x86::Mem dstMem = SlotMem(slots, inst.DstId);
-
-    if (inst.Op == Exir::OpCode::Shl || inst.Op == Exir::OpCode::LShr ||
-        inst.Op == Exir::OpCode::AShr)
-    {
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-        EmitShiftCount(e, inst.Operands[1], bytes, slots);
-        EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-        EMUX_ASM(e.Asm->call(GetExternal(e,
-            inst.Op == Exir::OpCode::Shl
-                ? "__emux_wshl"
-                : inst.Op == Exir::OpCode::LShr ? "__emux_wshr" : "__emux_wsar")));
-        return;
-    }
-
-    if (inst.Op == Exir::OpCode::SDiv || inst.Op == Exir::OpCode::UDiv)
-    {
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-        EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-        EMUX_ASM(e.Asm->call(GetExternal(e,
-            inst.Op == Exir::OpCode::SDiv ? "__emux_wsdiv" : "__emux_wudiv")));
-        return;
-    }
-
-    if (inst.Op == Exir::OpCode::SRem)
-    {
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-        EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-        EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wsrem")));
-        return;
-    }
-
-    if (inst.Op == Exir::OpCode::URem)
-    {
-        // __emux_wurem partilha o destino para quociente e resto: o resto e
-        // copiado por ultimo, pelo que o resultado final e o resto.
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-        EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-        EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wurem")));
-        return;
-    }
-
-    const char* helper = nullptr;
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Add: helper = "__emux_wadd"; break;
-        case Exir::OpCode::Sub: helper = "__emux_wsub"; break;
-        case Exir::OpCode::Mul: helper = "__emux_wmul"; break;
-        case Exir::OpCode::And: helper = "__emux_wand"; break;
-        case Exir::OpCode::Or: helper = "__emux_wor"; break;
-        case Exir::OpCode::Xor: helper = "__emux_wxor"; break;
-        default: break;
-    }
-
-    if (helper == nullptr)
-    {
-        throw std::runtime_error(
-            std::string("asmjit x64: wide operation not supported (") +
-            OpName(inst.Op) + ").");
-    }
-
-    EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-    EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-    EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-    EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-    EMUX_ASM(e.Asm->call(GetExternal(e, helper)));
-}
-
-void EmitFloatBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
-{
-    const Exir::Type& type = inst.ResultTy;
-    const Exir::Type repr = type.Representation();
-
-    const char* helper = nullptr;
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Add: helper = "__emux_f_add"; break;
-        case Exir::OpCode::Sub: helper = "__emux_f_sub"; break;
-        case Exir::OpCode::Mul: helper = "__emux_f_mul"; break;
-        case Exir::OpCode::SDiv:
-        case Exir::OpCode::UDiv: helper = "__emux_f_div"; break;
-        default: break;
-    }
-
-    if (helper == nullptr)
-    {
-        throw std::runtime_error(
-            "asmjit x64: binary operation on float '" + repr.ToString() + "'.");
-    }
-
-    EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-    EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-    EMUX_ASM(e.Asm->lea(x86::rcx, SlotMem(slots, inst.DstId)));
-    EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(repr)))));
-
-    EMUX_ASM(e.Asm->call(GetExternal(e, helper)));
-
-    EmitNormalizeSlot(e, slots, inst.DstId, type);
-}
-
-void EmitFixedBinary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
-{
-    const Exir::Type& type = inst.ResultTy;
-    const Exir::Type repr = type.Representation();
-    const std::uint32_t bytes = StorageBytes(type);
-
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Add:
-        case Exir::OpCode::Sub:
-        {
-            const bool subtract = inst.Op == Exir::OpCode::Sub;
-
-            if (IsRegion(type))
-            {
-                EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-                EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-                EMUX_ASM(e.Asm->lea(x86::rcx, SlotMem(slots, inst.DstId)));
-                EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-                EMUX_ASM(e.Asm->call(GetExternal(e,
-                    subtract ? "__emux_wsub" : "__emux_wadd")));
-                EmitWideMask(e, inst.DstId, type, slots);
-                return;
-            }
-
-            EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
-            EmitOperand(e, inst.Operands[1], type, x86::rcx, slots);
-            if (subtract)
-            {
-                EMUX_ASM(e.Asm->sub(x86::rax, x86::rcx));
-            }
-            else
-            {
-                EMUX_ASM(e.Asm->add(x86::rax, x86::rcx));
-            }
-            Isolate(e, x86::rax, type);
-            EMUX_ASM(e.Asm->mov(Sized(SlotMem(slots, inst.DstId), 8), x86::rax));
-            return;
-        }
-
-        case Exir::OpCode::Mul:
-        case Exir::OpCode::SDiv:
-        case Exir::OpCode::UDiv:
-        {
-            const bool divide = inst.Op != Exir::OpCode::Mul;
-            const char* helper = divide ? "__emux_q_div" : "__emux_q_mul";
-
-            EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-            EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-            EMUX_ASM(e.Asm->lea(x86::rcx, SlotMem(slots, inst.DstId)));
-
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(bytes) |
-                (static_cast<std::uint64_t>(repr.Scale) << 32);
-
-            EmitImmediate(e, packed, x86::r9);
-            EMUX_ASM(e.Asm->call(GetExternal(e, helper)));
-
-            if (IsRegion(type))
-            {
-                EmitWideMask(e, inst.DstId, type, slots);
-            }
-            else
-            {
-                EmitNormalizeSlot(e, slots, inst.DstId, type);
-            }
-            return;
-        }
-
-        case Exir::OpCode::SRem:
-        case Exir::OpCode::URem:
-        {
-            // Os dois lados partilham a escala, pelo que o resto cru dos bytes
-            // escalados ja e o resto do numero.
-            EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-            EmitOperandAddress(e, inst.Operands[1], slots, x86::r8, 1);
-            EMUX_ASM(e.Asm->lea(x86::rcx, SlotMem(slots, inst.DstId)));
-            EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(bytes))));
-            EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wsrem")));
-
-            if (IsRegion(type))
-            {
-                EmitWideMask(e, inst.DstId, type, slots);
-            }
-            else
-            {
-                EmitNormalizeSlot(e, slots, inst.DstId, type);
-            }
-            return;
-        }
-
-        default:
-            throw std::runtime_error(
-                std::string("asmjit x64: binary operation on fixed point '") +
-                repr.ToString() + "' (" + OpName(inst.Op) + ").");
-    }
-}
-
-void EmitWideCompare(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
-{
-    const Exir::Type valueType = inst.Operands[0].Ty.Representation();
-    const std::uint32_t bytes = StorageBytes(valueType);
-
-    EmitOperandAddress(e, inst.Operands[0], slots, x86::rcx, 0);
-    EmitOperandAddress(e, inst.Operands[1], slots, x86::rdx, 1);
-    EMUX_ASM(e.Asm->mov(x86::r8d, imm(static_cast<int>(bytes))));
-    EMUX_ASM(e.Asm->mov(x86::r9d, imm(SignedLike(valueType) ? 1 : 0)));
-    EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wcmp")));
-
-    // A rotina devolve -1, 0 ou +1: a decisao e sempre a variante com sinal.
-    EMUX_ASM(e.Asm->cmp(x86::eax, imm(0)));
-    EmitSetcc(e, inst.Op, true, x86::al);
-    EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
-    EMUX_ASM(e.Asm->mov(Sized(SlotMem(slots, inst.DstId), 8), x86::rax));
-}
-
-void EmitFloatCompare(
-    Emitter& e,
-    const Exir::Instruction& inst,
-    StackSlots& slots
-)
-{
-    Exir::Type valueType = inst.Operands[0].Ty.Representation();
-    const x86::Mem dstMem = Sized(SlotMem(slots, inst.DstId), 8);
-
-    EmitOperandAddress(e, inst.Operands[0], slots, x86::rcx, 0);
-    EmitOperandAddress(e, inst.Operands[1], slots, x86::rdx, 1);
-    EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(valueType)))));
-    EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_f_cmp")));
-
-    Label nanLabel = e.Asm->new_label();
-    Label doneLabel = e.Asm->new_label();
-
-    // cmp eax, 127; je nanLabel  (NaN: eq=false, ne=true, lt/gt/le/ge=false)
-    EMUX_ASM(e.Asm->cmp(x86::eax, imm(127)));
-    EMUX_ASM(e.Asm->je(nanLabel));
-
-    // Comparacao normal: cmp eax, 0; setcc al
-    EMUX_ASM(e.Asm->cmp(x86::eax, imm(0)));
-    EmitSetcc(e, inst.Op, true, x86::al);
-    EMUX_ASM(e.Asm->jmp(doneLabel));
-
-    // nanLabel:
-    EMUX_ASM(e.Asm->bind(nanLabel));
-    if (inst.Op == Exir::OpCode::CmpNe)
-    {
-        EMUX_ASM(e.Asm->mov(x86::al, imm(1)));
-    }
-    else
-    {
-        EMUX_ASM(e.Asm->mov(x86::al, imm(0)));
-    }
-
-    // doneLabel:
-    EMUX_ASM(e.Asm->bind(doneLabel));
-    EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
-    EMUX_ASM(e.Asm->mov(dstMem, x86::rax));
-}
-
-void EmitWideUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
-{
-    const std::uint32_t bytes = StorageBytes(inst.ResultTy);
-
-    const char* helper = nullptr;
-    switch (inst.Op)
-    {
-        case Exir::OpCode::Neg: helper = "__emux_wneg"; break;
-        case Exir::OpCode::Not: helper = "__emux_wnot"; break;
-        default: break;
-    }
-
-    if (helper == nullptr)
-    {
-        throw std::runtime_error(
-            std::string("asmjit x64: wide unary operation (") +
-            OpName(inst.Op) + ").");
-    }
-
-    EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-    EMUX_ASM(e.Asm->lea(x86::rcx, SlotMem(slots, inst.DstId)));
-    EMUX_ASM(e.Asm->mov(x86::r8d, imm(static_cast<int>(bytes))));
-    EMUX_ASM(e.Asm->call(GetExternal(e, helper)));
-}
-
 void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots);
 
 void EmitConv(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
@@ -1075,145 +763,19 @@ void EmitConv(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     const Exir::Type dstRepr = dst.Representation();
     const Exir::Type srcRepr = src.Representation();
 
+    // Inteiro <-> inteiro (ou ponteiro) e so uma mudanca de largura, com
+    // extend-fill quando o destino e uma regiao larga. Qualquer conversao que
+    // envolva float ou ponto fixo e baixada para o runtime.
     if (!dstRepr.IsFloat() && !dstRepr.IsFixed() &&
         !srcRepr.IsFloat() && !srcRepr.IsFixed())
     {
-        // Inteiro <-> inteiro (ou ponteiro): muda a largura, nao o padrao.
         EmitCast(e, inst, slots);
         return;
     }
 
-    const std::uint32_t dstBytes = StorageBytes(dstRepr);
-    const std::uint32_t srcBytes = StorageBytes(srcRepr);
-    const x86::Mem dstMem = SlotMem(slots, inst.DstId);
-
-    if (dstRepr.IsFloat())
-    {
-        const char* helper = "__emux_f_from_int";
-
-        if (srcRepr.IsFloat())
-        {
-            helper = "__emux_f_convert";
-        }
-        else if (srcRepr.IsFixed())
-        {
-            helper = "__emux_f_from_fixed";
-        }
-
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-
-        if (srcRepr.IsFloat())
-        {
-            EMUX_ASM(e.Asm->mov(x86::r8d, imm(static_cast<int>(FloatSpec(dstRepr)))));
-            EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(srcRepr)))));
-        }
-        else if (srcRepr.IsFixed())
-        {
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(srcBytes) |
-                (static_cast<std::uint64_t>(srcRepr.Scale) << 16);
-
-            EmitImmediate(e, packed, x86::r8);
-            EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(dstRepr)))));
-        }
-        else
-        {
-            const std::uint64_t signedFlag = srcRepr.IsSigned() ? 1 : 0;
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(srcBytes) | (signedFlag << 16);
-
-            EmitImmediate(e, packed, x86::r8);
-            EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(dstRepr)))));
-        }
-
-        EMUX_ASM(e.Asm->call(GetExternal(e, helper)));
-
-        if (IsRegion(dst))
-        {
-            EmitWideMask(e, inst.DstId, dst, slots);
-        }
-        else
-        {
-            EmitNormalizeSlot(e, slots, inst.DstId, dst);
-        }
-        return;
-    }
-
-    if (dstRepr.IsFixed())
-    {
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-
-        if (srcRepr.IsFloat())
-        {
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(dstBytes) |
-                (static_cast<std::uint64_t>(dstRepr.Scale) << 16);
-
-            EmitImmediate(e, packed, x86::r8);
-            EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(srcRepr)))));
-            EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_f_to_fixed")));
-        }
-        else
-        {
-            const int sourceScale = srcRepr.IsFixed() ? static_cast<int>(srcRepr.Scale) : 0;
-            const int shift = static_cast<int>(dstRepr.Scale) - sourceScale;
-
-            const std::uint64_t packed =
-                static_cast<std::uint64_t>(dstBytes) |
-                (static_cast<std::uint64_t>(srcBytes) << 16) |
-                (SignedLike(srcRepr) ? (1ull << 32) : 0);
-
-            EmitImmediate(e, packed, x86::r8);
-            EMUX_ASM(e.Asm->mov(x86::r9d, imm(shift)));
-            EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_q_rescale")));
-        }
-
-        if (IsRegion(dst))
-        {
-            EmitWideMask(e, inst.DstId, dst, slots);
-        }
-        else
-        {
-            EmitNormalizeSlot(e, slots, inst.DstId, dst);
-        }
-        return;
-    }
-
-    // Destino inteiro ou ponteiro.
-    if (srcRepr.IsFloat())
-    {
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::r8, 0);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-        EMUX_ASM(e.Asm->mov(x86::edx, imm(static_cast<int>(dstBytes))));
-        EMUX_ASM(e.Asm->mov(x86::r9d, imm(static_cast<int>(FloatSpec(srcRepr)))));
-        EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_f_to_int")));
-    }
-    else
-    {
-        // Ponto fixo -> inteiro: desfaz a escala.
-        EmitOperandAddress(e, inst.Operands[0], slots, x86::rdx, 0);
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-
-        const std::uint64_t packed =
-            static_cast<std::uint64_t>(dstBytes) |
-            (static_cast<std::uint64_t>(srcBytes) << 16) |
-            (1ull << 32);
-
-        EmitImmediate(e, packed, x86::r8);
-        EMUX_ASM(e.Asm->mov(x86::r9d, imm(-static_cast<int>(srcRepr.Scale))));
-        EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_q_rescale")));
-    }
-
-    if (IsRegion(dst))
-    {
-        EmitWideMask(e, inst.DstId, dst, slots);
-    }
-    else
-    {
-        EmitNormalizeSlot(e, slots, inst.DstId, dst);
-    }
+    throw std::runtime_error(
+        std::string("asmjit x64: non-native conversion reached the generator (") +
+        OpName(inst.Op) + ").");
 }
 
 // ---------------------------------------------------------------------------
@@ -1230,22 +792,36 @@ void EmitArithmetic(
     const Exir::Value& left = inst.Operands[0];
     const Exir::Value& right = inst.Operands[1];
 
-    if (type.IsFloat())
+    // Float, regioes largas e as restantes contas em ponto fixo sao baixadas
+    // para o runtime antes do otimizador (NonNativeLowering). A soma e a
+    // subtracao escalares em ponto fixo continuam nativas: os dois lados ja
+    // partilham a escala.
+    if (type.IsFloat() || IsRegion(type) || type.IsFixed())
     {
-        EmitFloatBinary(e, inst, slots);
-        return;
-    }
+        const bool fixedAddSub = type.IsFixed() && !IsRegion(type) &&
+            (inst.Op == Exir::OpCode::Add || inst.Op == Exir::OpCode::Sub);
 
-    if (type.IsFixed())
-    {
-        EmitFixedBinary(e, inst, slots);
-        return;
-    }
+        if (!fixedAddSub)
+        {
+            throw std::runtime_error(
+                std::string("asmjit x64: non-native arithmetic reached the generator (") +
+                OpName(inst.Op) + ").");
+        }
 
-    if (IsRegion(type))
-    {
-        EmitWideBinary(e, inst, slots);
-        EmitWideMask(e, inst.DstId, type, slots);
+        EmitOperand(e, left, type, x86::rax, slots);
+        EmitOperand(e, right, type, x86::rcx, slots);
+
+        if (inst.Op == Exir::OpCode::Sub)
+        {
+            EMUX_ASM(e.Asm->sub(x86::rax, x86::rcx));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->add(x86::rax, x86::rcx));
+        }
+
+        Isolate(e, x86::rax, type);
+        EMUX_ASM(e.Asm->mov(Sized(StackMem(slots, inst.DstId, 8), 8), x86::rax));
         return;
     }
 
@@ -1441,16 +1017,13 @@ void EmitCompare(
         valueType = inst.Operands[1].Ty.Representation();
     }
 
-    if (valueType.IsFloat())
+    // Comparacoes de float e de regioes largas sao baixadas para o runtime; o
+    // caminho escalar cobre inteiros, ponteiros e ponto fixo.
+    if (valueType.IsFloat() || IsRegion(valueType))
     {
-        EmitFloatCompare(e, inst, slots);
-        return;
-    }
-
-    if (IsRegion(valueType))
-    {
-        EmitWideCompare(e, inst, slots);
-        return;
+        throw std::runtime_error(
+            std::string("asmjit x64: non-native comparison reached the generator (") +
+            OpName(inst.Op) + ").");
     }
 
     EmitOperand(e, inst.Operands[0], valueType, x86::rax, slots);
@@ -1465,42 +1038,14 @@ void EmitCompare(
 void EmitUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
     const Exir::Type& type = inst.ResultTy;
-    const Exir::Type repr = type.Representation();
 
-    if (type.IsFloat())
+    // Negacao de float e de regiao larga sao baixadas para o runtime; so os
+    // tipos escalares inteiros/ponto fixo chegam aqui.
+    if (type.IsFloat() || IsRegion(type))
     {
-        if (inst.Op != Exir::OpCode::Neg)
-        {
-            throw std::runtime_error(
-                "asmjit x64: unary operation on float '" + repr.ToString() + "'.");
-        }
-
-        // Negar um float e inverter o bit de sinal; o resto do padrao nao se
-        // toca, nem o isolamento de largura.
-        if (IsRegion(type))
-        {
-            const std::uint32_t bytes = StorageBytes(type);
-            EmitWideCopy(e, inst.Operands[0], inst.DstId, bytes, slots, false);
-            EMUX_ASM(e.Asm->xor_(
-                Sized(SlotMemAt(slots, inst.DstId, bytes - 1), 1),
-                imm(static_cast<int>(1u << ((repr.Bits - 1) % 8)))));
-            return;
-        }
-
-        EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
-        // O bit de sinal pode nao caber num imediato de 32 bits (f32/f64),
-        // por isso a mascara passa por um registo.
-        EmitImmediate(e, 1ull << (repr.Bits - 1), x86::r11);
-        EMUX_ASM(e.Asm->xor_(x86::rax, x86::r11));
-        EMUX_ASM(e.Asm->mov(Sized(SlotMem(slots, inst.DstId), 8), x86::rax));
-        return;
-    }
-
-    if (IsRegion(type))
-    {
-        EmitWideUnary(e, inst, slots);
-        EmitWideMask(e, inst.DstId, type, slots);
-        return;
+        throw std::runtime_error(
+            std::string("asmjit x64: non-native unary reached the generator (") +
+            OpName(inst.Op) + ").");
     }
 
     EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
@@ -2315,6 +1860,7 @@ int AsmJitX64Generator::GenerateModule(
         emitter.RData = rdata;
         emitter.Bss = bss;
         emitter.Names = &names;
+        emitter.Module = &module;
 
         std::unordered_map<std::string, std::uint32_t> functionOffsets;
         std::unordered_map<std::string, std::uint32_t> globalValues;
