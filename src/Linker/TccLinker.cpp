@@ -122,6 +122,19 @@ int TccLinker::Link(const LinkRequest& request)
         }
     }
 
+    // Compila código C embutido via libtcc (para bibliotecas header-only como
+    // stb_image.h, etc.). Cada string é compilada no mesmo estado TCC, então
+    // símbolos definidos em um bloco estão visíveis nos seguintes.
+    for (const std::string& cCode : request.CCode)
+    {
+        if (tcc_compile_string(state, cCode.c_str()) != 0)
+        {
+            tcc_delete(state);
+            WriteLog(request.LogPath, log.empty() ? "could not compile embedded C code.\n" : log);
+            return 1;
+        }
+    }
+
     for (const std::filesystem::path& object : request.Objects)
     {
         if (tcc_add_file(state, object.string().c_str()) != 0)

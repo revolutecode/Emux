@@ -54,6 +54,10 @@ struct Module
     std::filesystem::path LogPath;
 
     bool FromCache = false;
+
+    // Código C lido de headers via cimport, para ser compilado pelo libtcc
+    // e linkado no executável final.
+    std::vector<std::string> CCode;
 };
 
 } // namespace Emux

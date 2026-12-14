@@ -1,5 +1,6 @@
 #include "Emux/Compiler/Semantic/SymbolTable.hpp"
 #include "Emux/Compiler/Semantic/FunctionSignature.hpp"
+#include "Emux/Core/Logger.hpp"
 
 #include <cstring>
 
@@ -251,6 +252,15 @@ bool SymbolTable::has_conflict(
     std::shared_lock lock(*m_Mutex);
     const std::string key = make_key(module_name, current_name);
     return m_Entries.contains(key);
+}
+
+void SymbolTable::dump_keys() const
+{
+    std::shared_lock lock(*m_Mutex);
+    for (const auto& [key, entry] : m_Entries)
+    {
+        Logger::Info("SymbolTable key: '" + key + "' -> current_name='" + entry.current_name + "', internal_name='" + entry.internal_name + "'");
+    }
 }
 
 // ---------------------------------------------------------------------------

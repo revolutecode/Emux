@@ -1142,6 +1142,7 @@ bool CompilerDriver::ProcessCImports(
     for (Module& module : modules)
     {
         if (module.FromCache || !module.Frontend.AST) continue;
+        Logger::Info("cimport: processando módulo '" + module.Name + "' com " + std::to_string(module.CCode.size()) + " CCode entradas");
 
         for (const auto& cimport : allCImports)
         {
@@ -1181,6 +1182,7 @@ bool CompilerDriver::ProcessCImports(
 
             if (resolvedPath.empty())
             {
+                Logger::Info("cimport: não foi possível encontrar header '" + cimport.HeaderPath.string() + "' para módulo '" + module.Name + "'");
                 diagnostics.Add(
                     DiagnosticCode::E0400_CodegenError,
                     DiagnosticLevel::Error,
@@ -1188,6 +1190,21 @@ bool CompilerDriver::ProcessCImports(
                     "cimport: nao foi possível encontrar o header '" + cimport.HeaderPath.string() + "'"
                 );
                 return false;
+            }
+            Logger::Info("cimport: header resolvido: '" + resolvedPath.string() + "' para módulo '" + module.Name + "'");
+
+            // Lê o conteúdo do arquivo C para ser compilado pelo libtcc no link.
+            std::ifstream cFile(resolvedPath, std::ios::in | std::ios::binary);
+            if (cFile)
+            {
+                std::stringstream cBuffer;
+                cBuffer << cFile.rdbuf();
+                module.CCode.push_back(cBuffer.str());
+                Logger::Info("cimport: código C lido de '" + resolvedPath.string() + "' (" + std::to_string(cBuffer.str().size()) + " bytes)");
+            }
+            else
+            {
+                Logger::Info("cimport: não foi possível abrir '" + resolvedPath.string() + "'");
             }
 
             // Interpreta o header C
@@ -1207,8 +1224,10 @@ bool CompilerDriver::ProcessCImports(
             // Registra cada funcao extraida na tabela de simbolos unificada.
             // O current_name e o nome qualificado: Modulo::FuncaoC
             // (ex: Math::add), pois o parser agora suporta '::'.
+            Logger::Info("cimport: encontradas " + std::to_string(interpretation->Functions.size()) + " funcoes no header");
             for (const auto& func : interpretation->Functions)
             {
+                Logger::Info("cimport: funcao '" + func.Name + "' com retorno '" + func.ReturnType + "'");
                 SymbolEntry entry;
                 entry.current_name = cimport.ModuleName + "::" + func.Name;
                 entry.internal_name = func.Name;
@@ -1262,9 +1281,11 @@ bool CompilerDriver::ProcessCImports(
 
                 if (!module.Semantic.Symbols.insert(module.Name, entry))
                 {
+                    Logger::Info("cimport: SymbolTable insert falhou para '" + entry.current_name + "' no módulo '" + module.Name + "'");
                     // Conflito de nomes ja tratados: ignora se ja existe.
                     continue;
                 }
+                Logger::Info("cimport: SymbolTable insert OK para '" + entry.current_name + "' no módulo '" + module.Name + "'");
 
                 // Registra tambem o nome simples (sem qualificador de modulo)
                 // como entrada adicional na SymbolTable, para que chamadas
@@ -1829,6 +1850,16 @@ bool CompilerDriver::RunLink(
     request.TccRuntimeDir =
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
     request.CreateArchive = project.type == "static";
+
+    // Coleta código C de todos os módulos para compilação via libtcc.
+    for (const auto& mod : modules)
+    {
+        for (const auto& cCode : mod.CCode)
+        {
+            request.CCode.push_back(cCode);
+            Logger::Info("cimport: código C adicionado ao link (" + std::to_string(cCode.size()) + " bytes)");
+        }
+    }
 
     std::unique_ptr<ILinker> linker;
     if (project.linker == LinkerKind::Tcc)

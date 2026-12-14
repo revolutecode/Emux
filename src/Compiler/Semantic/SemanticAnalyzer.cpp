@@ -2363,9 +2363,24 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
                 sig.ReturnType = Type::MakeSigned(32);
             }
 
-            // Armazena em m_Semantic.Functions para uso posterior nesta analise.
+            // Atualiza o nome da funcao para usar o nome interno (ex: 'add'
+            // em vez de 'Math::add'), para que o Exir gere a chamada correta
+            // para o linker.
+            name = symEntry->internal_name;
+            function.Name.Text = name;
+
+            // Armazena em m_Semantic.Functions com o nome interno como chave.
             functionIt = m_Semantic.Functions.emplace(name, sig).first;
             functionSignature = &functionIt->second;
+        }
+        else if (!symEntry.has_value())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Note,
+                function.GetLocation(),
+                "DEBUG: SymbolTable lookup failed for '" + name + "' in module '" + m_Semantic.ModuleName + "'"
+            );
+            m_Semantic.GetSymbolTable().dump_keys();
         }
     }
 

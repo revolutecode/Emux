@@ -31,6 +31,10 @@ struct LinkRequest
     // Diretorio com os assets do TinyCC (include/, lib/*.def, alloca.S),
     // tipicamente <dir do emux.exe>/libs/tcc.
     std::filesystem::path TccRuntimeDir;
+
+    // Código C (em formato de string) para compilar via libtcc e linkar
+    // no executável. Cada string é um bloco de código C completo.
+    std::vector<std::string> CCode;
 };
 
 class ILinker

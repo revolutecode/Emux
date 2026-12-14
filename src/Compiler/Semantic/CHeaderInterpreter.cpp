@@ -181,7 +181,7 @@ std::optional<CHeaderInterpretation> CHeaderInterpreter::InterpretString(
 
     // Extrair funções: <tipo> <nome>(<params>);
     static const std::regex funcRegex(
-        R"((?:int|void|char|unsigned|short|long|float|double|size_t|size_t)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*;)");
+        R"((?:int|void|char|unsigned|short|long|float|double|size_t)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*[;{])");
 
     std::smatch match;
     std::string::const_iterator searchStart(src.cbegin());
