@@ -17,6 +17,7 @@
 #include <Emux/Compiler/Semantic/TypeParser.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticSupport.hpp>
+#include <Emux/Compiler/Semantic/SymbolTable.hpp>
 #include <Emux/Compiler/Comptime/ComptimeValue.hpp>
 #include <Emux/Utilities/BigInt.hpp>
 #include <Emux/Utilities/NumericLiteral.hpp>
@@ -2291,11 +2292,42 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
     }
 
     const FunctionSignature* functionSignature = nullptr;
+
+    // Procura na tabela local do modulo primeiro (funcoes definidas neste modulo).
     auto functionIt = m_Semantic.Functions.find(name);
 
     if (functionIt != m_Semantic.Functions.end())
     {
         functionSignature = &functionIt->second;
+    }
+    else
+    {
+        // Fallback para a tabela de simbolos unificada (funcoes importadas via
+        // cimport de outros modulos ou headers C).
+        auto symEntry = m_Semantic.GetSymbolTable().lookup(m_Semantic.ModuleName, name);
+        if (symEntry.has_value() && symEntry->kind == SymbolKind::Function)
+        {
+            // Converte SymbolEntry para FunctionSignature. A assinatura completa
+            // pode estar serializada em entry.data; senao usa valores padrao.
+            FunctionSignature sig;
+            sig.ReturnType = Type::MakeSigned(32);
+            sig.CallingConvention = Abi::Cdecl;
+            sig.Location = symEntry->location;
+            sig.IsExported = symEntry->is_exported;
+
+            // Se houver dados serializados, tenta extrair a assinatura.
+            if (symEntry->data.has_value())
+            {
+                // TODO: deserializar assinatura de entry.data quando implementado.
+                (void)symEntry->data;
+            }
+
+            // Armazena em m_Semantic.Functions para uso posterior nesta analise.
+            // Isto evita duplicacao de logica e permite que o resto do codigo
+            // continue usando m_Semantic.Functions.
+            functionIt = m_Semantic.Functions.emplace(name, sig).first;
+            functionSignature = &functionIt->second;
+        }
     }
 
     if (!functionSignature && !explicitTemplateArgs && m_World)

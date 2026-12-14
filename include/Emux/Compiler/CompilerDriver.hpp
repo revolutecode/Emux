@@ -119,8 +119,23 @@ private:
     // registra os simbolos extraidos na tabela de simbolos unificada.
     bool ProcessCImports(std::vector<Module>& modules, Diagnostics& diagnostics);
 
+    // Copia as funcoes C importadas para o SemanticContext, para que o
+    // SemanticAnalyzer as reconheca como externas.
+    void RegisterCImportedFunctions(SemanticContext& semanticContext) const;
+
     // Tabela de símbolos unificada do projeto.
     Emux::SymbolTable m_SymbolTable;
+
+    // Funcoes C importadas via cimport, com seus tipos Emux.
+    struct CImportedFunction
+    {
+        std::string Name;               // nome completo no Emux (ex.: "Math::add")
+        std::string Symbol;             // símbolo interno (ex.: "add")
+        Type ReturnType;                // tipo de retorno Emux
+        std::vector<Type> ParameterTypes;  // tipos de parâmetros Emux
+        SourceLocation Location;
+    };
+    std::vector<CImportedFunction> m_CImportedFunctions;
 
     CompilerDriverOptions m_Options;
 };

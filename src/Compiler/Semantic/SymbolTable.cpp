@@ -28,8 +28,65 @@ std::string SymbolTable::make_key(std::string_view module_name, std::string_view
     return key;
 }
 
+// ---------------------------------------------------------------------------
+// ThreadLocalCache
+// ---------------------------------------------------------------------------
+
+std::optional<SymbolEntry> SymbolTable::ThreadLocalCache::lookup_cached(
+    std::string_view module_name,
+    std::string_view current_name)
+{
+    const std::string key = SymbolTable::make_key(module_name, current_name);
+
+    auto it = m_Cache.find(key);
+    if (it != m_Cache.end())
+    {
+        return it->second;
+    }
+    return std::nullopt;
+}
+
+void SymbolTable::ThreadLocalCache::store_cached(
+    std::string_view module_name,
+    std::string_view current_name,
+    const SymbolEntry& entry)
+{
+    const std::string key = SymbolTable::make_key(module_name, current_name);
+    m_Cache.emplace(key, entry);
+}
+
+void SymbolTable::ThreadLocalCache::invalidate(
+    std::string_view module_name,
+    std::string_view current_name)
+{
+    const std::string key = SymbolTable::make_key(module_name, current_name);
+    m_Cache.erase(key);
+}
+
+void SymbolTable::ThreadLocalCache::clear()
+{
+    m_Cache.clear();
+}
+
+// Instancia thread-local do cache. Cada thread tem o seu proprio cache,
+// evitando contention no shared_mutex para leituras repetidas.
+thread_local SymbolTable::ThreadLocalCache tls_cache;
+
+// ---------------------------------------------------------------------------
+// SymbolTable
+// ---------------------------------------------------------------------------
+
+SymbolTable::SymbolTable()
+    : m_Mutex(std::make_unique<std::shared_mutex>())
+{
+}
+
+SymbolTable::~SymbolTable() = default;
+
 bool SymbolTable::insert(std::string module_name, SymbolEntry entry)
 {
+    std::unique_lock lock(*m_Mutex);
+
     const std::string key = make_key(module_name, entry.current_name);
 
     // Conflito de nomes: ja existe entrada com mesmo current_name no mesmo modulo.
@@ -40,6 +97,9 @@ bool SymbolTable::insert(std::string module_name, SymbolEntry entry)
 
     m_Entries.emplace(key, std::move(entry));
     m_InternalToKey.emplace(m_Entries.find(key)->second.internal_name, key);
+
+    // Invalida o cache TLS desta thread para forcar releitura na proxima consulta.
+    tls_cache.invalidate(module_name, entry.current_name);
     return true;
 }
 
@@ -47,18 +107,30 @@ std::optional<SymbolEntry> SymbolTable::lookup(
     std::string_view module_name,
     std::string_view current_name) const
 {
+    // Tentar cache TLS primeiro (sem bloqueio).
+    if (auto cached = tls_cache.lookup_cached(module_name, current_name))
+    {
+        return cached;
+    }
+
+    // Falha no cache: bloqueio compartilhado para leitura na tabela.
+    std::shared_lock lock(*m_Mutex);
     const std::string key = make_key(module_name, current_name);
     auto it = m_Entries.find(key);
     if (it == m_Entries.end())
     {
         return std::nullopt;
     }
+
+    // Armazena no cache TLS para proximas consultas desta thread.
+    tls_cache.store_cached(module_name, current_name, it->second);
     return it->second;
 }
 
 std::optional<SymbolEntry> SymbolTable::lookup_by_internal(
     std::string_view internal_name) const
 {
+    std::shared_lock lock(*m_Mutex);
     auto it = m_InternalToKey.find(std::string(internal_name));
     if (it == m_InternalToKey.end())
     {
@@ -74,6 +146,7 @@ std::optional<SymbolEntry> SymbolTable::lookup_by_internal(
 
 std::vector<SymbolEntry> SymbolTable::list_module(std::string_view module_name) const
 {
+    std::shared_lock lock(*m_Mutex);
     std::vector<SymbolEntry> result;
     std::string prefix(module_name);
     prefix.push_back('\0');
@@ -90,6 +163,7 @@ std::vector<SymbolEntry> SymbolTable::list_module(std::string_view module_name) 
 
 std::vector<SymbolEntry> SymbolTable::list_all() const
 {
+    std::shared_lock lock(*m_Mutex);
     std::vector<SymbolEntry> result;
     result.reserve(m_Entries.size());
     for (const auto& [key, entry] : m_Entries)
@@ -101,6 +175,7 @@ std::vector<SymbolEntry> SymbolTable::list_all() const
 
 bool SymbolTable::erase(std::string_view module_name, std::string_view current_name)
 {
+    std::unique_lock lock(*m_Mutex);
     const std::string key = make_key(module_name, current_name);
     auto it = m_Entries.find(key);
     if (it == m_Entries.end())
@@ -111,6 +186,9 @@ bool SymbolTable::erase(std::string_view module_name, std::string_view current_n
     // Remove do indice de nome interno.
     m_InternalToKey.erase(it->second.internal_name);
     m_Entries.erase(it);
+
+    // Invalida o cache TLS desta thread.
+    tls_cache.invalidate(module_name, current_name);
     return true;
 }
 
@@ -119,18 +197,22 @@ void SymbolTable::set_exported(
     std::string_view current_name,
     bool value)
 {
+    std::unique_lock lock(*m_Mutex);
     const std::string key = make_key(module_name, current_name);
     auto it = m_Entries.find(key);
     if (it != m_Entries.end())
     {
         it->second.is_exported = value;
     }
+
+    tls_cache.invalidate(module_name, current_name);
 }
 
 bool SymbolTable::has_conflict(
     std::string_view module_name,
     std::string_view current_name) const
 {
+    std::shared_lock lock(*m_Mutex);
     const std::string key = make_key(module_name, current_name);
     return m_Entries.contains(key);
 }

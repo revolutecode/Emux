@@ -1068,6 +1068,53 @@ bool CompilerDriver::RunSemantic(
     );
 }
 
+namespace
+{
+
+// Converte uma string de tipo Emux (ex.: "i32", "u64", "f32", "u8*") para um
+// objeto Type. Devolve u64 se o tipo nao for reconhecido.
+Type StringToEmuxType(std::string_view typeStr)
+{
+    std::string t{std::string(typeStr)};
+    std::size_t first = t.find_first_not_of(" \t");
+    std::size_t last = t.find_last_not_of(" \t");
+    if (first == std::string::npos) return Type::MakeUnsigned(64);
+    t = t.substr(first, last - first + 1);
+
+    bool isPtr = false;
+    if (!t.empty() && t.back() == '*')
+    {
+        isPtr = true;
+        t.pop_back();
+        first = t.find_first_not_of(" \t");
+        last = t.find_last_not_of(" \t");
+        if (first != std::string::npos)
+            t = t.substr(first, last - first + 1);
+    }
+
+    Type base;
+    if (t == "void") base = Type::MakeVoid();
+    else if (t == "i8") base = Type::MakeSigned(8);
+    else if (t == "u8") base = Type::MakeUnsigned(8);
+    else if (t == "i16") base = Type::MakeSigned(16);
+    else if (t == "u16") base = Type::MakeUnsigned(16);
+    else if (t == "i32") base = Type::MakeSigned(32);
+    else if (t == "u32") base = Type::MakeUnsigned(32);
+    else if (t == "i64") base = Type::MakeSigned(64);
+    else if (t == "u64") base = Type::MakeUnsigned(64);
+    else if (t == "f32") base = Type::MakeFloat(32);
+    else if (t == "f64") base = Type::MakeFloat(64);
+    else base = Type::MakeUnsigned(64);
+
+    if (isPtr)
+    {
+        return Type::MakePointer(base, 64);
+    }
+    return base;
+}
+
+} // namespace
+
 // Interpreta headers C declarados via cimport nos modulos frontend e
 // registra os simbolos extraidos na tabela de simbolos unificada.
 bool CompilerDriver::ProcessCImports(
@@ -1148,8 +1195,9 @@ bool CompilerDriver::ProcessCImports(
                 entry.is_exported = true;
 
                 // Converte tipos C para Emux
-                auto retType = CHeaderInterpreter::MapCTypeToEmux(func.ReturnType);
-                if (!retType)
+                auto retTypeOpt = CHeaderInterpreter::MapCTypeToEmux(func.ReturnType);
+                Type retType = StringToEmuxType(retTypeOpt ? *retTypeOpt : "u64");
+                if (!retTypeOpt)
                 {
                     diagnostics.Add(
                         DiagnosticCode::E0400_CodegenError,
@@ -1157,11 +1205,28 @@ bool CompilerDriver::ProcessCImports(
                         func.Location,
                         "cimport: tipo de retorno desconhecido '" + func.ReturnType + "' na funcao '" + func.Name + "', usando u64"
                     );
-                    retType = "u64";
                 }
 
-                // TODO: serializar assinatura em entry.data quando a serializacao estiver pronta
-                (void)retType;
+                // Converte tipos dos parametros
+                std::vector<Type> paramTypes;
+                for (const auto& paramTypeStr : func.ParameterTypes)
+                {
+                    auto paramTypeOpt = CHeaderInterpreter::MapCTypeToEmux(paramTypeStr);
+                    if (paramTypeOpt)
+                    {
+                        paramTypes.push_back(StringToEmuxType(*paramTypeOpt));
+                    }
+                    else
+                    {
+                        paramTypes.push_back(Type::MakeUnsigned(64));
+                        diagnostics.Add(
+                            DiagnosticCode::E0400_CodegenError,
+                            DiagnosticLevel::Warning,
+                            func.Location,
+                            "cimport: tipo de parametro desconhecido '" + paramTypeStr + "' na funcao '" + func.Name + "', usando u64"
+                        );
+                    }
+                }
 
                 if (!m_SymbolTable.insert(module.Name, entry))
                 {
@@ -1173,6 +1238,33 @@ bool CompilerDriver::ProcessCImports(
                     );
                     return false;
                 }
+
+                // Registra no SemanticContext do modulo, para que o
+                // SemanticAnalyzer reconheca a funcao como externa.
+                FunctionSignature sig;
+                sig.ReturnType = retType;
+                sig.ParameterTypes = std::move(paramTypes);
+                sig.CallingConvention = Abi::Cdecl;
+                sig.Location = func.Location;
+                sig.IsExported = true;
+                module.Semantic.Functions[entry.current_name] = sig;
+
+                // Registra como Import para o linker saber que e externa
+                ImportInfo importInfo;
+                importInfo.Symbol = entry.internal_name;
+                importInfo.Library = "";
+                importInfo.CallingConvention = Abi::Cdecl;
+                importInfo.StackSize = 0;
+                module.Semantic.Imports[entry.current_name] = importInfo;
+
+                // Armazena para registro no SemanticContext do projeto (se necessario)
+                m_CImportedFunctions.push_back(CImportedFunction{
+                    .Name = entry.current_name,
+                    .Symbol = entry.internal_name,
+                    .ReturnType = retType,
+                    .ParameterTypes = sig.ParameterTypes,
+                    .Location = func.Location,
+                });
 
                 Logger::Info("cimport: simbolo registrado @" + entry.current_name);
             }
@@ -1202,6 +1294,32 @@ bool CompilerDriver::ProcessCImports(
     }
 
     return true;
+}
+
+void CompilerDriver::RegisterCImportedFunctions(
+    SemanticContext& semanticContext) const
+{
+    for (const auto& func : m_CImportedFunctions)
+    {
+        FunctionSignature signature;
+        signature.ReturnType = func.ReturnType;
+        signature.ParameterTypes = func.ParameterTypes;
+        signature.CallingConvention = Abi::Cdecl;
+        signature.Location = func.Location;
+        signature.IsExported = true;
+
+        semanticContext.Functions[func.Name] = signature;
+
+        // Também registra como Import para que o linker saiba que é externa
+        ImportInfo importInfo;
+        importInfo.Symbol = func.Symbol;
+        importInfo.Library = "";
+        importInfo.CallingConvention = Abi::Cdecl;
+        importInfo.StackSize = 0;
+        semanticContext.Imports[func.Name] = importInfo;
+
+        Logger::Info("SemanticContext: funcao C registrada @" + func.Name);
+    }
 }
 
 bool CompilerDriver::PrepareBuildLayout(
@@ -1757,6 +1875,9 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (diagnostics.HasErrors()) return false;
 
     SemanticContext projectInterface;
+    // Registra funcoes C importadas via cimport no SemanticContext, para que
+    // o SemanticAnalyzer as reconheca como externas.
+    RegisterCImportedFunctions(projectInterface);
     if (!RunSemantic(modules, project, diagnostics, projectInterface)) return false;
 
     BuildLayout layout;
