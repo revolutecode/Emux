@@ -8,6 +8,7 @@
 #include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
+#include <Emux/Compiler/Semantic/SymbolTable.hpp>
 #include <Emux/Exir/NonNativeLowering.hpp>
 
 #include <filesystem>
@@ -113,6 +114,13 @@ public:
 
 private:
     unsigned ResolveJobCount(const Config::Project& project) const;
+
+    // Interpreta headers C declarados via cimport nos modulos frontend e
+    // registra os simbolos extraidos na tabela de simbolos unificada.
+    bool ProcessCImports(std::vector<Module>& modules, Diagnostics& diagnostics);
+
+    // Tabela de símbolos unificada do projeto.
+    Emux::SymbolTable m_SymbolTable;
 
     CompilerDriverOptions m_Options;
 };

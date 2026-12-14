@@ -40,6 +40,18 @@ public:
 
     std::vector<Token> Tokens;
 	std::unique_ptr<Program> AST;
+
+    // Diretivas cimport: importacao de headers C para gerar simbolos Exir.
+    struct CImportDirective
+    {
+        std::string ModuleName;   // nome do modulo no Emux (ex.: "stbi")
+        std::filesystem::path HeaderPath;  // caminho do arquivo .h
+        std::vector<std::string> Operators;  // rmpx, rmsx, regex, addpx, addsx
+    };
+
+    // Diretivas de importacao de headers C.
+    std::vector<CImportDirective> CImports;
+
 };
 
 }

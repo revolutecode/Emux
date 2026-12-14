@@ -8,6 +8,7 @@
 #include "Emux/Compiler/TokenType.hpp"
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Lexer/Lexer.hpp>
+#include <sstream>
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
 #include <Emux/Compiler/AST/FunctionNode.hpp>
@@ -687,6 +688,9 @@ void Parser::Parse()
                     break;
                 case TokenType::Friend:
                     ParseFriend();
+                    break;
+                case TokenType::CImport:
+                    ParseCImport();
                     break;
                 case TokenType::Enum:
                     ParseEnum(*m_CurrentSection);
@@ -3579,5 +3583,120 @@ void Parser::OpenGlobalScope(const Token& nameTok, const AttrList& attrs) {
         m_CurrentScope = Scope{nameTok, attrs};
         m_Scopes[key] = m_CurrentScope;
     }
+}
+
+void Parser::ParseCImport()
+{
+    const Token& cImportTok = Current();
+    Advance(); // consome 'cimport'
+
+    // Espera: Nome from "arquivo.h" [operadores...]
+    if (IsAtEnd())
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            cImportTok.Location,
+            "Esperado nome do modulo apos 'cimport'."
+        );
+        Synchronize();
+        return;
+    }
+
+    const Token& nameTok = Current();
+    if (nameTok.Type != TokenType::Identifier)
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            nameTok.Location,
+            "Esperado identificador (nome do modulo) apos 'cimport'."
+        );
+        Synchronize();
+        return;
+    }
+    std::string moduleName = nameTok.Text;
+    Advance();
+
+    // Espera: 'from'
+    if (IsAtEnd() || Current().Type != TokenType::Identifier || Current().Text != "from")
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            IsAtEnd() ? cImportTok.Location : Current().Location,
+            "Esperado 'from' apos o nome do modulo em 'cimport'."
+        );
+        Synchronize();
+        return;
+    }
+    Advance(); // consome 'from'
+
+    // Espera: string com o caminho do header
+    if (IsAtEnd() || Current().Type != TokenType::String)
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            IsAtEnd() ? cImportTok.Location : Current().Location,
+            "Esperado string com caminho do header apos 'from' em 'cimport'."
+        );
+        Synchronize();
+        return;
+    }
+    const Token& pathTok = Current();
+    std::string headerPath = pathTok.Text;
+    // Remove aspas externas
+    if (headerPath.size() >= 2 && headerPath.front() == '"' && headerPath.back() == '"')
+    {
+        headerPath = headerPath.substr(1, headerPath.size() - 2);
+    }
+    Advance();
+
+    // Operadores opcionais: rmpx "prefixo", rmsx "sufixo", regex "...", addpx "...", addsx "..."
+    std::vector<std::string> operators;
+    while (!IsAtEnd())
+    {
+        const Token& opTok = Current();
+        if (opTok.Type != TokenType::Identifier)
+            break;
+
+        std::string opName = opTok.Text;
+        if (opName == "rmpx" || opName == "rmsx" || opName == "regex" ||
+            opName == "addpx" || opName == "addsx")
+        {
+            operators.push_back(opName);
+            Advance();
+
+            // Espera string com o valor do operador
+            if (!IsAtEnd() && Current().Type == TokenType::String)
+            {
+                std::string opValue = Current().Text;
+                if (opValue.size() >= 2 && opValue.front() == '"' && opValue.back() == '"')
+                {
+                    opValue = opValue.substr(1, opValue.size() - 2);
+                }
+                operators.push_back(opValue);
+                Advance();
+            }
+            else
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    opTok.Location,
+                    "Esperado string com valor para o operador '" + opName + "' em 'cimport'."
+                );
+                Synchronize();
+                return;
+            }
+        }
+        else
+        {
+            break;  // Não é um operador conhecido, para aqui
+        }
+    }
+
+    // Armazena a diretiva cimport no contexto frontend
+    FrontendContext::CImportDirective directive;
+    directive.ModuleName = std::move(moduleName);
+    directive.HeaderPath = headerPath;
+    directive.Operators = std::move(operators);
+    m_Context.CImports.push_back(std::move(directive));
 }
 }

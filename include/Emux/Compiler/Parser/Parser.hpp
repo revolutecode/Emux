@@ -136,6 +136,9 @@ private:
     void ParseIR(Node& node);
     void ParseReturn(Node& node);
 
+    // Lê uma diretiva de importacao de header C: cimport Nome from "arquivo.h" [operadores].
+    void ParseCImport();
+
     // Controlo de fluxo. Each parses a full statement and pushes the resulting
     // If/While/For node into `node.Children`.
     void ParseIf(Node& node);

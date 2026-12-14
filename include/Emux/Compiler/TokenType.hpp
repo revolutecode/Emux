@@ -33,6 +33,8 @@ enum class TokenType
     Bitsof,
     // trap: instrucao de trap explicita (ud2 em x86).
     Trap,
+    // diretiva de importacao de header C: cimport Nome from "arquivo.h"
+    CImport,
 
     // Identificadores
     Identifier,
@@ -130,6 +132,7 @@ inline bool IsKeyword(TokenType type)
         case TokenType::Sizeof:
         case TokenType::Bitsof:
         case TokenType::Trap:
+        case TokenType::CImport:
             return true;
         default:
             return false;

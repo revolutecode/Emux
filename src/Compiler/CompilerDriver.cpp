@@ -23,6 +23,7 @@
 #include "Emux/Generator/NasmUtils.hpp"
 #include "Emux/Generator/X64Generator.hpp"
 #include "Emux/Generator/X86Generator.hpp"
+#include "Emux/Compiler/Semantic/CHeaderInterpreter.hpp"
 #include "Emux/Linker/Linker.hpp"
 #include "Emux/Utilities/Hash.hpp"
 
@@ -1067,6 +1068,142 @@ bool CompilerDriver::RunSemantic(
     );
 }
 
+// Interpreta headers C declarados via cimport nos modulos frontend e
+// registra os simbolos extraidos na tabela de simbolos unificada.
+bool CompilerDriver::ProcessCImports(
+    std::vector<Module>& modules,
+    Diagnostics& diagnostics
+)
+{
+    CHeaderInterpreter interpreter;
+
+    for (Module& module : modules)
+    {
+        if (module.FromCache || !module.Frontend.AST) continue;
+
+        for (const auto& cimport : module.Frontend.CImports)
+        {
+            // Resolve o caminho do header: tenta ao lado do arquivo fonte,
+            // depois nos caminhos de include do projeto.
+            std::filesystem::path resolvedPath;
+            std::error_code ec;
+
+            // Tenta caminho relativo ao diretorio do arquivo fonte
+            if (!module.Path.empty())
+            {
+                auto candidate = module.Path.parent_path() / cimport.HeaderPath;
+                if (std::filesystem::exists(candidate, ec) && !ec)
+                {
+                    resolvedPath = candidate;
+                }
+            }
+
+            // Tenta caminhos de include do projeto
+            if (resolvedPath.empty())
+            {
+                for (const auto& incPath : module.Frontend.Project.include)
+                {
+                    auto candidate = incPath / cimport.HeaderPath;
+                    if (std::filesystem::exists(candidate, ec) && !ec)
+                    {
+                        resolvedPath = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (resolvedPath.empty())
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Error,
+                    SourceLocation{},
+                    "cimport: nao foi possível encontrar o header '" + cimport.HeaderPath.string() + "'"
+                );
+                return false;
+            }
+
+            // Interpreta o header C
+            std::string err;
+            auto interpretation = interpreter.Interpret(resolvedPath, &err);
+            if (!interpretation)
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Error,
+                    SourceLocation{},
+                    "cimport: erro ao interpretar '" + cimport.HeaderPath.string() + "': " + err
+                );
+                return false;
+            }
+
+            // Registra cada funcao extraida na tabela de simbolos unificada
+            for (const auto& func : interpretation->Functions)
+            {
+                SymbolEntry entry;
+                entry.current_name = cimport.ModuleName + "::" + func.Name;
+                entry.internal_name = func.Name;
+                entry.location = func.Location;
+                entry.kind = SymbolKind::Function;
+                entry.is_exported = true;
+
+                // Converte tipos C para Emux
+                auto retType = CHeaderInterpreter::MapCTypeToEmux(func.ReturnType);
+                if (!retType)
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0400_CodegenError,
+                        DiagnosticLevel::Warning,
+                        func.Location,
+                        "cimport: tipo de retorno desconhecido '" + func.ReturnType + "' na funcao '" + func.Name + "', usando u64"
+                    );
+                    retType = "u64";
+                }
+
+                // TODO: serializar assinatura em entry.data quando a serializacao estiver pronta
+                (void)retType;
+
+                if (!m_SymbolTable.insert(module.Name, entry))
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0400_CodegenError,
+                        DiagnosticLevel::Error,
+                        func.Location,
+                        "cimport: conflito de nome de simbolo '" + entry.current_name + "'"
+                    );
+                    return false;
+                }
+
+                Logger::Info("cimport: simbolo registrado @" + entry.current_name);
+            }
+
+            // Registra structs extraidas
+            for (const auto& str : interpretation->Structs)
+            {
+                SymbolEntry entry;
+                entry.current_name = cimport.ModuleName + "::" + str.Name;
+                entry.internal_name = str.Name;
+                entry.location = str.Location;
+                entry.kind = SymbolKind::Struct;
+                entry.is_exported = true;
+
+                if (!m_SymbolTable.insert(module.Name, entry))
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0400_CodegenError,
+                        DiagnosticLevel::Error,
+                        str.Location,
+                        "cimport: conflito de nome de struct '" + entry.current_name + "'"
+                    );
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
 bool CompilerDriver::PrepareBuildLayout(
     const Config::Project& project,
     const SemanticContext& projectInterface,
@@ -1601,6 +1738,10 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!m_Options.quiet) Logger::Info("Using " + std::to_string(jobs) + " job(s).");
 
     if (!RunFrontend(sourceModules, jobs, diagnostics)) return false;
+
+    // Interpreta headers C declarados via cimport e registra os simbolos
+    // extraídos na tabela de símbolos unificada.
+    if (!ProcessCImports(sourceModules, diagnostics)) return false;
 
     std::vector<Module> modules;
     if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;

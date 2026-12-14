@@ -83,19 +83,35 @@ completa e a suite fica verde (regra 1).
    - Objetivo: permitir que o emux compile/interpretar C em tempo de compilação
      para usar bibliotecas C header-only (ex.: `stb_image.h`, `stb_vorbis.h`,
      `miniaudio.h`) diretamente do código Emux.
-   - Casos de uso:
-     * `#include <stb_image.h>` em código Emux → o emux usa o libtcc para
-       compilar o C e expor as funções/símbolos à Exir.
-     * Inline de C dentro de funções Emux via bloco `asm { ... }` estilo GCC
-       ou região `c { ... }` dedicada.
-     * Comptime: avaliar expressões C em tempo de compilação (constantes,
-       tamanhos, offsets de structs C).
-   - Requer: análise de headers C, mapeamento de tipos C ↔ Emux, gestão de
-     ciclo de vida do estado TCC (um por módulo ou global), e integração com
-     o pipeline de metaprogramação (ideia 16).
+   - Barreira: atributos `[[...]]` só descrevem um nó (ex.: `[[inline]]`,
+     `[[frame(off)]]`, `[[abi("")]]`). Sintaxe de módulo/gerador (`cimport`,
+     `from…to…op`, `dllimport`, `global`/`local`) é etapa final.
+   - Sintaxe `cimport` dentro de seção:
+       `cimport stbi from "stb_image.h" rmpx "stbi_"`
+       → símbolos expostos como `stbi::load` etc.
+     Operadores de símbolo (não módulo): `rmpx`, `rmsx`, `regex`,
+     `addpx`, `addsx`. Sem operador: `stbi_load` fica como `stbi::stbi_load`.
+   - `from … to … op` com duração de escopo (bloco → módulo → ficheiro):
+       `from stbi_load to load`
+       `from MeuModulo::x addsx oi_` → `MeuModulo::oi_x`
+     Renomeia referência no escopo; nome interno é traduzido ao original.
+   - Structs: apenas `replace` (substitui `:`). Sem herança real/vtable.
+     Métodos Go-style: `func (s: Struct) nome(args) ret { … }`,
+     receiver valor ou ponteiro.
+   - Tabela de símbolos unificada (getter em SemanticContext/ModuleContext):
+       nome_atual, nome_interno, SourceLocation, tipo, dados opcional.
+     Conflito = erro. Mangled: `modulo_tipo_hash` ou `_e` + contagem.
+   - Arquivos `.c` em `sources` (compilar com libtcc) e/ou `cimport`
+     (interpretar/gerar interface). Mesmo `.c` pode estar em ambos.
+   - Suporte a C Blocks (`c "…"` / `c { … }`) será removido.
+   - Exir V3.2: novo opcode `calli` (call indirect, sem verificação de tipo),
+     `addr` retorna ponteiros de funções/blocos, sintaxe `^(args)` para
+     function pointers (ex.: `int ^(int, int)`), array de function pointers
+     `(tipo ^(args))[N]`.
+   - Requer: parser C real, tabela de símbolos unificada, interpretador de
+     headers C, integração com TccLinker (reuso de TCCState).
    - O `TccRuntimeDir` (libs/tcc/include, libs/tcc/lib) já é distribuído com
      o emux; o trabalho é a ponte Emux ↔ libtcc.
-
 12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
    - Reescrever todo o frontend do Emux compiler em Emux.
    - Manter generator, linker ou qualquer coisa dependente de libs C++/C em C/C++.
@@ -185,14 +201,42 @@ completa e a suite fica verde (regra 1).
      Novos testes `exec_implicit` (O0/O2) e casos wide em `exec_wide`. Suite
      102/102 verde; `object_format` sobe para 22.
 
+17. Correção da inferência implícita (i(auto)/u(auto)/f(auto)/q(auto)/b(auto)) [criada: 2026-12-14 | estado: pendente]
+    - A implementação atual (fase 3.7 da ideia 16) tem problemas arquiteturais:
+      1. Mapa global `m_ImplicitWidthParams` por módulo: todas as ocorrências
+         da mesma classe (`i(auto)`, `u(auto)`, etc.) partilham a largura inferida
+         da primeira chamada, em vez de cada expressão inferir independentemente.
+      2. `TypeContext` deduplica por texto normalizado: `local x : i(auto)` e
+         `global Fn(x: i(auto))` partilham a mesma entrada, impedindo inferência
+         por ponto de uso.
+      3. Inferência só existe em call sites de funções template implícito
+         (`InstantiateImplicitTemplate`). Não há inferência para:
+         - Variáveis locais com inicializador (`local x : i(auto) = 42`)
+         - Tipos de retorno inferidos do `return`
+         - Campos de struct
+         - `using` aliases sem `[[const]]` (hoje dá erro)
+      4. `using` aliases com `auto` têm semântica inconsistente: `[[const]]`
+         tenta inferir de todos os inicializadores do módulo (heurística global);
+         sem `[[const]]` é erro imediato.
+    - Solução: introduzir variáveis de inferência frescas (`InferenceVar`) por
+      ocorrência textual de `i(auto)`/etc., com unificação local no ponto de uso
+      (inicializador, tipo esperado, assinatura). Remover `m_ImplicitWidthParams`
+      global. Estender `ResolveType`/`ResolveTypeExpressionWithWidths` para
+      unificar no contexto imediato. Garantir que `TypeContext` não resolva
+      `AnyWidth` globalmente — fica sempre deferido até ao ponto de uso.
+    - Testes alvo: `exec_implicit`, `exec_comptime_types`, `err_type_expression`,
+      novos casos de variáveis locais, returns, structs e `using` sem `[[const]]`.
+
 === Ordem de implementação ===
 
 Das mais simples para as mais complexas, sem violar a ordem das dependências:
 As ideias 11 (runtime numérico em Exir), 13 (sintaxe dos parâmetros), 14 (Exir
-V3.1) e 16 (metaprogramação e fases de análise) foram concluídas. A seguir
-retomam a nova 11 (libtcc para C embutido), 8 (ABI SysV, runtime portável e
-alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representação explícita
-e projetos como módulos) entra com o grafo de projetos.
+V3.1) e 16 (metaprogramação e fases de análise) foram concluídas. A ideia 17
+(correção da inferência implícita) é uma refatoração dependente da 16 e deve
+ser resolvida antes de avançar para novos usos de `i(auto)`/`u(auto)`/etc.
+A seguir retomam a nova 11 (libtcc para C embutido), 8 (ABI SysV, runtime
+portável e alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representação
+explícita e projetos como módulos) entra com o grafo de projetos.
 A ideia 5 fica adiada por decisão de 2026-12-03.
 A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
 As ideias transversais e as lacunas restantes avançam à medida que estes itens
@@ -209,3 +253,4 @@ entram.
 - "[[packed]] exige múltiplo de 8 bits". DEPRECADA: substituída pela proposta
   de structs da 0.8.0, em que [[packed]] remove todo o padding (u24 + u8 ocupa
   4 bytes).
+

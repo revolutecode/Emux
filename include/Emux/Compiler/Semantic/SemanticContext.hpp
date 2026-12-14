@@ -12,6 +12,7 @@
 #include "Emux/Compiler/Semantic/FunctionCallSignature.hpp"
 #include "Emux/Compiler/Semantic/FunctionSignature.hpp"
 #include "Emux/Compiler/Semantic/ImportInfo.hpp"
+#include "Emux/Compiler/Semantic/SymbolTable.hpp"
 #include "Emux/Compiler/SourceLocation.hpp"
 #include "Emux/Compiler/Semantic/Type.hpp"
 #include "Emux/Compiler/Semantic/StructLayout.hpp"
@@ -104,6 +105,15 @@ struct SemanticContext
     std::unordered_map<std::string, EnumElementInfo> EnumElements;
     // Layouts de structs, pela chave canonica em minusculas ('main::teste').
     std::unordered_map<std::string, StructInfo> Structs;
+
+    // Tabela de simbolos unificada do projeto inteiro.
+    // Substitui as tabelas separadas (PublicFunctions, PrivateFunctions,
+    // Imports, ExternalFunctions, etc.) por uma unica fonte da verdade.
+    SymbolTable Symbols;
+
+    // Getter para acesso a tabela de simbolos unificada.
+    SymbolTable& GetSymbolTable() { return Symbols; }
+    const SymbolTable& GetSymbolTable() const { return Symbols; }
 };
 
 }

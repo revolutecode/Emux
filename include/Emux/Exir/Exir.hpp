@@ -68,8 +68,8 @@ enum class OpCode : std::uint8_t
     Unreachable, // Ponto morto
 
     // Chamadas e Sistema
-    Call,
-    CallPtr,
+    Call,        // %dst = call @symbol(args) — chamada direta por simbolo
+    CallPtr,     // %dst = callptr %ptr(args) — chamada indireta por ponteiro de funcao
     Asm,
     Trap
 };
