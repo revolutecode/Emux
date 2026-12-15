@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "cimport_ops",
+        "type": "executable",
+        "sources": ["main.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/cimport_ops"
+    }
+}
