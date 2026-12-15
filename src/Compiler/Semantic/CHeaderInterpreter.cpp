@@ -188,8 +188,23 @@ std::optional<CHeaderInterpretation> CHeaderInterpreter::InterpretString(
     while (std::regex_search(searchStart, src.cend(), match, funcRegex))
     {
         CFunctionDecl decl;
+        // match[0] = match completo, match[1] = nome da funcao, match[2] = parametros
+        // O tipo de retorno esta no texto completo antes do nome; extrai-o.
+        std::string fullMatch = match[0].str();
         decl.Name = match[1].str();
         std::string paramsStr = match[2].str();
+
+        // O tipo de retorno e tudo antes do nome da funcao no match completo
+        std::size_t namePos = fullMatch.find(decl.Name);
+        if (namePos != std::string::npos && namePos > 0)
+        {
+            decl.ReturnType = fullMatch.substr(0, namePos);
+            // Trim
+            std::size_t rtFirst = decl.ReturnType.find_first_not_of(" \t");
+            std::size_t rtLast = decl.ReturnType.find_last_not_of(" \t");
+            if (rtFirst != std::string::npos)
+                decl.ReturnType = decl.ReturnType.substr(rtFirst, rtLast - rtFirst + 1);
+        }
 
         // Extrair tipos dos parâmetros
         if (!paramsStr.empty() && paramsStr != "void")
