@@ -314,6 +314,16 @@ int LinkElf64(const LinkRequest& request)
             const ElfObjSection& sec = obj.Sections[si];
             if ((sec.Flags & kShfAlloc) == 0) continue;
 
+            // Metadados de unwind do TinyCC (ex.: objeto C gerado pelo
+            // libtcc) nao participam no executavel ELF final.
+            if (sec.Name == ".pdata" || sec.Name.starts_with(".pdata.") ||
+                sec.Name == ".xdata" || sec.Name.starts_with(".xdata.") ||
+                sec.Name.starts_with(".eh_frame"))
+            {
+                placements[oi][si] = PlacedSection{ Bucket::Ignore, 0 };
+                continue;
+            }
+
             if (sec.Type == kShtNobits)
             {
                 const std::uint64_t a = std::max<std::uint64_t>(sec.Align, 16ull);

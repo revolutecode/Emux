@@ -190,4 +190,76 @@ bool TccCompiler::addLibrary(std::string_view name)
 #endif
 }
 
+bool CompileCToObjectFile(
+    const std::vector<std::string>& codeBlocks,
+    const std::filesystem::path& outputPath,
+    const std::filesystem::path& tccRuntimeDir,
+    std::string* outError
+)
+{
+#ifdef _WIN32
+    if (codeBlocks.empty())
+    {
+        return true;
+    }
+
+    std::string log;
+    TCCState* state = tcc_new();
+    if (!state)
+    {
+        if (outError) *outError = "TccCompiler: could not create a TinyCC state.\n";
+        return false;
+    }
+
+    tcc_set_error_func(state, &log, CollectError);
+    tcc_set_lib_path(state, tccRuntimeDir.string().c_str());
+
+    if (tcc_set_options(state, "-nostdlib") != 0 ||
+        tcc_set_output_type(state, TCC_OUTPUT_OBJ) != 0)
+    {
+        tcc_delete(state);
+        if (outError) *outError = log.empty() ? "TccCompiler: could not configure TinyCC for object output.\n" : log;
+        return false;
+    }
+
+    // Tal como o TccLinker, disponibiliza o stub alloca para VLAs no objeto.
+    const std::filesystem::path allocaSource = tccRuntimeDir / "lib" / "alloca.S";
+    if (std::filesystem::exists(allocaSource) &&
+        tcc_add_file(state, allocaSource.string().c_str()) != 0)
+    {
+        tcc_delete(state);
+        if (outError) *outError = log.empty() ? "TccCompiler: could not add the tcc alloca stub.\n" : log;
+        return false;
+    }
+
+    // Todos os blocos sao compilados no mesmo estado TCC, tal como o
+    // TccLinker faz em memoria: simbolos de um bloco ficam visiveis nos
+    // seguintes. O resultado e um unico objeto relocavel.
+    for (const std::string& code : codeBlocks)
+    {
+        if (tcc_compile_string(state, code.c_str()) != 0)
+        {
+            tcc_delete(state);
+            if (outError) *outError = log.empty() ? "TccCompiler: could not compile embedded C code.\n" : log;
+            return false;
+        }
+    }
+
+    const int result = tcc_output_file(state, outputPath.string().c_str());
+    tcc_delete(state);
+    if (result != 0)
+    {
+        if (outError) *outError = log.empty() ? "TccCompiler: could not write C object file.\n" : log;
+        return false;
+    }
+    return true;
+#else
+    (void)codeBlocks;
+    (void)outputPath;
+    (void)tccRuntimeDir;
+    if (outError) *outError = "TccCompiler: libtcc is only available on Windows in this phase.\n";
+    return false;
+#endif
+}
+
 } // namespace Emux

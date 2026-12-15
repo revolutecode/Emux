@@ -21,6 +21,7 @@ enum class CoffMachine : std::uint16_t
 enum class CoffRelocationType : std::uint16_t
 {
     Absolute64 = 0x0001,
+    Absolute32 = 0x0002,
     Relative32 = 0x0004,
     Direct32 = 0x0006,
     I386Relative32 = 0x0014

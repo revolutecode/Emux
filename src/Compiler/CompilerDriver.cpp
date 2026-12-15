@@ -21,10 +21,12 @@
 #include "Emux/Generator/IGenerator.hpp"
 #include "Emux/Generator/NasmToolchain.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
+#include "Emux/Generator/TccCompiler.hpp"
 #include "Emux/Generator/X64Generator.hpp"
 #include "Emux/Generator/X86Generator.hpp"
 #include "Emux/Compiler/Semantic/CTranslator.hpp"
 #include "Emux/Compiler/Semantic/ITranslator.hpp"
+#include "Emux/Linker/ElfToCoff.hpp"
 #include "Emux/Linker/Linker.hpp"
 #include "Emux/Utilities/Hash.hpp"
 
@@ -814,7 +816,11 @@ std::string ComputeLinkKey(
     hasher.AddDelimited(SubsystemName(project.subsystem));
     hasher.AddDelimited(layout.ExePath.string());
     for (const std::string& lib : libraries) hasher.AddDelimited(lib);
-    for (const Module& mod : modules) hasher.AddDelimited(mod.CacheKey);
+    for (const Module& mod : modules)
+    {
+        hasher.AddDelimited(mod.CacheKey);
+        for (const std::string& cCode : mod.CCode) hasher.AddDelimited("c:" + cCode);
+    }
     return hasher.Hex();
 }
 
@@ -1848,12 +1854,58 @@ bool CompilerDriver::RunLink(
         ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
     request.CreateArchive = project.type == "static";
 
-    // Coleta código C de todos os módulos para compilação via libtcc.
+    // Coleta código C de todos os módulos.
+    std::vector<std::string> cCodeBlocks;
     for (const auto& mod : modules)
     {
         for (const auto& cCode : mod.CCode)
         {
-            request.CCode.push_back(cCode);
+            cCodeBlocks.push_back(cCode);
+        }
+    }
+
+    if (project.linker == LinkerKind::Tcc)
+    {
+        // O TccLinker compila o C em memoria dentro do proprio estado TinyCC.
+        request.CCode = std::move(cCodeBlocks);
+    }
+    else if (!cCodeBlocks.empty())
+    {
+        // Nas restantes rotas de linker (builtin, gcc) o libtcc gera apenas um
+        // objeto relocavel e o linker escolhido liga-o aos objetos dos modulos.
+        if (project.arch != Architecture::X86_64)
+        {
+            diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
+                "Embedded C code requires the x86_64 architecture.");
+            return false;
+        }
+
+        const fs::path cObjectPath = layout.LinkDir / "emux_c_code.o";
+        std::string cError;
+        if (!CompileCToObjectFile(cCodeBlocks, cObjectPath, request.TccRuntimeDir, &cError))
+        {
+            diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
+                "Could not compile embedded C code: " + cError);
+            return false;
+        }
+
+        if (project.target == TargetFormat::Elf)
+        {
+            request.Objects.push_back(cObjectPath);
+        }
+        else
+        {
+            // Os objetos Emux para PE sao COFF; converte o objeto ELF produzido
+            // pelo TinyCC para COFF antes de entregar ao linker.
+            const fs::path coffObjectPath = layout.LinkDir / "emux_c_code.obj";
+            std::string convertError;
+            if (!ConvertElfObjectFileToCoff(cObjectPath, coffObjectPath, convertError))
+            {
+                diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
+                    "Could not convert embedded C object to COFF: " + convertError);
+                return false;
+            }
+            request.Objects.push_back(coffObjectPath);
         }
     }
 

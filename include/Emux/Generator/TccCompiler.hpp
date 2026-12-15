@@ -75,4 +75,15 @@ private:
     std::string m_ErrorLog;
 };
 
+// Compila um ou mais blocos de codigo C (na mesma unidade TinyCC) para um
+// objeto relocavel ELF usando libtcc com TCC_OUTPUT_OBJ. Usado pelas rotas de
+// linker que nao sao o TinyCC: o libtcc apenas gera o objeto relocavel e o
+// linker escolhido (builtin, gcc, etc.) liga-o aos restantes objetos.
+bool CompileCToObjectFile(
+    const std::vector<std::string>& codeBlocks,
+    const std::filesystem::path& outputPath,
+    const std::filesystem::path& tccRuntimeDir,
+    std::string* outError = nullptr
+);
+
 } // namespace Emux
