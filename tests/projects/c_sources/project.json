@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "c_sources",
+        "type": "executable",
+        "sources": ["main.ex", "clib.c", "direct.c"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/c_sources"
+    }
+}

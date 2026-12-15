@@ -192,6 +192,7 @@ bool TccCompiler::addLibrary(std::string_view name)
 
 bool CompileCToObjectFile(
     const std::vector<std::string>& codeBlocks,
+    const std::vector<std::filesystem::path>& includeDirs,
     const std::filesystem::path& outputPath,
     const std::filesystem::path& tccRuntimeDir,
     std::string* outError
@@ -220,6 +221,14 @@ bool CompileCToObjectFile(
         tcc_delete(state);
         if (outError) *outError = log.empty() ? "TccCompiler: could not configure TinyCC for object output.\n" : log;
         return false;
+    }
+
+    // Diretorios de include do projeto/fontes C (procurados antes dos
+    // includes internos do TinyCC).
+    for (const std::filesystem::path& includeDir : includeDirs)
+    {
+        if (includeDir.empty()) continue;
+        tcc_add_include_path(state, includeDir.string().c_str());
     }
 
     // Tal como o TccLinker, disponibiliza o stub alloca para VLAs no objeto.

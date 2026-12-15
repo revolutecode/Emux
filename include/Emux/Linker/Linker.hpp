@@ -35,6 +35,9 @@ struct LinkRequest
     // Código C (em formato de string) para compilar via libtcc e linkar
     // no executável. Cada string é um bloco de código C completo.
     std::vector<std::string> CCode;
+
+    // Diretorios de include para a compilacao do codigo C pelo libtcc.
+    std::vector<std::filesystem::path> IncludeDirs;
 };
 
 class ILinker

@@ -68,7 +68,12 @@ public:
 
     // Fases modulares sobre a colecao de modulos:
     bool PrepareProject(Config::Project& project, Diagnostics& diagnostics);
-    bool SetupModules(const Config::Project& project, std::vector<Module>& modules, Diagnostics& diagnostics);
+    bool SetupModules(
+        const Config::Project& project,
+        std::vector<Module>& modules,
+        std::vector<std::filesystem::path>& cSources,
+        Diagnostics& diagnostics
+    );
     bool RunFrontend(std::vector<Module>& modules, unsigned jobs, Diagnostics& diagnostics);
     bool RunSemantic(std::vector<Module>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
     bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<Module>& modules, BuildLayout& layout, Diagnostics& diagnostics);
@@ -122,6 +127,7 @@ private:
     bool ProcessCImports(
         std::vector<Module>& modules,
         const std::vector<Module>& sourceModules,
+        const std::vector<std::filesystem::path>& cSources,
         Diagnostics& diagnostics);
 
     // Copia as funcoes C importadas para o SemanticContext, para que o

@@ -81,6 +81,7 @@ private:
 // linker escolhido (builtin, gcc, etc.) liga-o aos restantes objetos.
 bool CompileCToObjectFile(
     const std::vector<std::string>& codeBlocks,
+    const std::vector<std::filesystem::path>& includeDirs,
     const std::filesystem::path& outputPath,
     const std::filesystem::path& tccRuntimeDir,
     std::string* outError = nullptr

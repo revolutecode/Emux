@@ -110,6 +110,13 @@ int TccLinker::Link(const LinkRequest& request)
         return 1;
     }
 
+    // Diretorios de include do projeto/fontes C.
+    for (const std::filesystem::path& includeDir : request.IncludeDirs)
+    {
+        if (includeDir.empty()) continue;
+        tcc_add_include_path(state, includeDir.string().c_str());
+    }
+
     // O TinyCC usa alloca para VLA; o stub vive em lib/alloca.S do runtime do tcc.
     const std::filesystem::path allocaSource = request.TccRuntimeDir / "lib" / "alloca.S";
     if (std::filesystem::exists(allocaSource))

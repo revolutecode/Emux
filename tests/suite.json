@@ -434,6 +434,11 @@
       "exit": 49
     },
     {
+      "name": "project_c_sources",
+      "path": "projects/c_sources/project.json",
+      "exit": 35
+    },
+    {
       "name": "project_static_library",
       "path": "projects/math_lib/project.json",
       "build": true

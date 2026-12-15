@@ -1013,7 +1013,12 @@ bool CompilerDriver::PrepareProject(Config::Project& project, Diagnostics& diagn
     return true;
 }
 
-bool CompilerDriver::SetupModules(const Config::Project& project, std::vector<Module>& modules, Diagnostics& diagnostics)
+bool CompilerDriver::SetupModules(
+    const Config::Project& project,
+    std::vector<Module>& modules,
+    std::vector<fs::path>& cSources,
+    Diagnostics& diagnostics
+)
 {
     std::vector<fs::path> sourcePaths;
     std::unordered_set<std::string> modulePaths;
@@ -1029,7 +1034,28 @@ bool CompilerDriver::SetupModules(const Config::Project& project, std::vector<Mo
             diagnostics.Add(DiagnosticCode::E0007_IncludeFileNotFound, DiagnosticLevel::Fatal, SourceLocation{}, "Source file not found - " + key);
             return false;
         }
+
+        // Arquivos .c em 'sources' sao compilados pelo libtcc e ligados ao
+        // executavel; nao passam pelo frontend Emux.
+        const std::string ext = absolute.extension().string();
+        if (ext == ".c" || ext == ".C")
+        {
+            cSources.push_back(std::move(absolute));
+            continue;
+        }
+
         sourcePaths.push_back(std::move(absolute));
+    }
+
+    if (sourcePaths.empty())
+    {
+        diagnostics.Add(
+            DiagnosticCode::E0408_InvalidProjectConfig,
+            DiagnosticLevel::Fatal,
+            SourceLocation{},
+            "No Emux source files in project."
+        );
+        return false;
     }
 
     modules.resize(sourcePaths.size());
@@ -1130,6 +1156,7 @@ Type StringToEmuxType(std::string_view typeStr)
 bool CompilerDriver::ProcessCImports(
     std::vector<Module>& modules,
     const std::vector<Module>& sourceModules,
+    const std::vector<fs::path>& cSources,
     Diagnostics& diagnostics
 )
 {
@@ -1155,6 +1182,18 @@ bool CompilerDriver::ProcessCImports(
         {
             allCImports.push_back(cimport);
         }
+    }
+
+    // Cada unidade C (header/.c de cimport) e compilada uma unica vez no
+    // objeto final, mesmo que o modulo apareca em varios sourceModules.
+    // Arquivos .c ja presentes em 'sources' ja entram como unidades de
+    // compilacao diretas e nao sao adicionados de novo via cimport.
+    std::unordered_set<std::string> queuedCUnits;
+    for (const fs::path& cSource : cSources)
+    {
+        std::error_code canonEc;
+        const fs::path canonical = fs::weakly_canonical(cSource, canonEc);
+        queuedCUnits.insert(canonEc ? cSource.lexically_normal().string() : canonical.string());
     }
 
     for (Module& module : modules)
@@ -1208,13 +1247,22 @@ bool CompilerDriver::ProcessCImports(
                 return false;
             }
 
-            // Lê o conteúdo do arquivo C para ser compilado pelo libtcc no link.
-            std::ifstream cFile(resolvedPath, std::ios::in | std::ios::binary);
-            if (cFile)
+            // Lê o conteúdo do arquivo C para ser compilado pelo libtcc no link,
+            // apenas uma vez por unidade C (sem duplicar entre modulos).
+            std::error_code canonEc;
+            const fs::path canonicalPath = fs::weakly_canonical(resolvedPath, canonEc);
+            const std::string unitKey = canonEc ? resolvedPath.lexically_normal().string() : canonicalPath.string();
+            if (queuedCUnits.insert(unitKey).second)
             {
-                std::stringstream cBuffer;
-                cBuffer << cFile.rdbuf();
-                module.CCode.push_back(cBuffer.str());
+                std::ifstream cFile(resolvedPath, std::ios::in | std::ios::binary);
+                if (cFile)
+                {
+                    std::stringstream cBuffer;
+                    cBuffer << cFile.rdbuf();
+                    module.CCode.push_back(
+                        "#line 1 \"" + resolvedPath.generic_string() + "\"\n" + cBuffer.str()
+                    );
+                }
             }
 
             // Traduz o header C usando o tradutor C (via interface ITranslator).
@@ -1864,6 +1912,18 @@ bool CompilerDriver::RunLink(
         }
     }
 
+    // Diretorios de include do projeto e dos fontes .c em sources.
+    std::vector<fs::path> cIncludeDirs = project.include;
+    for (const fs::path& source : project.sources)
+    {
+        const std::string ext = source.extension().string();
+        if (ext == ".c" || ext == ".C")
+        {
+            cIncludeDirs.push_back(source.parent_path());
+        }
+    }
+    request.IncludeDirs = cIncludeDirs;
+
     if (project.linker == LinkerKind::Tcc)
     {
         // O TccLinker compila o C em memoria dentro do proprio estado TinyCC.
@@ -1882,7 +1942,7 @@ bool CompilerDriver::RunLink(
 
         const fs::path cObjectPath = layout.LinkDir / "emux_c_code.o";
         std::string cError;
-        if (!CompileCToObjectFile(cCodeBlocks, cObjectPath, request.TccRuntimeDir, &cError))
+        if (!CompileCToObjectFile(cCodeBlocks, cIncludeDirs, cObjectPath, request.TccRuntimeDir, &cError))
         {
             diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
                 "Could not compile embedded C code: " + cError);
@@ -1944,7 +2004,8 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!PrepareProject(project, diagnostics)) return false;
 
     std::vector<Module> sourceModules;
-    if (!SetupModules(project, sourceModules, diagnostics)) return false;
+    std::vector<fs::path> cSources;
+    if (!SetupModules(project, sourceModules, cSources, diagnostics)) return false;
 
     const unsigned jobs = ResolveJobCount(project);
     if (!m_Options.quiet) Logger::Info("Using " + std::to_string(jobs) + " job(s).");
@@ -1959,6 +2020,31 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;
     if (diagnostics.HasErrors()) return false;
 
+    // Arquivos .c em 'sources' entram no objeto C como unidades de traducao
+    // independentes do frontend Emux (compiladas pelo libtcc no link).
+    if (!cSources.empty())
+    {
+        for (const fs::path& cSource : cSources)
+        {
+            std::ifstream cFile(cSource, std::ios::in | std::ios::binary);
+            if (!cFile)
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Fatal,
+                    SourceLocation{},
+                    "Could not read C source file '" + cSource.string() + "'."
+                );
+                return false;
+            }
+            std::stringstream cBuffer;
+            cBuffer << cFile.rdbuf();
+            modules.front().CCode.push_back(
+                "#line 1 \"" + cSource.generic_string() + "\"\n" + cBuffer.str()
+            );
+        }
+    }
+
     // A traducao C e uma etapa opcional: so corre quando existe pelo menos
     // uma diretiva cimport nos modulos fonte.
     bool hasCImports = false;
@@ -1970,7 +2056,7 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
             break;
         }
     }
-    if (hasCImports && !ProcessCImports(modules, sourceModules, diagnostics)) return false;
+    if (hasCImports && !ProcessCImports(modules, sourceModules, cSources, diagnostics)) return false;
 
     // Primeira passagem de tipos, por modulo: classifica os tipos obvios e
     // guarda todas as expressões no TypeContext antes da semântica.
