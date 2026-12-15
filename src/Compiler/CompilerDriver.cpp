@@ -50,6 +50,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -1146,6 +1147,92 @@ Type StringToEmuxType(std::string_view typeStr)
     return base;
 }
 
+// Aplica a cadeia de operadores de cimport (rmpx/rmsx/regex/addpx/addsx) ao
+// nome exposto do simbolo C. O nome interno no objeto/linker permanece o
+// nome original do C. 'operators' guarda pares (nome, valor).
+bool ApplyCImportOperators(
+    std::string& symbolName,
+    const std::vector<std::string>& operators,
+    const SourceLocation& location,
+    Diagnostics& diagnostics
+)
+{
+    for (std::size_t i = 0; i + 1 < operators.size(); i += 2)
+    {
+        const std::string& op = operators[i];
+        const std::string& value = operators[i + 1];
+
+        if (op == "rmpx")
+        {
+            if (!value.empty() && symbolName.starts_with(value))
+            {
+                symbolName.erase(0, value.size());
+            }
+        }
+        else if (op == "rmsx")
+        {
+            if (!value.empty() && symbolName.ends_with(value))
+            {
+                symbolName.erase(symbolName.size() - value.size());
+            }
+        }
+        else if (op == "addpx")
+        {
+            symbolName = value + symbolName;
+        }
+        else if (op == "addsx")
+        {
+            symbolName = symbolName + value;
+        }
+        else if (op == "regex")
+        {
+            // Formato esperado: s<delim>padrao<delim>substituicao<delim>
+            if (value.size() < 4 || value[0] != 's')
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Error,
+                    location,
+                    "cimport: operador regex espera 's/padrao/substituicao/'."
+                );
+                return false;
+            }
+            const char delim = value[1];
+            const std::size_t patternEnd = value.find(delim, 2);
+            const std::size_t replEnd = patternEnd == std::string::npos
+                ? std::string::npos
+                : value.find(delim, patternEnd + 1);
+            if (patternEnd == std::string::npos || replEnd == std::string::npos)
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Error,
+                    location,
+                    "cimport: operador regex mal formado ('" + value + "')."
+                );
+                return false;
+            }
+            const std::string pattern = value.substr(2, patternEnd - 2);
+            const std::string replacement = value.substr(patternEnd + 1, replEnd - patternEnd - 1);
+            try
+            {
+                symbolName = std::regex_replace(symbolName, std::regex(pattern), replacement);
+            }
+            catch (const std::regex_error&)
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Error,
+                    location,
+                    "cimport: expressao regular invalida em regex '" + value + "'."
+                );
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // Interpreta headers C declarados via cimport nos modulos frontend e
@@ -1284,8 +1371,16 @@ bool CompilerDriver::ProcessCImports(
             // (ex: Math::add), pois o parser agora suporta '::'.
             for (const auto& func : interpretation->Functions)
             {
+                // Operadores de cimport aplicam-se ao nome exposto do simbolo
+                // (stbi_load -> load com rmpx "stbi_"), nunca ao nome do modulo.
+                std::string exposedName = func.Name;
+                if (!ApplyCImportOperators(exposedName, cimport.Operators, func.Location, diagnostics))
+                {
+                    return false;
+                }
+
                 SymbolEntry entry;
-                entry.current_name = cimport.ModuleName + "::" + func.Name;
+                entry.current_name = cimport.ModuleName + "::" + exposedName;
                 entry.internal_name = func.Name;
                 entry.location = func.Location;
                 entry.kind = SymbolKind::Function;
@@ -1345,7 +1440,7 @@ bool CompilerDriver::ProcessCImports(
                 // como entrada adicional na SymbolTable, para que chamadas
                 // como 'add(...)' funcionem sem precisar escrever 'Math::add'.
                 SymbolEntry simpleEntry = entry;
-                simpleEntry.current_name = func.Name;
+                simpleEntry.current_name = exposedName;
                 simpleEntry.internal_name = func.Name;
                 module.Semantic.Symbols.insert(module.Name, simpleEntry);
 
@@ -1374,8 +1469,14 @@ bool CompilerDriver::ProcessCImports(
             // Registra structs extraidas.
             for (const auto& str : interpretation->Structs)
             {
+                std::string exposedName = str.Name;
+                if (!ApplyCImportOperators(exposedName, cimport.Operators, str.Location, diagnostics))
+                {
+                    return false;
+                }
+
                 SymbolEntry entry;
-                entry.current_name = str.Name;
+                entry.current_name = exposedName;
                 entry.internal_name = str.Name;
                 entry.location = str.Location;
                 entry.kind = SymbolKind::Struct;
