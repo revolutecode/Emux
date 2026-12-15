@@ -23,7 +23,8 @@
 #include "Emux/Generator/NasmUtils.hpp"
 #include "Emux/Generator/X64Generator.hpp"
 #include "Emux/Generator/X86Generator.hpp"
-#include "Emux/Compiler/Semantic/CHeaderInterpreter.hpp"
+#include "Emux/Compiler/Semantic/CTranslator.hpp"
+#include "Emux/Compiler/Semantic/ITranslator.hpp"
 #include "Emux/Linker/Linker.hpp"
 #include "Emux/Utilities/Hash.hpp"
 
@@ -1126,7 +1127,18 @@ bool CompilerDriver::ProcessCImports(
     Diagnostics& diagnostics
 )
 {
-    CHeaderInterpreter interpreter;
+    // Usa o tradutor C via interface ITranslator para interpretar headers C.
+    std::unique_ptr<ITranslator> translator = std::make_unique<CTranslator>();
+    if (!translator->IsAvailable())
+    {
+        diagnostics.Add(
+            DiagnosticCode::E0400_CodegenError,
+            DiagnosticLevel::Error,
+            SourceLocation{},
+            "cimport: tradutor C nao disponível"
+        );
+        return false;
+    }
 
     // Coleta todas as diretivas cImport de todos os sourceModules.
     // Cada diretiva sera processada em cada modulo agregado.
@@ -1142,7 +1154,6 @@ bool CompilerDriver::ProcessCImports(
     for (Module& module : modules)
     {
         if (module.FromCache || !module.Frontend.AST) continue;
-        Logger::Info("cimport: processando módulo '" + module.Name + "' com " + std::to_string(module.CCode.size()) + " CCode entradas");
 
         for (const auto& cimport : allCImports)
         {
@@ -1182,7 +1193,6 @@ bool CompilerDriver::ProcessCImports(
 
             if (resolvedPath.empty())
             {
-                Logger::Info("cimport: não foi possível encontrar header '" + cimport.HeaderPath.string() + "' para módulo '" + module.Name + "'");
                 diagnostics.Add(
                     DiagnosticCode::E0400_CodegenError,
                     DiagnosticLevel::Error,
@@ -1191,7 +1201,6 @@ bool CompilerDriver::ProcessCImports(
                 );
                 return false;
             }
-            Logger::Info("cimport: header resolvido: '" + resolvedPath.string() + "' para módulo '" + module.Name + "'");
 
             // Lê o conteúdo do arquivo C para ser compilado pelo libtcc no link.
             std::ifstream cFile(resolvedPath, std::ios::in | std::ios::binary);
@@ -1200,16 +1209,11 @@ bool CompilerDriver::ProcessCImports(
                 std::stringstream cBuffer;
                 cBuffer << cFile.rdbuf();
                 module.CCode.push_back(cBuffer.str());
-                Logger::Info("cimport: código C lido de '" + resolvedPath.string() + "' (" + std::to_string(cBuffer.str().size()) + " bytes)");
-            }
-            else
-            {
-                Logger::Info("cimport: não foi possível abrir '" + resolvedPath.string() + "'");
             }
 
-            // Interpreta o header C
+            // Traduz o header C usando o tradutor C (via interface ITranslator).
             std::string err;
-            auto interpretation = interpreter.Interpret(resolvedPath, &err);
+            auto interpretation = translator->Translate(resolvedPath, &err);
             if (!interpretation)
             {
                 diagnostics.Add(
@@ -1224,10 +1228,8 @@ bool CompilerDriver::ProcessCImports(
             // Registra cada funcao extraida na tabela de simbolos unificada.
             // O current_name e o nome qualificado: Modulo::FuncaoC
             // (ex: Math::add), pois o parser agora suporta '::'.
-            Logger::Info("cimport: encontradas " + std::to_string(interpretation->Functions.size()) + " funcoes no header");
             for (const auto& func : interpretation->Functions)
             {
-                Logger::Info("cimport: funcao '" + func.Name + "' com retorno '" + func.ReturnType + "'");
                 SymbolEntry entry;
                 entry.current_name = cimport.ModuleName + "::" + func.Name;
                 entry.internal_name = func.Name;
@@ -1235,8 +1237,8 @@ bool CompilerDriver::ProcessCImports(
                 entry.kind = SymbolKind::Function;
                 entry.is_exported = true;
 
-                // Converte tipos C para Emux
-                auto retTypeOpt = CHeaderInterpreter::MapCTypeToEmux(func.ReturnType);
+                // Converte tipos C para Emux usando o tradutor.
+                auto retTypeOpt = translator->MapTypeToEmux(func.ReturnType);
                 Type retType = StringToEmuxType(retTypeOpt ? *retTypeOpt : "u64");
                 if (!retTypeOpt)
                 {
@@ -1252,7 +1254,7 @@ bool CompilerDriver::ProcessCImports(
                 std::vector<Type> paramTypes;
                 for (const auto& paramTypeStr : func.ParameterTypes)
                 {
-                    auto paramTypeOpt = CHeaderInterpreter::MapCTypeToEmux(paramTypeStr);
+                    auto paramTypeOpt = translator->MapTypeToEmux(paramTypeStr);
                     if (paramTypeOpt)
                     {
                         paramTypes.push_back(StringToEmuxType(*paramTypeOpt));
@@ -1281,11 +1283,9 @@ bool CompilerDriver::ProcessCImports(
 
                 if (!module.Semantic.Symbols.insert(module.Name, entry))
                 {
-                    Logger::Info("cimport: SymbolTable insert falhou para '" + entry.current_name + "' no módulo '" + module.Name + "'");
-                    // Conflito de nomes ja tratados: ignora se ja existe.
+                    // Conflito de nomes ja tratado: ignora se ja existe.
                     continue;
                 }
-                Logger::Info("cimport: SymbolTable insert OK para '" + entry.current_name + "' no módulo '" + module.Name + "'");
 
                 // Registra tambem o nome simples (sem qualificador de modulo)
                 // como entrada adicional na SymbolTable, para que chamadas
@@ -1293,16 +1293,13 @@ bool CompilerDriver::ProcessCImports(
                 SymbolEntry simpleEntry = entry;
                 simpleEntry.current_name = func.Name;
                 simpleEntry.internal_name = func.Name;
-                if (!module.Semantic.Symbols.insert(module.Name, simpleEntry))
-                {
-                    // Conflito com nome simples ja existente: ignora.
-                }
+                module.Semantic.Symbols.insert(module.Name, simpleEntry);
 
                 // Registra no SemanticContext do modulo, para que o
                 // SemanticAnalyzer reconheca a funcao como externa.
                 module.Semantic.Functions[entry.current_name] = sig;
 
-                // Registra como Import para o linker saber que e externa
+                // Registra como Import para o linker saber que e externa.
                 ImportInfo importInfo;
                 importInfo.Symbol = entry.internal_name;
                 importInfo.Library = "";
@@ -1310,7 +1307,7 @@ bool CompilerDriver::ProcessCImports(
                 importInfo.StackSize = 0;
                 module.Semantic.Imports[entry.current_name] = importInfo;
 
-                // Armazena para registro no SemanticContext do projeto (se necessario)
+                // Armazena para registro no SemanticContext do projeto.
                 m_CImportedFunctions.push_back(CImportedFunction{
                     .Name = entry.current_name,
                     .Symbol = entry.internal_name,
@@ -1320,7 +1317,7 @@ bool CompilerDriver::ProcessCImports(
                 });
             }
 
-            // Registra structs extraidas
+            // Registra structs extraidas.
             for (const auto& str : interpretation->Structs)
             {
                 SymbolEntry entry;
@@ -1857,7 +1854,6 @@ bool CompilerDriver::RunLink(
         for (const auto& cCode : mod.CCode)
         {
             request.CCode.push_back(cCode);
-            Logger::Info("cimport: código C adicionado ao link (" + std::to_string(cCode.size()) + " bytes)");
         }
     }
 
@@ -1911,7 +1907,18 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;
     if (diagnostics.HasErrors()) return false;
 
-    if (!ProcessCImports(modules, sourceModules, diagnostics)) return false;
+    // A traducao C e uma etapa opcional: so corre quando existe pelo menos
+    // uma diretiva cimport nos modulos fonte.
+    bool hasCImports = false;
+    for (const Module& source : sourceModules)
+    {
+        if (!source.Frontend.CImports.empty())
+        {
+            hasCImports = true;
+            break;
+        }
+    }
+    if (hasCImports && !ProcessCImports(modules, sourceModules, diagnostics)) return false;
 
     // Primeira passagem de tipos, por modulo: classifica os tipos obvios e
     // guarda todas as expressões no TypeContext antes da semântica.

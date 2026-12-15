@@ -145,9 +145,6 @@ public:
     // Adquire bloqueio compartilhado.
     bool has_conflict(std::string_view module_name, std::string_view current_name) const;
 
-    // Debug: lista todas as chaves na tabela.
-    void dump_keys() const;
-
 private:
     // Chave composta: "module_name\0current_name".
     struct ModuleKeyHash

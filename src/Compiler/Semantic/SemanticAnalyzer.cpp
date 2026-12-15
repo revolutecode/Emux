@@ -2373,15 +2373,6 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
             functionIt = m_Semantic.Functions.emplace(name, sig).first;
             functionSignature = &functionIt->second;
         }
-        else if (!symEntry.has_value())
-        {
-            m_Diagnostics.Add(
-                DiagnosticLevel::Note,
-                function.GetLocation(),
-                "DEBUG: SymbolTable lookup failed for '" + name + "' in module '" + m_Semantic.ModuleName + "'"
-            );
-            m_Semantic.GetSymbolTable().dump_keys();
-        }
     }
 
     if (!functionSignature && !explicitTemplateArgs && m_World)
