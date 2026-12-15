@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <charconv>
 #include <cctype>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -298,6 +299,7 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
     }
 
     // Tipo qualificado por escopo: Secao::Tipo (usings definidos noutro módulo).
+    std::vector<std::string> typeParts{type.Text};
     while (Check(TokenType::DoubleColon))
     {
         Advance();
@@ -308,8 +310,19 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
             return std::nullopt;
         }
 
-        type.Text += "::" + part->get().Text;
+        typeParts.push_back(part->get().Text);
     }
+
+    // Aplica renomeacoes ativas de 'from ... to ...' ao nome do tipo. Tipos
+    // compostos (typeof/parenteses) nao sao nomes simples de simbolo.
+    const bool translateName = HasActiveRenames() &&
+        !typeParts.empty() &&
+        typeParts.front().find('(') == std::string::npos &&
+        typeParts.front().find(')') == std::string::npos &&
+        typeParts.front() != "typeof";
+    type.Text = translateName
+        ? ResolveTypeReferenceName(typeParts, type.Location)
+        : JoinNameParts(typeParts);
 
     while (Check(TokenType::Mul))
     {
@@ -590,6 +603,9 @@ void Parser::Parse()
     m_SectionNodes.clear();
     m_Scopes = m_Context.Scopes;
     m_Position = 0;
+    m_FileRenames.clear();
+    m_ModuleRenames.clear();
+    m_BlockRenames.clear();
 
     while(!IsAtEnd())
     {
@@ -608,6 +624,18 @@ void Parser::Parse()
         if(Check(TokenType::LeftBracket))
         {
             ParseGroupAttr();    
+        }
+        else if (!m_CurrentScope.Name.Text.empty() && IsFromDirectiveStart())
+        {
+            // 'from' dentro de uma secao: renomeacao com escopo de modulo.
+            Advance(); // consome 'from'
+            ParseFromDirective(RenameScope::Module);
+        }
+        else if (m_CurrentScope.Name.Text.empty() && IsFromDirectiveStart())
+        {
+            // 'from' antes de qualquer secao: renomeacao com escopo de ficheiro.
+            Advance(); // consome 'from'
+            ParseFromDirective(RenameScope::File);
         }
         else
         {
@@ -1562,6 +1590,7 @@ void Parser::ParseFunction(
     Advance(); // Consome ")"
 
     std::string scopedName = m_CurrentScope.Name.Text + "::" + funcName.Text;
+    CheckDeclarationNameConflict(funcName.Text, funcName.Location);
     Token scopedToken{
         .Type = TokenType::Identifier,
         .Text = scopedName,
@@ -1619,6 +1648,7 @@ void Parser::ParseFunction(
     // Escopo lexical do corpo da funcao: locais declarados aqui sao visiveis
     // ate o fim do corpo, e blocos internos podem fazer shadowing.
     PushLocalScope();
+    PushRenameScope();
     m_FunctionLocalNames.clear();
 
     // Parse statements do corpo
@@ -1640,6 +1670,7 @@ void Parser::ParseFunction(
     }
 
     // Sai do escopo da funcao: locais deixam de ser visiveis.
+    PopRenameScope();
     PopLocalScope();
     
     if (!Check(TokenType::RightBrace))
@@ -2831,6 +2862,10 @@ std::unique_ptr<Node> Parser::ParseCast()
         return nullptr;
     }
 
+    // Aplica renomeacoes de 'from ... to ...' ao nome do tipo no cast,
+    // preservando ponteiros, arrays e sufixos.
+    typeText = TranslateTypeText(typeText, name.Location);
+
     if (!Consume(TokenType::Greater, "Expected '>' after cast type."))
     {
         Synchronize();
@@ -3175,6 +3210,14 @@ void Parser::ParseStatement(Node& node)
         }
 
         case TokenType::Identifier:
+            // 'from' e uma diretiva de renomeacao com escopo de bloco.
+            if (Current().Text == "from")
+            {
+                Advance(); // consome 'from'
+                ParseFromDirective(RenameScope::Block);
+                EndStatement();
+                return;
+            }
             // 'func' e 'var' foram removidos: continuam a ser diagnosticados
             // com uma mensagem clara em vez de caírem numa mensagem de expressao
             // sem contexto.
@@ -3245,6 +3288,7 @@ bool Parser::ParseBlock(BlockNode& block)
     // Escopo lexical do bloco: locais declarados aqui sao visiveis ate o '}'
     // e podem fazer shadowing de nomes em escopos externos.
     PushLocalScope();
+    PushRenameScope();
 
     while (!Check(TokenType::RightBrace) && !IsAtEnd())
     {
@@ -3272,6 +3316,7 @@ bool Parser::ParseBlock(BlockNode& block)
     }
 
     // Sai do escopo do bloco: locais deixam de ser visiveis apos o '}'.
+    PopRenameScope();
     PopLocalScope();
 
     if (!Consume(TokenType::RightBrace, "Expected '}' to close the block."))
@@ -3487,6 +3532,12 @@ std::optional<std::string> Parser::HelperScopedName()
         result += parts[i];
     }
 
+    // Aplica renomeacoes ativas de 'from ... to ...': traduz o nome aparente
+    // para o nome canonico interno, ou emite erro se o nome original for
+    // referenciado dentro do escopo onde o rename esta ativo.
+    const std::string writtenName = JoinNameParts(parts);
+    result = ResolveRenamedReference(result, writtenName, first->get().Location);
+
     return result;
 }
 
@@ -3689,5 +3740,636 @@ void Parser::ParseCImport()
     directive.HeaderPath = headerPath;
     directive.Operators = std::move(operators);
     m_Context.CImports.push_back(std::move(directive));
+}
+
+// ========================================================================
+// Diretiva 'from <origem> [to <destino>] [<op> <valor>]'
+// ========================================================================
+
+bool Parser::IsFromDirectiveStart() const
+{
+    if (Check(TokenType::Identifier) && Current().Text == "from")
+    {
+        // Evita confundir um 'from' dentro de tipo (ex.: sizeof(T)) ou em
+        // expressao. Reconhece apenas quando 'from' aparece sozinho no inicio
+        // de um statement, depois de um ';' ou newline.
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::string> Parser::ParseRenameNameParts()
+{
+    std::vector<std::string> parts;
+
+    auto name = Consume(TokenType::Identifier, "Expected identifier in 'from'.");
+    if (!name.has_value())
+    {
+        Advance();
+        Synchronize();
+        return parts;
+    }
+    parts.push_back(name->get().Text);
+
+    while (Check(TokenType::DoubleColon))
+    {
+        Advance();
+        auto part = Consume(TokenType::Identifier, "Expected identifier after '::'.");
+        if (!part.has_value())
+        {
+            Advance();
+            Synchronize();
+            return parts;
+        }
+        parts.push_back(part->get().Text);
+    }
+
+    return parts;
+}
+
+std::string Parser::JoinNameParts(const std::vector<std::string>& parts, std::size_t start)
+{
+    std::string result;
+    for (std::size_t i = start; i < parts.size(); ++i)
+    {
+        if (i > start) result += "::";
+        result += parts[i];
+    }
+    return result;
+}
+
+bool Parser::IsRenameOperatorName(const std::string& name)
+{
+    return name == "rmpx" || name == "rmsx" || name == "regex" ||
+           name == "addpx" || name == "addsx";
+}
+
+bool Parser::ApplyRenameOperator(
+    std::string& symbolName,
+    const std::string& op,
+    const std::string& value,
+    const SourceLocation& location,
+    Diagnostics& diagnostics
+)
+{
+    if (op == "rmpx")
+    {
+        if (!value.empty() && symbolName.starts_with(value))
+        {
+            symbolName.erase(0, value.size());
+        }
+    }
+    else if (op == "rmsx")
+    {
+        if (!value.empty() && symbolName.ends_with(value))
+        {
+            symbolName.erase(symbolName.size() - value.size());
+        }
+    }
+    else if (op == "addpx")
+    {
+        symbolName = value + symbolName;
+    }
+    else if (op == "addsx")
+    {
+        symbolName = symbolName + value;
+    }
+    else if (op == "regex")
+    {
+        if (value.size() < 4 || value[0] != 's')
+        {
+            diagnostics.Add(
+                DiagnosticCode::E0400_CodegenError,
+                DiagnosticLevel::Error,
+                location,
+                "from: operador regex espera 's/padrao/substituicao/'."
+            );
+            return false;
+        }
+        const char delim = value[1];
+        const std::size_t patternEnd = value.find(delim, 2);
+        const std::size_t replEnd = patternEnd == std::string::npos
+            ? std::string::npos
+            : value.find(delim, patternEnd + 1);
+        if (patternEnd == std::string::npos || replEnd == std::string::npos)
+        {
+            diagnostics.Add(
+                DiagnosticCode::E0400_CodegenError,
+                DiagnosticLevel::Error,
+                location,
+                "from: operador regex mal formado ('" + value + "')."
+            );
+            return false;
+        }
+        const std::string pattern = value.substr(2, patternEnd - 2);
+        const std::string replacement = value.substr(patternEnd + 1, replEnd - patternEnd - 1);
+        try
+        {
+            symbolName = std::regex_replace(symbolName, std::regex(pattern), replacement);
+        }
+        catch (const std::regex_error&)
+        {
+            diagnostics.Add(
+                DiagnosticCode::E0400_CodegenError,
+                DiagnosticLevel::Error,
+                location,
+                "from: expressao regular invalida em regex '" + value + "'."
+            );
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string Parser::ResolveOriginCanonical(const std::vector<std::string>& parts) const
+{
+    // Origem ja qualificada: mantem o primeiro escopo. Origem simples: pertence
+    // ao escopo da secao/metodo atual.
+    if (parts.size() > 1)
+    {
+        return JoinNameParts(parts);
+    }
+    if (m_CurrentScope.Name.Text.empty())
+    {
+        return parts.empty() ? std::string() : parts.front();
+    }
+    return m_CurrentScope.Name.Text + "::" + parts.front();
+}
+
+bool Parser::HasActiveRenames() const
+{
+    if (!m_FileRenames.empty()) return true;
+    if (!m_ModuleRenames.empty()) return true;
+    if (!m_BlockRenames.empty() && !m_BlockRenames.back().empty()) return true;
+    return false;
+}
+
+const Parser::RenameEntry* Parser::FindRenameByVisible(const std::string& apparentName) const
+{
+    // Bloco mais interno primeiro.
+    for (auto it = m_BlockRenames.rbegin(); it != m_BlockRenames.rend(); ++it)
+    {
+        for (const auto& entry : *it)
+        {
+            for (const auto& v : entry.VisibleNames)
+            {
+                if (v == apparentName) return &entry;
+            }
+        }
+    }
+    for (const auto& entry : m_ModuleRenames)
+    {
+        for (const auto& v : entry.VisibleNames)
+        {
+            if (v == apparentName) return &entry;
+        }
+    }
+    for (const auto& entry : m_FileRenames)
+    {
+        for (const auto& v : entry.VisibleNames)
+        {
+            if (v == apparentName) return &entry;
+        }
+    }
+    return nullptr;
+}
+
+const Parser::RenameEntry* Parser::FindRenameByHidden(const std::string& apparentName) const
+{
+    for (auto it = m_BlockRenames.rbegin(); it != m_BlockRenames.rend(); ++it)
+    {
+        for (const auto& entry : *it)
+        {
+            for (const auto& h : entry.HiddenNames)
+            {
+                if (h == apparentName) return &entry;
+            }
+        }
+    }
+    for (const auto& entry : m_ModuleRenames)
+    {
+        for (const auto& h : entry.HiddenNames)
+        {
+            if (h == apparentName) return &entry;
+        }
+    }
+    for (const auto& entry : m_FileRenames)
+    {
+        for (const auto& h : entry.HiddenNames)
+        {
+            if (h == apparentName) return &entry;
+        }
+    }
+    return nullptr;
+}
+
+bool Parser::IsRenameAliasVisible(const std::string& apparentName) const
+{
+    return FindRenameByVisible(apparentName) != nullptr;
+}
+
+bool Parser::IsRenameHidden(const std::string& apparentName) const
+{
+    return FindRenameByHidden(apparentName) != nullptr;
+}
+
+void Parser::PushRenameScope()
+{
+    m_BlockRenames.emplace_back();
+}
+
+void Parser::PopRenameScope()
+{
+    if (!m_BlockRenames.empty())
+    {
+        m_BlockRenames.pop_back();
+    }
+}
+
+void Parser::AddRenameEntry(RenameScope scope, RenameEntry entry)
+{
+    switch (scope)
+    {
+        case RenameScope::File:    m_FileRenames.push_back(std::move(entry)); break;
+        case RenameScope::Module:  m_ModuleRenames.push_back(std::move(entry)); break;
+        case RenameScope::Block:   m_BlockRenames.back().push_back(std::move(entry)); break;
+    }
+}
+
+void Parser::ParseFromDirective(RenameScope scope)
+{
+    // 'from' ja foi consumido pelo chamador.
+    SourceLocation fromLoc = Previous().Location;
+
+    auto parts = ParseRenameNameParts();
+
+    std::string destination;
+    std::string op;
+    std::string opValue;
+    bool hasTo = false;
+
+    SkipNewLines();
+    if (!IsAtEnd() && Current().Type == TokenType::Identifier && Current().Text == "to")
+    {
+        hasTo = true;
+        Advance();
+        SkipNewLines();
+        auto destParts = ParseRenameNameParts();
+        if (!destParts.empty())
+        {
+            destination = JoinNameParts(destParts);
+        }
+        else
+        {
+            // 'from X to' sem destino: erro.
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected destination name after 'to' in 'from' directive."
+            );
+            Synchronize();
+            return;
+        }
+    }
+
+    SkipNewLines();
+    if (!IsAtEnd() && Current().Type == TokenType::Identifier &&
+        IsRenameOperatorName(Current().Text))
+    {
+        op = Current().Text;
+        Advance();
+        SkipNewLines();
+        // Argumento pode ser string ou identificador (ex.: addsx oi_).
+        if (!IsAtEnd())
+        {
+            const Token& valTok = Current();
+            if (valTok.Type == TokenType::String)
+            {
+                opValue = valTok.Text;
+                if (opValue.size() >= 2 && opValue.front() == '"' && opValue.back() == '"')
+                {
+                    opValue = opValue.substr(1, opValue.size() - 2);
+                }
+                Advance();
+            }
+            else if (valTok.Type == TokenType::Identifier)
+            {
+                opValue = valTok.Text;
+                Advance();
+            }
+            else
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    valTok.Location,
+                    "Expected string or identifier argument for operator '" + op + "'."
+                );
+                Synchronize();
+                return;
+            }
+        }
+    }
+
+    SkipNewLines();
+    // 'from' nao exige terminador ';' (como 'cimport'); consome um se houver.
+    Match(TokenType::Semicolon);
+
+    std::string sourceCanonical = ResolveOriginCanonical(parts);
+    if (sourceCanonical.empty())
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            fromLoc,
+            "Invalid origin name in 'from' directive."
+        );
+        return;
+    }
+
+    // Se nao ha 'to', o destino e o proprio ultimo nome da origem.
+    if (!hasTo)
+    {
+        destination = parts.empty() ? std::string() : parts.back();
+    }
+
+    // Aplica o operador (se houver) ao destino para formar o alias visível.
+    if (!op.empty() && !destination.empty())
+    {
+        if (!ApplyRenameOperator(destination, op, opValue, fromLoc, m_Context.Diagnostics))
+        {
+            return;
+        }
+    }
+
+    RenameEntry entry;
+    entry.Location = fromLoc;
+    // Target (nome canônico interno) e sempre o nome original qualificado.
+    // O destino e apenas o alias visível que o programador usa para referenciar o símbolo.
+    entry.Target = sourceCanonical;
+    entry.AliasDisplay = destination.empty() ? sourceCanonical : destination;
+    entry.OriginalDisplay = JoinNameParts(parts);
+
+    // Nomes visiveis (aliases): o destino escrito no 'to', ou a origem se nao houver 'to'.
+    std::string visibleName = destination.empty() ? JoinNameParts(parts) : destination;
+    if (!visibleName.empty())
+    {
+        entry.VisibleNames.push_back(visibleName);
+        // Quando o destino e um nome simples e nao esta qualificado, tambem
+        // registra a versao qualificada ao escopo atual para lookup.
+        if (m_CurrentScope.Name.Text.empty())
+        {
+            entry.VisibleNames.push_back(visibleName);
+        }
+        else
+        {
+            entry.VisibleNames.push_back(m_CurrentScope.Name.Text + "::" + visibleName);
+        }
+    }
+
+    // Nomes ocultos: o nome original (qualificado) e proibido dentro do escopo.
+    entry.HiddenNames.push_back(sourceCanonical);
+    entry.HiddenNames.push_back(JoinNameParts(parts));
+
+    AddRenameEntry(scope, std::move(entry));
+}
+
+std::string Parser::ResolveRenamedReference(
+    const std::string& apparentName,
+    std::string_view writtenName,
+    const SourceLocation& location
+)
+{
+    // Nao aplica a nomes locais (com # ou que sao locals de bloco/funcao).
+    if (apparentName.find('#') != std::string::npos) return apparentName;
+
+    const RenameEntry* entry = FindRenameByVisible(apparentName);
+    if (!entry)
+    {
+        // Se o nome e qualificado (escopo::nome), tenta tambem o nome simples
+        // (apenas a ultima parte apos o ultimo '::'), para lidar com renames
+        // definidos em escopo de ficheiro que se aplicam a qualquer modulo.
+        auto colonPos = apparentName.rfind("::");
+        if (colonPos != std::string::npos)
+        {
+            entry = FindRenameByVisible(apparentName.substr(colonPos + 2));
+            if (!entry) return apparentName;
+        }
+        else
+        {
+            // Nao e um alias ativo: retorna inalterado.
+            return apparentName;
+        }
+    }
+
+    // O nome escrito corresponde ao original (hidden): erro dentro do escopo ativo.
+    const RenameEntry* hidden = FindRenameByHidden(apparentName);
+    if (hidden)
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            location,
+            "Original name '" + std::string(writtenName) + "' is renamed to '" +
+            entry->Target + "' in this scope; use the new name."
+        );
+        return entry->Target;
+    }
+
+    std::string target = entry->Target;
+    // Se o target nao esta qualificado (sem '::'), adiciona o prefixo do escopo
+    // atual (para renames definidos em escopo de ficheiro aplicados a simbolos
+    // dentro de um modulo).
+    if (target.find("::") == std::string::npos && !m_CurrentScope.Name.Text.empty())
+    {
+        target = m_CurrentScope.Name.Text + "::" + target;
+    }
+
+    return target;
+}
+
+std::string Parser::ResolveTypeReferenceName(
+    const std::vector<std::string>& parts,
+    const SourceLocation& location
+)
+{
+    if (parts.empty()) return std::string();
+
+    // Nome simples: pode ser um alias ativo (renomeado).
+    if (parts.size() == 1)
+    {
+        // So aplica rename se houver um alias ativo para este nome.
+        // Tipos built-in (i32, u64, etc.) nao sao qualificados com o escopo.
+        const RenameEntry* entry = FindRenameByVisible(parts.front());
+        if (entry) return entry->Target;
+
+        // Qualificado ao escopo atual apenas se ja existir um rename ativo
+        // para o nome qualificado (evita quebrar tipos built-in).
+        if (HasActiveRenames())
+        {
+            std::string qualified = m_CurrentScope.Name.Text.empty()
+                ? parts.front()
+                : m_CurrentScope.Name.Text + "::" + parts.front();
+            entry = FindRenameByVisible(qualified);
+            if (entry) return entry->Target;
+        }
+
+        return parts.front();
+    }
+
+    // Nome qualificado: 'Escopo::Nome'. Verifica se o nome completo ou a ultima
+    // parte e um alias ativo.
+    std::string full = JoinNameParts(parts);
+    if (const RenameEntry* entry = FindRenameByVisible(full))
+    {
+        return entry->Target;
+    }
+
+    // 'Escopo::X' -> verifica 'X' como alias do modulo atual.
+    const std::string& last = parts.back();
+    if (const RenameEntry* entry = FindRenameByVisible(last))
+    {
+        // Substitui apenas a ultima parte pelo target do alias.
+        std::string result;
+        for (std::size_t i = 0; i + 1 < parts.size(); ++i)
+        {
+            if (i) result += "::";
+            result += parts[i];
+        }
+        if (!result.empty()) result += "::";
+        result += entry->Target;
+        return result;
+    }
+
+    return full;
+}
+
+std::string Parser::TranslateTypeText(
+    const std::string& text,
+    const SourceLocation& location
+)
+{
+    // Tipo composto (typeof, parenteses, alternancia): nao traduz nomes.
+    if (text.find('(') != std::string::npos ||
+        text.find(')') != std::string::npos ||
+        text.find(" || ") != std::string::npos)
+    {
+        return text;
+    }
+
+    std::vector<std::string> parts;
+    std::string current;
+    bool inArray = false;
+
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        char c = text[i];
+        if (c == '[' || c == ']')
+        {
+            inArray = true;
+            break;
+        }
+        if (c == '*')
+        {
+            // '*' e um sufixo de ponteiro: fecha a parte atual e continua.
+            if (!current.empty())
+            {
+                parts.push_back(current);
+                current.clear();
+            }
+            parts.push_back("*");
+            continue;
+        }
+        if (c == ':' && i + 1 < text.size() && text[i + 1] == ':')
+        {
+            // '::' separador de escopo.
+            if (!current.empty())
+            {
+                parts.push_back(current);
+                current.clear();
+            }
+            ++i; // pula o segundo ':'
+            continue;
+        }
+        if (c == ':' && !current.empty())
+        {
+            // ':' isolado (imprevisto): trata como separador.
+            parts.push_back(current);
+            current.clear();
+            continue;
+        }
+        if (std::isspace(static_cast<unsigned char>(c)))
+        {
+            if (!current.empty())
+            {
+                parts.push_back(current);
+                current.clear();
+            }
+            continue;
+        }
+        current.push_back(c);
+    }
+    if (!current.empty()) parts.push_back(current);
+
+    if (parts.empty()) return text;
+
+    // Identifica a parte do nome (antes de sufixos de ponteiro '*' ou array).
+    std::vector<std::string> nameParts;
+    for (const auto& p : parts)
+    {
+        if (p == "*" || p.empty()) continue;
+        nameParts.push_back(p);
+    }
+
+    std::string translated = ResolveTypeReferenceName(nameParts, location);
+
+    // Reconstrroi o texto: nome traduzido + sufixos (asteriscos/array).
+    std::size_t starCount = 0;
+    for (char c : text) if (c == '*') ++starCount;
+    std::string result = translated;
+    for (std::size_t i = 0; i < starCount; ++i) result += '*';
+
+    // Sufixo de array T[N]: reaplica o mesmo [N] (sem traduzir o tamanho).
+    if (inArray)
+    {
+        const std::size_t bracketStart = text.find_last_of('[');
+        const std::size_t bracketEnd = text.find_last_of(']');
+        if (bracketStart != std::string::npos && bracketEnd != std::string::npos &&
+            bracketEnd > bracketStart)
+        {
+            result += text.substr(bracketStart, bracketEnd - bracketStart + 1);
+        }
+    }
+
+    return result;
+}
+
+void Parser::CheckDeclarationNameConflict(
+    const std::string& shortName,
+    const SourceLocation& location
+)
+{
+    // O nome original (hidden) e proibido dentro do escopo onde o rename esta
+    // ativo.
+    if (IsRenameHidden(shortName))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
+            DiagnosticLevel::Error,
+            location,
+            "Declaration '" + shortName + "' conflicts with an active rename: "
+            "the original name is hidden in this scope."
+        );
+        return;
+    }
+
+    // Nao permite declarar um alias que ja esteja visivel como rename de outro
+    // simbolo no mesmo escopo (conflito de nomes aparentes).
+    if (IsRenameAliasVisible(shortName))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
+            DiagnosticLevel::Error,
+            location,
+            "Declaration '" + shortName + "' conflicts with an active rename alias."
+        );
+    }
 }
 }

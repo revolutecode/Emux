@@ -444,6 +444,37 @@
       "exit": 75
     },
     {
+      "name": "project_from_module_scope",
+      "path": "projects/from_module_scope/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_from_file_scope",
+      "path": "projects/from_file_scope/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_from_block_scope",
+      "path": "projects/from_block_scope/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_from_ops",
+      "path": "projects/from_ops/project.json",
+      "exit": 42
+    },
+    {
+      "name": "project_from_err_scope",
+      "path": "projects/from_err_scope/project.json",
+      "errors": [
+        "E0202"
+      ],
+      "messages": [
+        "conflicts with an active rename alias",
+        "conflicts with an active rename"
+      ]
+    },
+    {
       "name": "project_static_library",
       "path": "projects/math_lib/project.json",
       "build": true

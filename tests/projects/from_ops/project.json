@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "from_ops",
+        "type": "executable",
+        "sources": ["main.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/from_ops"
+    }
+}

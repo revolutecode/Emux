@@ -139,6 +139,51 @@ private:
     // Lê uma diretiva de importacao de header C: cimport Nome from "arquivo.h" [operadores].
     void ParseCImport();
 
+    // Diretiva de renomeacao com escopo: from <origem> [to <destino>] [<op> <valor>].
+    // Diretivas sem secao ativa valem para o ficheiro inteiro; dentro de uma
+    // secao valem ate ao fim dessa seccao; dentro de um bloco valem ate ao '}'.
+    bool IsFromDirectiveStart() const;
+    enum class RenameScope { File, Module, Block };
+    void ParseFromDirective(RenameScope scope);
+    std::vector<std::string> ParseRenameNameParts();
+    static std::string JoinNameParts(const std::vector<std::string>& parts, std::size_t start = 0);
+    static bool IsRenameOperatorName(const std::string& name);
+    static bool ApplyRenameOperator(
+        std::string& symbolName,
+        const std::string& op,
+        const std::string& value,
+        const SourceLocation& location,
+        Diagnostics& diagnostics
+    );
+    // Traduz um nome ja resolvido no escopo aparente para o nome interno
+    // quando existe uma renomeacao ativa. Emite erro quando o nome original
+    // renomeado e referenciado dentro do escopo ativo.
+    std::string ResolveRenamedReference(
+        const std::string& apparentName,
+        std::string_view writtenName,
+        const SourceLocation& location
+    );
+    // Recolhe um nome de tipo simples/qualificado e aplica renomeacoes.
+    std::string ResolveTypeReferenceName(
+        const std::vector<std::string>& parts,
+        const SourceLocation& location
+    );
+    // Traduz nomes de tipo dentro de um texto de tipo (ex.: casts/sizeof),
+    // preservando ponteiros, arrays e expressoes comptime.
+    std::string TranslateTypeText(
+        const std::string& text,
+        const SourceLocation& location
+    );
+    // Nome canonico interno de uma origem simples/qualificada de 'from'.
+    std::string ResolveOriginCanonical(
+        const std::vector<std::string>& parts
+    ) const;
+    void CheckDeclarationNameConflict(
+        const std::string& shortName,
+        const SourceLocation& location
+    );
+    bool HasActiveRenames() const;
+
     // Controlo de fluxo. Each parses a full statement and pushes the resulting
     // If/While/For node into `node.Children`.
     void ParseIf(Node& node);
@@ -196,6 +241,32 @@ private:
     // podem declarar o mesmo nome; cada um precisa de uma chave unica para a
     // semantica, senao a segunda declaracao colide com a primeira.
     std::unordered_set<std::string> m_FunctionLocalNames;
+
+    // Entrada de renomeacao ativa num escopo (ficheiro, modulo ou bloco).
+    // 'Target' e o nome canonico interno usado no AST/semantica/linker;
+    // 'VisibleNames' sao nomes aparentes que traduzem para Target;
+    // 'HiddenNames' sao nomes aparentes do original proibidos no escopo.
+    struct RenameEntry
+    {
+        std::string Target;
+        std::string AliasDisplay;
+        std::string OriginalDisplay;
+        std::vector<std::string> VisibleNames;
+        std::vector<std::string> HiddenNames;
+        SourceLocation Location;
+    };
+
+    std::vector<RenameEntry> m_FileRenames;
+    std::vector<RenameEntry> m_ModuleRenames;
+    std::vector<std::vector<RenameEntry>> m_BlockRenames;
+
+    void PushRenameScope();
+    void PopRenameScope();
+    bool IsRenameAliasVisible(const std::string& apparentName) const;
+    bool IsRenameHidden(const std::string& apparentName) const;
+    const RenameEntry* FindRenameByVisible(const std::string& apparentName) const;
+    const RenameEntry* FindRenameByHidden(const std::string& apparentName) const;
+    void AddRenameEntry(RenameScope scope, RenameEntry entry);
 
     // Empilha um novo escopo lexical (inicio de corpo de funcao ou bloco {}).
     void PushLocalScope();

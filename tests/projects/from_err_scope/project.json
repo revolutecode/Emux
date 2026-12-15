@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "from_err_scope",
+        "type": "executable",
+        "sources": ["main.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/from_err_scope"
+    }
+}
