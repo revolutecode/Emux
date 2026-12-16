@@ -19,6 +19,7 @@
 #include <Emux/Compiler/AST/VariableCallNode.hpp>
 #include <Emux/Compiler/Module.hpp>
 #include <Emux/Compiler/Diagnostics.hpp>
+#include <Emux/Compiler/SourceLocation.hpp>
 #include <Emux/Compiler/Semantic/ComptimeResolver.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
 #include <Emux/Compiler/Semantic/Type.hpp>
@@ -36,6 +37,8 @@
 
 namespace Emux
 {
+
+class BigInt;
 
 // Regista bool, usize, isize, uptr e iptr como usings restritos embutidos,
 // dependentes da largura de ponteiro da plataforma.
@@ -121,6 +124,10 @@ public:
     // Segunda fase: analisa corpos e chamadas usando as tabelas globais.
     void AnalyzeBodies();
 
+    // Passagem final: resolve declaracoes cujo tipo (i(auto)/u(auto)/etc.)
+    // ficou pendente e emite erro nas que nunca puderam ser inferidas.
+    void ResolveDeferredDeclarations();
+
     // Analisa o corpo de uma instancia ja declarada com as substituicoes
     // ativas.
     void AnalyzeTemplateInstance(
@@ -195,7 +202,8 @@ private:
     );
 
     void DeclareFunction(
-        FunctionNode& function
+        FunctionNode& function,
+        const std::string& typeScope = {}
     );
 
     void RegisterExportSymbol(
@@ -296,6 +304,39 @@ private:
         Node& node
     );
 
+    // Resolucao de tipos (delegado para TypeAnalyzer).
+    std::optional<Type> ResolveType(
+        std::string_view text,
+        const std::string& scope,
+        std::optional<SourceLocation> loc = std::nullopt
+    );
+    std::optional<Type> ResolveAlias(
+        const std::string& key,
+        int depth,
+        std::optional<SourceLocation> useLoc = std::nullopt
+    );
+    std::optional<Type> ResolveNamedType(
+        std::string_view name,
+        const std::string& scope,
+        std::optional<SourceLocation> useLoc = std::nullopt
+    );
+    std::optional<Type> ResolveTypeExpressionWithWidths(
+        const TypeExpression& expr,
+        const std::string& scope
+    );
+    Type ResolveDeferredTypes(const Type& type) const;
+    Type ResolveDeferredWithHint(
+        const Type& type,
+        const Type& hint,
+        Node* node = nullptr
+    );
+    void UnifyDeferredType(SourceLocation loc, const Type& concrete);
+    bool UnifyDeferredWithLiteral(
+        SourceLocation loc,
+        const std::string& pattern,
+        const BigInt& value
+    );
+
     // Controlo de fluxo: analisam a condicao e recursam nos blocos.
     Type AnalyzeIf(IfNode& node);
     Type AnalyzeWhile(WhileNode& node);
@@ -304,33 +345,7 @@ private:
     void AnalyzeStatements(std::vector<NodePtr>& statements);
     void AnalyzeCondition(Node* condition, const SourceLocation& location);
 
-    // Resolve um tipo escrito na fonte, incluindo usings e ponteiros.
-    std::optional<Type> ResolveType(
-        std::string_view text,
-        const std::string& scope
-    );
-
-    std::optional<Type> ResolveAlias(
-        const std::string& key,
-        int depth
-    );
-
-    std::optional<Type> ResolveNamedType(
-        std::string_view name,
-        const std::string& scope
-    );
-
-    // Resolve uma TypeExpression diferida substituindo AnyWidth pelas
-    // larguras inferidas em m_ImplicitWidthParams.
-    std::optional<Type> ResolveTypeExpressionWithWidths(
-        const TypeExpression& expr,
-        const std::string& scope
-    );
-
 private:
-    ComptimeResolver::Context MakeComptimeContext(std::string_view scopePrefix);
-    TypeAnalyzer::ResolveContext MakeTypeResolverContext(std::string_view scopePrefix);
-
     Program& m_Program;
     SemanticContext& m_Semantic;
     Diagnostics& m_Diagnostics;
@@ -338,28 +353,17 @@ private:
     // Contexto de tipos do modulo (TypeAnalyzer(1)); opcional para chamadas
     // antigas que ainda nao o fornecem.
     TypeContext* m_Types = nullptr;
+
+    // TypeAnalyzer possui toda a logica de resolucao de tipos e inferencia
+    // de larguras. O SemanticAnalyzer delega para ele.
+    TypeAnalyzer m_TypeAnalyzer;
+
     std::optional<Type> m_CurrentReturnType;
     std::string m_CurrentFunctionName;
     std::string m_CurrentScopePrefix;
     // Chave do enum a ser analisado: dentro dos inicializadores dos seus
     // elementos um nome simples refere-se a outro elemento do mesmo enum.
     std::string m_CurrentEnumKey;
-    std::unordered_set<std::string> m_ResolvingAliases;
-
-    // Structs do modulo em registo: chave canonica -> no, para calcular o
-    // layout de campos aninhados independentemente da ordem de declaracao.
-    std::unordered_map<std::string, StructNode*> m_StructNodes;
-    // Chaves cujo layout esta a ser calculado (deteção de ciclos por valor).
-    std::unordered_set<std::string> m_ComputingStructs;
-
-    // Parametros de tipo da funcao generica a ser analisada: nome do tipo
-    // param -> tipo concreto. Durante a analise de uma instancia fica
-    // preenchido; fora dela fica vazio.
-    std::unordered_map<std::string, Type> m_TemplateTypeParams;
-
-    // Larguras concretas das classes i/u/f/q/b enquanto se instancia um
-    // template implicito. Vazio fora da instanciacao.
-    std::unordered_map<char, Type> m_ImplicitWidthParams;
 
     // Estado partilhado de instanciacao (preenchido por Analyze).
     TemplateAnalysisWorld* m_World = nullptr;
@@ -379,6 +383,10 @@ private:
     // Profundidade de loops no corpo em analise. 'break' e 'continue' so tem
     // alvo quando e maior que zero; os 'if' no caminho nao a alteram.
     int m_LoopDepth = 0;
+
+    // Contexto para TypeAnalyzer e ComptimeResolver (delegado para TypeAnalyzer).
+    TypeAnalyzer::ResolveContext MakeTypeResolverContext(std::string_view scopePrefix);
+    ComptimeResolver::Context MakeComptimeContext(std::string_view scopePrefix);
 };
 
 }

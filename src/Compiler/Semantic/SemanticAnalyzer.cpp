@@ -26,6 +26,8 @@
 #include <charconv>
 #include <cstddef>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <optional>
@@ -37,6 +39,81 @@
 
 namespace Emux
 {
+
+namespace
+{
+
+// Localizacao da ocorrencia diferida (i(auto)/u(auto)/etc.) quando o tipo e
+// um Deferred direto ou um using (Nominal) que o embrulha.
+std::optional<SourceLocation> PendingDeferredLocation(const Type& type)
+{
+    if (type.IsDeferred())
+    {
+        return type.DeferredLoc;
+    }
+
+    if (type.IsNominal() && type.SubType && type.SubType->IsDeferred())
+    {
+        return type.SubType->DeferredLoc;
+    }
+
+    return std::nullopt;
+}
+
+// Tipo Deferred em si (direto ou dentro de um using).
+const Type& PendingDeferredType(const Type& type)
+{
+    if (type.IsDeferred())
+    {
+        return type;
+    }
+
+    return *type.SubType;
+}
+
+// Valor de um literal numerico, aceitando o prefixo unario '-'.
+std::optional<BigInt> LiteralValueOf(const Node* init)
+{
+    if (!init)
+    {
+        return std::nullopt;
+    }
+
+    bool negated = false;
+
+    if (init->GetType() == NodeType::Unary)
+    {
+        const auto& un = static_cast<const UnaryNode&>(*init);
+        if (un.Operation != UnaryOperation::Neg || un.Children.empty())
+        {
+            return std::nullopt;
+        }
+
+        negated = true;
+        init = un.Children[0].get();
+    }
+
+    if (!init || init->GetType() != NodeType::Literal)
+    {
+        return std::nullopt;
+    }
+
+    const auto& lit = static_cast<const LiteralNode&>(*init);
+    if (lit.Value.Type != TokenType::Number)
+    {
+        return std::nullopt;
+    }
+
+    auto numeric = ParseNumberLiteral(lit.Value);
+    if (!numeric.has_value())
+    {
+        return std::nullopt;
+    }
+
+    return negated ? -*numeric : *numeric;
+}
+
+} // namespace
 
 
 
@@ -51,7 +128,8 @@ SemanticAnalyzer::SemanticAnalyzer(
     m_Semantic(semantic),
     m_Diagnostics(diagnostics),
     m_PointerBits(pointerBits),
-    m_Types(types)
+    m_Types(types),
+    m_TypeAnalyzer(semantic, diagnostics, pointerBits, types, &m_Program)
 {
 }
 
@@ -415,7 +493,15 @@ void SemanticAnalyzer::AnalyzeEnum(
     const std::string enumKey = node.Name.Text;
     const std::string scope = node.IsAnonymous ? enumKey : ScopePrefixOf(enumKey);
 
-    const auto underlying = ResolveType(node.ElementType.Text, scope);
+    const auto underlying = m_TypeAnalyzer.ResolveType(node.ElementType.Text, scope, {},
+        [this, &scope](std::string_view exprText) -> std::optional<Type>
+        {
+            NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, std::string(scope));
+            if (!expr) return std::nullopt;
+            const Type t = AnalyzeExpression(*expr);
+            if (!t.IsValid()) return std::nullopt;
+            return t;
+        });
 
     if (!underlying.has_value() || !underlying->IsValid())
     {
@@ -456,7 +542,7 @@ void SemanticAnalyzer::AnalyzeEnum(
 
         m_Semantic.TypeAliases.emplace(enumKey, std::move(definition));
 
-        if (const auto nominal = ResolveAlias(enumKey, 0); nominal.has_value())
+        if (const auto nominal = m_TypeAnalyzer.ResolveAlias(enumKey, 0); nominal.has_value())
         {
             elementType = *nominal;
         }
@@ -672,6 +758,78 @@ void SemanticAnalyzer::RegisterDeclarations()
         if (!child || child->GetType() != NodeType::Function) continue;
         DeclareFunction(*static_cast<FunctionNode*>(child));
     }
+
+    // Registra métodos Go-style de structs como funções na tabela de símbolos.
+    // O nome qualificado é 'escopo::Struct::metodo' e o receiver é o primeiro
+    // parâmetro da assinatura.
+    for (Node* child : TopLevelNodes(m_Program))
+    {
+        if (!child || child->GetType() != NodeType::Struct) continue;
+        auto* sn = static_cast<StructNode*>(child);
+        for (auto& methodDecl : sn->Methods)
+        {
+            auto* fn = methodDecl.Function.get();
+            if (!fn) continue;
+
+            // Nome qualificado: 'escopo::Struct::metodo'
+            std::string structShortName = sn->Name.Text;
+            auto colonPos = structShortName.rfind("::");
+            if (colonPos != std::string::npos)
+                structShortName = structShortName.substr(colonPos + 2);
+            std::string qualifiedName = m_Semantic.ModuleName + "::" +
+                structShortName + "::" + fn->Name.Text;
+
+            // Clona o FunctionNode com o nome qualificado.
+            auto methodFn = std::make_unique<FunctionNode>(
+                Token{TokenType::Identifier, qualifiedName, fn->Name.Location},
+                fn->Name.Location
+            );
+            methodFn->ReturnType = fn->ReturnType;
+            methodFn->IsExported = fn->IsExported;
+            methodFn->Attrs = fn->Attrs;
+
+            // Copia os parametros do metodo original (incluindo o receiver,
+            // ja adicionado pelo parser em ParseMethod).
+            for (auto& param : fn->Parameters)
+            {
+                methodFn->Parameters.push_back(param);
+            }
+
+            // Copia o corpo do metodo para que o codegen possa emit-lo
+            // como uma funcao de nivel superior.
+            for (auto& child : fn->Children)
+            {
+                if (child)
+                {
+                    methodFn->Children.push_back(CloneNode(*child));
+                }
+            }
+
+            // Registra a funcao antes de mover para o AST.
+            // Usa o nome do modulo como escopo de resolucao de tipos, para que
+            // tipos como 'Point' (registrados como 'Main::Point') sejam
+            // encontrados ao resolver o tipo de retorno/parametros do metodo.
+            DeclareFunction(*methodFn, m_Semantic.ModuleName);
+
+            // Adiciona ao AST para que o codegen encontre a funcao.
+            // Insere como no de nivel superior na secao da struct.
+            bool inserted = false;
+            for (auto& progChild : m_Program.Children)
+            {
+                if (progChild && progChild->GetType() == NodeType::Section)
+                {
+                    auto* section = static_cast<SectionNode*>(progChild.get());
+                    section->Children.push_back(std::move(methodFn));
+                    inserted = true;
+                    break;
+                }
+            }
+            if (!inserted)
+            {
+                m_Program.Children.push_back(std::move(methodFn));
+            }
+        }
+    }
 }
 
 void SemanticAnalyzer::AnalyzeBodies()
@@ -683,6 +841,77 @@ void SemanticAnalyzer::AnalyzeBodies()
         if (fn->IsTemplate() || fn->IsImplicitTemplate || fn->IsTemplateInstance) continue;
         AnalyzeFunctionBody(*fn);
     }
+
+    // Analisa corpos de metodos Go-style de structs. O nome temporario do
+    // no e ajustado para o nome qualificado registrado (ex: Main::Point::add)
+    // para que AnalyzeFunctionBody encontre a assinatura na tabela.
+    for (Node* child : TopLevelNodes(m_Program))
+    {
+        if (!child || child->GetType() != NodeType::Struct) continue;
+        auto* sn = static_cast<StructNode*>(child);
+        for (auto& methodDecl : sn->Methods)
+        {
+            auto* fn = methodDecl.Function.get();
+            if (!fn) continue;
+
+            std::string originalName = fn->Name.Text;
+            std::string structShortName = sn->Name.Text;
+            auto colonPos = structShortName.rfind("::");
+            if (colonPos != std::string::npos)
+                structShortName = structShortName.substr(colonPos + 2);
+            std::string qualifiedName = m_Semantic.ModuleName + "::" +
+                structShortName + "::" + originalName;
+
+            // Copia os tipos de parametro resolvidos da assinatura registrada
+            // para os parametros do no, para que AnalyzeFunctionBody nao os pule.
+            auto sigIt = m_Semantic.Functions.find(qualifiedName);
+            if (sigIt != m_Semantic.Functions.end())
+            {
+                const auto& sigParamTypes = sigIt->second.ParameterTypes;
+                for (std::size_t i = 0; i < fn->Parameters.size() &&
+                     i < sigParamTypes.size(); ++i)
+                {
+                    fn->Parameters[i].EvaluatedType = sigParamTypes[i];
+                }
+            }
+
+            fn->Name.Text = qualifiedName;
+            AnalyzeFunctionBody(*fn);
+            fn->Name.Text = originalName;
+        }
+    }
+
+    ResolveDeferredDeclarations();
+}
+
+void SemanticAnalyzer::ResolveDeferredDeclarations()
+{
+    for (DeclarationNode* node : m_TypeAnalyzer.DeferredDeclNodes())
+    {
+        if (!node)
+        {
+            continue;
+        }
+
+        Type resolved = m_TypeAnalyzer.ResolveDeferredTypes(node->EvaluatedType);
+
+        if (PendingDeferredLocation(resolved).has_value())
+        {
+            const Type& deferred = PendingDeferredType(resolved);
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node->Type.Location,
+                "Cannot infer width of '" + deferred.Name +
+                "' without an initializer."
+            );
+            resolved = Type::MakeInvalid();
+        }
+
+        node->EvaluatedType = resolved;
+        m_Semantic.Variables[node->Name.Text] = resolved;
+    }
+
+    m_TypeAnalyzer.DeferredDeclNodes().clear();
 }
 
 void SemanticAnalyzer::AnalyzeDeclaration(
@@ -704,7 +933,73 @@ void SemanticAnalyzer::AnalyzeDeclaration(
         return;
     }
 
-    auto type = ResolveType(variable.Type.Text, ScopePrefixOf(name));
+    auto type = m_TypeAnalyzer.ResolveType(variable.Type.Text,
+        ScopePrefixOf(name).empty() ? m_CurrentScopePrefix : ScopePrefixOf(name),
+        variable.Type.Location,
+        [this](std::string_view exprText) -> std::optional<Type>
+        {
+            NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, m_CurrentScopePrefix);
+            if (!expr) return std::nullopt;
+            const Type t = AnalyzeExpression(*expr);
+            if (!t.IsValid()) return std::nullopt;
+            return t;
+        });
+
+    // Se o tipo e um Deferred (i(auto)/u(auto)/etc.) ou um using (Nominal)
+    // que o embrulha, e ha um inicializador, analisa o inicializador primeiro
+    // para unificar a largura no ponto de uso. Isso deve acontecer antes da
+    // validacao do inicializador e do calculo do tamanho da frame.
+    if (type.has_value() && type->IsValid() &&
+        !variable.Children.empty() && variable.Children[0])
+    {
+        // Detecta se o tipo (ou um using que o embrulha) contem um Deferred
+        // ainda nao resolvido.
+        const std::optional<SourceLocation> deferredLoc =
+            PendingDeferredLocation(*type);
+
+        if (deferredLoc.has_value())
+        {
+            Node* initNode = variable.Children[0].get();
+            const Type initType = AnalyzeExpression(*initNode);
+
+            // Literais numericos (incluindo -N) usam largura exata por valor:
+            // i(auto)=5 -> i4, i(auto)=255 -> i9, u(auto)=255 -> u8.
+            bool unified = false;
+            if (auto literal = LiteralValueOf(initNode); literal.has_value())
+            {
+                unified = m_TypeAnalyzer.UnifyDeferredWithLiteral(
+                    *deferredLoc,
+                    PendingDeferredType(*type).Name,
+                    *literal);
+            }
+
+            if (!unified && initType.IsValid())
+            {
+                m_TypeAnalyzer.UnifyDeferredType(*deferredLoc, initType);
+            }
+
+            // Re-resolve o tipo: agora o using/Deferred aponta para o
+            // tipo concreto unificado.
+            {
+                const std::string resolvedScope = ScopePrefixOf(name).empty() ? m_CurrentScopePrefix : ScopePrefixOf(name);
+                type = m_TypeAnalyzer.ResolveType(variable.Type.Text, resolvedScope, variable.Type.Location);
+            }
+            if (type.has_value() && type->IsValid())
+            {
+                *type = m_TypeAnalyzer.ResolveDeferredTypes(*type);
+            }
+        }
+    }
+
+    // Se continua diferido, a largura ainda pode ser inferida por um uso
+    // posterior (atribuicao, retorno, etc.); a passagem final decide entre
+    // resolver ou emitir o erro "cannot infer width".
+    if (type.has_value() && type->IsValid() &&
+        PendingDeferredLocation(*type).has_value())
+    {
+        variable.EvaluatedType = *type;
+        m_TypeAnalyzer.DeferredDeclNodes().push_back(&variable);
+    }
 
     if (!type.has_value() || !type->IsValid())
     {
@@ -713,7 +1008,7 @@ void SemanticAnalyzer::AnalyzeDeclaration(
             expr.ArrayCount == 0 && !expr.Text.empty())
         {
             const auto elemType = TypeAnalyzer::ResolveTypeExpression(
-                *expr.Left, MakeTypeResolverContext(ScopePrefixOf(name)));
+                *expr.Left, m_TypeAnalyzer.MakeTypeResolverContext(ScopePrefixOf(name)));
             if (elemType && elemType->IsValid())
             {
                 if (!isLocal)
@@ -1420,7 +1715,8 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
 }
 
 void SemanticAnalyzer::DeclareFunction(
-    FunctionNode& function
+    FunctionNode& function,
+    const std::string& typeScope
 )
 {
     std::string name = function.Name.Text;
@@ -1488,7 +1784,21 @@ void SemanticAnalyzer::DeclareFunction(
         );
     }
 
-    auto rtype = ResolveType(function.ReturnType.Text, ScopePrefixOf(name));
+    std::string rtypeScope = typeScope.empty()
+        ? (ScopePrefixOf(name).empty() ? m_CurrentScopePrefix : ScopePrefixOf(name))
+        : typeScope;
+    auto rtype = m_TypeAnalyzer.ResolveType(function.ReturnType.Text,
+        rtypeScope,
+        {},
+        [this, &name, rtypeScope](std::string_view exprText) -> std::optional<Type>
+        {
+            const std::string scope = rtypeScope;
+            NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, scope);
+            if (!expr) return std::nullopt;
+            const Type t = AnalyzeExpression(*expr);
+            if (!t.IsValid()) return std::nullopt;
+            return t;
+        });
     Type funcRetType = Type::MakeVoid();
 
     if(!rtype.has_value() || !rtype->IsValid())
@@ -1596,7 +1906,21 @@ void SemanticAnalyzer::DeclareFunction(
 
         params.insert(pname);
 
-        auto ptype = ResolveType(param.Type.Text, ScopePrefixOf(name));
+        std::string ptypeScope = typeScope.empty()
+            ? (ScopePrefixOf(name).empty() ? m_CurrentScopePrefix : ScopePrefixOf(name))
+            : typeScope;
+        auto ptype = m_TypeAnalyzer.ResolveType(param.Type.Text,
+            ptypeScope,
+            {},
+            [this, &name, ptypeScope](std::string_view exprText) -> std::optional<Type>
+            {
+                const std::string scope = ptypeScope;
+                NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, scope);
+                if (!expr) return std::nullopt;
+                const Type t = AnalyzeExpression(*expr);
+                if (!t.IsValid()) return std::nullopt;
+                return t;
+            });
         Type parameterType = Type::MakeInvalid();
 
         if(!ptype.has_value() || !ptype->IsValid())
@@ -1767,7 +2091,6 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         return;
     }
 
-    // Um [[dllimport]] so tem assinatura: nao ha corpo nem factos de corpo.
     if (function.Attrs.Has(AttrId::DllImport))
     {
         return;
@@ -1775,7 +2098,10 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
 
     m_CurrentReturnType = m_Semantic.Functions.at(name).ReturnType;
     m_CurrentFunctionName = name;
-    auto scopeEnd = name.rfind("::");
+    // Usa apenas o escopo da secao/modulo (antes do primeiro '::') como prefixo
+    // de nomes, para coincidir com a qualificacao feita pelo parser
+    // (HelperScopedName usa m_CurrentScope.Name.Text, que e o nome da secao).
+    auto scopeEnd = name.find("::");
     std::string scopePrefix = (scopeEnd == std::string::npos) ? name : name.substr(0, scopeEnd);
     m_CurrentScopePrefix = scopePrefix;
     m_BodyLocals.clear();
@@ -1961,7 +2287,7 @@ bool SemanticAnalyzer::InstantiateTemplate(
         const Token& argument = callNode.TemplateArgs[i];
         // Os argumentos de tipo sao escritos no local da chamada: resolvem-se
         // no escopo do chamador, nao no modulo dono do template.
-        auto resolved = ResolveType(argument.Text, m_CurrentScopePrefix);
+        auto resolved = m_TypeAnalyzer.ResolveType(argument.Text, m_CurrentScopePrefix);
 
         if (!resolved.has_value() || !resolved->IsValid())
         {
@@ -2173,13 +2499,13 @@ void SemanticAnalyzer::InstantiateTemplateFunction(
 
     // DeclareFunction resolve 'T' e i(auto)/u(auto)/... atraves dos mapas de
     // substituicoes ativos.
-    auto savedParamTypes = m_TemplateTypeParams;
-    auto savedWidths = m_ImplicitWidthParams;
-    m_TemplateTypeParams = substitutions;
-    m_ImplicitWidthParams = widths;
+    auto savedParamTypes = m_TypeAnalyzer.TemplateTypeParams();
+    auto savedWidths = m_TypeAnalyzer.ImplicitWidthParams();
+    m_TypeAnalyzer.TemplateTypeParams() = substitutions;
+    m_TypeAnalyzer.ImplicitWidthParams() = widths;
     DeclareFunction(*clone);
-    m_TemplateTypeParams = savedParamTypes;
-    m_ImplicitWidthParams = savedWidths;
+    m_TypeAnalyzer.TemplateTypeParams() = savedParamTypes;
+    m_TypeAnalyzer.ImplicitWidthParams() = savedWidths;
 
     auto inserted = m_Semantic.Functions.find(mangledName);
 
@@ -2211,13 +2537,13 @@ void SemanticAnalyzer::AnalyzeTemplateInstance(
     const std::unordered_map<char, Type>& widths
 )
 {
-    auto savedParamTypes = m_TemplateTypeParams;
-    auto savedWidths = m_ImplicitWidthParams;
-    m_TemplateTypeParams = substitutions;
-    m_ImplicitWidthParams = widths;
+    auto savedParamTypes = m_TypeAnalyzer.TemplateTypeParams();
+    auto savedWidths = m_TypeAnalyzer.ImplicitWidthParams();
+    m_TypeAnalyzer.TemplateTypeParams() = substitutions;
+    m_TypeAnalyzer.ImplicitWidthParams() = widths;
     AnalyzeFunctionBody(instance);
-    m_TemplateTypeParams = savedParamTypes;
-    m_ImplicitWidthParams = savedWidths;
+    m_TypeAnalyzer.TemplateTypeParams() = savedParamTypes;
+    m_TypeAnalyzer.ImplicitWidthParams() = savedWidths;
 }
 
 void SemanticAnalyzer::AppendInstantiatedFunction(
@@ -2265,6 +2591,161 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
 {
     std::string name = function.Name.Text;
     const bool explicitTemplateArgs = !function.TemplateArgs.empty();
+
+    // Chamada de método Go-style: receiver.metodo(args).
+    // Transforma em uma chamada normal com o receiver como primeiro argumento.
+    if (function.IsMethodCall && function.CalleeBase)
+    {
+        // Analisa o receiver (base do MemberAccess).
+        auto* member = static_cast<MemberAccessNode*>(function.CalleeBase.get());
+        if (!member || member->Children.empty())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Invalid method call: missing receiver."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        Type receiverType = AnalyzeExpression(*member->Children[0]);
+        if (!receiverType.IsValid())
+        {
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Desenrola ponteiro se necessário.
+        Type structType = receiverType;
+        if (structType.IsPointer() && structType.Pointee())
+        {
+            structType = *structType.Pointee();
+        }
+
+        const StructInfo* structInfo = FindStruct(structType);
+
+        if (!structInfo)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Cannot find struct info for '" + structType.DisplayName() +
+                "' (kind=" + std::to_string((int)structType.Kind) +
+                ", name='" + structType.Name + "')."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Procura o método na struct.
+        const StructMethod* methodInfo = nullptr;
+        for (const auto& m : structInfo->Methods)
+        {
+            if (m.Name == name)
+            {
+                methodInfo = &m;
+                break;
+            }
+        }
+
+        if (!methodInfo)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                member->FieldName.Location,
+                "Struct '" + structInfo->Name + "' has methods: " +
+                (structInfo->Methods.empty() ? "(none)" : "") +
+                " for '" + name + "'."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Nome qualificado da função: 'escopo::Struct::metodo'
+        // structInfo->Name ja inclui o prefixo do modulo (ex: "Main::Point").
+        std::string qualifiedName = structInfo->Name + "::" + name;
+
+        // Analisa os argumentos originais (sem o receiver).
+        std::vector<Type> argumentTypes;
+        argumentTypes.reserve(function.Children.size());
+        for (auto& child : function.Children)
+        {
+            argumentTypes.push_back(
+                child ? AnalyzeExpression(*child) : Type::MakeInvalid());
+        }
+
+        // Procura a função registrada para este método.
+        auto functionIt = m_Semantic.Functions.find(qualifiedName);
+        if (functionIt == m_Semantic.Functions.end())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Method '" + name + "' of struct '" + structInfo->Name +
+                "' is not registered."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        const FunctionSignature& sig = functionIt->second;
+
+        // Valida contagem de argumentos (receiver + argumentos originais).
+        std::size_t expectedParams = sig.ParameterTypes.size();
+        if (argumentTypes.size() + 1 != expectedParams)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Method '" + name + "' expects " +
+                std::to_string(expectedParams - 1) +
+                " argument(s), got " + std::to_string(argumentTypes.size()) + "."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Valida tipos de argumentos (pula o primeiro parâmetro, que é o receiver).
+        bool ok = true;
+        for (std::size_t i = 0; i < argumentTypes.size(); ++i)
+        {
+            const Type& expected = sig.ParameterTypes[i + 1];
+            const Type& actual = argumentTypes[i];
+            if (!actual.IsValid() || !expected.IsValid()) continue;
+
+            bool compatible = expected.CanAssignFrom(actual)
+                || expected.Representation().CanAssignFrom(actual.Representation());
+
+            if (!compatible)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "Argument " + std::to_string(i + 1) + " to method '" + name +
+                    "': expected '" + expected.DisplayName() +
+                    "', got '" + actual.DisplayName() + "'."
+                );
+                ok = false;
+            }
+        }
+        if (!ok)
+        {
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Insere o receiver como primeiro argumento para o lowering.
+        // O receiver já foi analisado; seu tipo deve casar com o primeiro parâmetro.
+        function.Name.Text = qualifiedName;
+        // Move o receiver para a frente dos argumentos.
+        auto receiverNode = std::move(member->Children[0]);
+        function.Children.insert(function.Children.begin(), std::move(receiverNode));
+        function.IsMethodCall = false; // Já foi processado
+
+        function.EvaluatedType = sig.ReturnType;
+        return function.EvaluatedType;
+    }
 
     if (explicitTemplateArgs)
     {
@@ -2677,6 +3158,34 @@ void SemanticAnalyzer::AnalyzeAssignment(
     }
 
     Type exprType = AnalyzeExpression(*node.Children[0]);
+
+    // Um alvo ainda diferido (local x : i(auto); x = 42) infere a largura do
+    // valor atribuido, no proprio ponto de uso.
+    if (targetKind == NodeType::VariableCall && targetType.IsValid() &&
+        PendingDeferredLocation(targetType).has_value() && exprType.IsValid())
+    {
+        const SourceLocation loc = *PendingDeferredLocation(targetType);
+        bool unified = false;
+
+        if (auto literal = LiteralValueOf(node.Children[0].get());
+            literal.has_value())
+        {
+            unified = m_TypeAnalyzer.UnifyDeferredWithLiteral(
+                loc, PendingDeferredType(targetType).Name, *literal);
+        }
+
+        if (!unified)
+        {
+            m_TypeAnalyzer.UnifyDeferredType(loc, exprType);
+        }
+
+        targetType = m_TypeAnalyzer.ResolveDeferredTypes(targetType);
+
+        if (auto it = m_Semantic.Variables.find(name); it != m_Semantic.Variables.end())
+        {
+            it->second = targetType;
+        }
+    }
 
     // Literais decimais adotam o tipo do alvo em atribuicoes simples e
     // compostas, desde que o alvo seja fixed ou float.
@@ -3369,6 +3878,8 @@ void SemanticAnalyzer::AnalyzeStatements(std::vector<NodePtr>& statements)
     }
 }
 
+
+
 Type SemanticAnalyzer::AnalyzeBinary(
     BinaryNode& node
 )
@@ -3381,6 +3892,30 @@ Type SemanticAnalyzer::AnalyzeBinary(
 
     Type leftType = AnalyzeExpression(*node.Children[0]);
     Type rightType = AnalyzeExpression(*node.Children[1]);
+
+    // Inferencia lazy: se um dos operandos e um Deferred (i(auto)/u(auto)/etc.)
+    // e o outro tem tipo concreto, unifica a largura no ponto de uso.
+    if (leftType.IsValid() && rightType.IsValid())
+    {
+        if (leftType.IsDeferred() || (leftType.IsNominal() && leftType.SubType &&
+                leftType.SubType->IsDeferred()))
+        {
+            if (!rightType.IsDeferred() && !(rightType.IsNominal() && rightType.SubType &&
+                    rightType.SubType->IsDeferred()))
+            {
+                leftType = m_TypeAnalyzer.ResolveDeferredWithHint(leftType, rightType, node.Children[0].get());
+            }
+        }
+        else if (rightType.IsDeferred() || (rightType.IsNominal() && rightType.SubType &&
+                 rightType.SubType->IsDeferred()))
+        {
+            if (!leftType.IsDeferred() && !(leftType.IsNominal() && leftType.SubType &&
+                    leftType.SubType->IsDeferred()))
+            {
+                rightType = m_TypeAnalyzer.ResolveDeferredWithHint(rightType, leftType, node.Children[1].get());
+            }
+        }
+    }
 
     if (!leftType.IsValid() || !rightType.IsValid())
     {
@@ -3870,7 +4405,16 @@ Type SemanticAnalyzer::AnalyzeCast(
         return node.EvaluatedType;
     }
 
-    auto target = ResolveType(node.Type.Text, m_CurrentScopePrefix);
+    auto target = m_TypeAnalyzer.ResolveType(node.Type.Text, m_CurrentScopePrefix,
+        {},
+        [this](std::string_view exprText) -> std::optional<Type>
+        {
+            NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, m_CurrentScopePrefix);
+            if (!expr) return std::nullopt;
+            const Type t = AnalyzeExpression(*expr);
+            if (!t.IsValid()) return std::nullopt;
+            return t;
+        });
 
     if (!target.has_value() || !target->IsValid())
     {
@@ -4016,7 +4560,16 @@ Type SemanticAnalyzer::AnalyzeSize(
     }
     else
     {
-        if (const auto resolved = ResolveType(node.Type.Text, m_CurrentScopePrefix))
+        if (const auto resolved = m_TypeAnalyzer.ResolveType(node.Type.Text, m_CurrentScopePrefix,
+            {},
+            [this](std::string_view exprText) -> std::optional<Type>
+            {
+                NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, m_CurrentScopePrefix);
+                if (!expr) return std::nullopt;
+                const Type t = AnalyzeExpression(*expr);
+                if (!t.IsValid()) return std::nullopt;
+                return t;
+            }))
         {
             operandType = *resolved;
         }
@@ -4059,6 +4612,21 @@ Type SemanticAnalyzer::AnalyzeSize(
 
     if (!operandType.IsValid())
     {
+        node.EvaluatedType = Type::MakeInvalid();
+        return node.EvaluatedType;
+    }
+
+    operandType = m_TypeAnalyzer.ResolveDeferredTypes(operandType);
+
+    if (PendingDeferredLocation(operandType).has_value())
+    {
+        const Type& deferred = PendingDeferredType(operandType);
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            std::string("Cannot infer width of '") + deferred.Name + "' in " +
+            (node.IsBitsof ? "bitsof" : "bytesof") + "."
+        );
         node.EvaluatedType = Type::MakeInvalid();
         return node.EvaluatedType;
     }
@@ -4455,3 +5023,7 @@ void SemanticAnalyzer::AnalyzeStructure(
 }
 
 }
+
+
+
+

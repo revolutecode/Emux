@@ -75,6 +75,15 @@
       ]
     },
     {
+      "name": "exec_implicit_sites",
+      "path": "cases/exec_implicit_sites.ex",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ]
+    },
+    {
       "name": "exec_subbyte",
       "path": "cases/exec_subbyte.ex",
       "exit": 16
@@ -475,6 +484,11 @@
       ]
     },
     {
+      "name": "project_struct_method",
+      "path": "projects/struct_method/project.json",
+      "exit": 35
+    },
+    {
       "name": "project_static_library",
       "path": "projects/math_lib/project.json",
       "build": true
@@ -696,7 +710,7 @@
     {
       "name": "exec_comptime_types",
       "path": "cases/exec_comptime_types.ex",
-      "exit": 92,
+      "exit": 85,
       "opt": [
         0,
         2
@@ -709,7 +723,7 @@
         "error"
       ],
       "messages": [
-        "Unknown or invalid type 'i(auto)'.",
+        "Cannot infer width of 'i(auto)' without an initializer.",
         "Unknown or invalid type '(UnknownA || UnknownB)'."
       ]
     },

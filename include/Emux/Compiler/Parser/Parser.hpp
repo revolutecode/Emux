@@ -18,6 +18,7 @@
 #include <Emux/Compiler/AST/FunctionParameter.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/DeclarationNode.hpp>
+#include <Emux/Compiler/AST/StructNode.hpp>
 #include <Emux/Compiler/AST/NodePtr.hpp>
 
 namespace Emux
@@ -138,6 +139,12 @@ private:
 
     // Lê uma diretiva de importacao de header C: cimport Nome from "arquivo.h" [operadores].
     void ParseCImport();
+
+    // Lê um metodo Go-style dentro de uma struct:
+    // 'func (receiver: Tipo) nome(params) retType { body }'.
+    // Deve ser chamado quando o token atual e 'func' seguido de '('.
+    // Devolve nullopt em caso de erro de sintaxe.
+    std::optional<MethodDecl> ParseMethod();
 
     // Diretiva de renomeacao com escopo: from <origem> [to <destino>] [<op> <valor>].
     // Diretivas sem secao ativa valem para o ficheiro inteiro; dentro de uma

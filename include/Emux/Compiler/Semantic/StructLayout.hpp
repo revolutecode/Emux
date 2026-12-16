@@ -3,8 +3,10 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <optional>
 
 #include <Emux/Compiler/Semantic/Type.hpp>
+#include <Emux/Compiler/Semantic/FunctionSignature.hpp>
 
 namespace Emux
 {
@@ -16,6 +18,15 @@ struct StructField
     std::string Name;
     Type Ty;
     std::uint32_t OffsetBytes = 0;
+};
+
+// Metodo Go-style associado a uma struct: nome, assinatura e tipo do receiver.
+struct StructMethod
+{
+    std::string Name;               // Nome do metodo (ex: "add")
+    std::string ReceiverName;       // Nome do receiver (ex: "s")
+    bool IsPointerReceiver = false; // Se o receiver e ponteiro
+    FunctionSignature Signature;    // Assinatura do metodo (receiver e o primeiro parametro)
 };
 
 // Layout calculado de uma struct, registado pela chave canonica em minusculas
@@ -39,6 +50,8 @@ struct StructInfo
     // Os campos de Base aparecem prefixados em Fields com os seus offsets originais
     // (zero Runtime Bloat: hierarquia sem vtable, sem ponteiro oculto).
     std::string BaseName;
+    // Metodos Go-style associados a esta struct.
+    std::vector<StructMethod> Methods;
 };
 
-}
+} // namespace Emux

@@ -1305,17 +1305,30 @@ void Parser::ParseStruct(
         return;
     }
 
-    // Replacement (ideia 2): 'struct Derived : Base { ... }'
-    // O ':' e seguido do nome qualificado (simples ou 'Escopo::Nome') da
-    // struct base. Funcoes de replacement nunca sao inline; o layout concreto
+    // Replacement (ideia 2): 'struct Derived replace Base { ... }' ou
+    // 'struct Derived : Base { ... }' (forma antiga, mantida por compatibilidade).
+    // A palavra 'replace' e um identificador contextual usado apenas apos o
+    // nome da struct. Funcoes de replacement nunca sao inline; o layout concreto
     // e calculado pela semantica (hierarquia sem vtable, Zero Runtime Bloat).
     std::optional<Token> baseName;
-    if (Match(TokenType::Colon))
+    bool hasReplacement = false;
+    if (Check(TokenType::Identifier) && Current().Text == "replace")
+    {
+        Advance(); // consome 'replace'
+        hasReplacement = true;
+    }
+    else if (Check(TokenType::Colon))
+    {
+        Advance(); // consome ':' (forma antiga)
+        hasReplacement = true;
+    }
+
+    if (hasReplacement)
     {
         SkipNewLines();
         // Aceita 'Base' ou 'Escopo::Base' (duas leituras de Identifier com '::')
         const OptionalToken baseFirst = Consume(TokenType::Identifier,
-            "Expected base struct name after ':'.");
+            "Expected base struct name after 'replace' or ':'.");
         if (!baseFirst)
         {
             Synchronize();
@@ -1347,6 +1360,7 @@ void Parser::ParseStruct(
     }
 
     std::vector<StructFieldDecl> fields;
+    std::vector<MethodDecl> methods;
 
     while (true)
     {
@@ -1355,6 +1369,24 @@ void Parser::ParseStruct(
         if (IsAtEnd() || Check(TokenType::RightBrace))
         {
             break;
+        }
+
+        // Metodo Go-style: 'func (s: Struct) nome(params) ret { body }'
+        // Dentro de uma struct, 'func' seguido de '(' e um metodo.
+        if (Check(TokenType::Identifier) && Current().Text == "func" &&
+            Peek(1).Type == TokenType::LeftParen)
+        {
+            auto method = ParseMethod();
+            if (method)
+            {
+                methods.push_back(std::move(*method));
+            }
+            SkipNewLines();
+            while (Match(TokenType::Comma))
+            {
+                SkipNewLines();
+            }
+            continue;
         }
 
         AttrList fieldAttrs;
@@ -1414,6 +1446,7 @@ void Parser::ParseStruct(
     auto structNode = std::make_unique<StructNode>(scopedToken.Location);
     structNode->Name = scopedToken;
     structNode->Fields = std::move(fields);
+    structNode->Methods = std::move(methods);
     structNode->BaseName = baseName;
     structNode->IsExported = exported;
     // So os atributos explicitos definem o layout/restricao da struct, como no
@@ -1426,6 +1459,277 @@ void Parser::ParseStruct(
     node.Children.push_back(std::move(structNode));
 
     EndStatement();
+}
+
+std::optional<MethodDecl> Parser::ParseMethod()
+{
+    // 'func' ja foi consumido? Nao: o chamador verificou Current().Text == "func".
+    // Consome 'func'.
+    const Token funcTok = Current();
+    Advance(); // consome 'func'
+
+    // Espera: '(' receiver ')'
+    if (!Consume(TokenType::LeftParen, "Expected '(' after 'func' in method."))
+    {
+        Synchronize();
+        return std::nullopt;
+    }
+
+    SkipNewLines();
+
+    // Receiver: 'nome : Tipo' ou 'nome : Tipo*'
+    auto receiverName = Consume(TokenType::Identifier, "Expected receiver name.");
+    if (!receiverName)
+    {
+        Synchronize();
+        return std::nullopt;
+    }
+
+    SkipNewLines();
+
+    if (!Consume(TokenType::Colon, "Expected ':' after receiver name."))
+    {
+        Synchronize();
+        return std::nullopt;
+    }
+
+    SkipNewLines();
+
+    auto receiverType = ParseTypeToken("Expected receiver type.");
+    if (!receiverType)
+    {
+        Synchronize();
+        return std::nullopt;
+    }
+
+    bool isPtr = false;
+    if (receiverType->Text.ends_with('*'))
+    {
+        isPtr = true;
+        receiverType->Text.pop_back();
+        while (!receiverType->Text.empty() &&
+               std::isspace(static_cast<unsigned char>(receiverType->Text.back())))
+        {
+            receiverType->Text.pop_back();
+        }
+    }
+
+    SkipNewLines();
+
+    if (!Consume(TokenType::RightParen, "Expected ')' after receiver."))
+    {
+        Synchronize();
+        return std::nullopt;
+    }
+
+    // Nome do metodo
+    if (!Check(TokenType::Identifier))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            Current().Location,
+            "Expected method name after receiver."
+        );
+        Synchronize();
+        return std::nullopt;
+    }
+    Token methodName = Current();
+    Advance(); // Consome o nome do metodo
+
+    auto funcNode = std::make_unique<FunctionNode>(
+        methodName,
+        methodName.Location
+    );
+
+    // Adiciona o receiver como primeiro parametro do metodo.
+    // Usa o nome totalmente qualificado da struct para que a analise
+    // semantica consiga resolver o tipo do receiver.
+    Token receiverParamTypeTok = *receiverType;
+    if (!receiverParamTypeTok.Text.empty() &&
+        receiverParamTypeTok.Text.find("::") == std::string::npos)
+    {
+        receiverParamTypeTok.Text = m_CurrentScope.Name.Text + "::" +
+            receiverParamTypeTok.Text;
+    }
+    if (isPtr)
+        receiverParamTypeTok.Text += '*';
+    funcNode->Parameters.emplace_back(
+        receiverParamTypeTok,
+        *receiverName,
+        AttrList{}
+    );
+
+    // Parametros: ( tipo nome, tipo nome, ... )
+    if (!Check(TokenType::LeftParen))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            Current().Location,
+            "Expected '(' after method name"
+        );
+        Advance();
+        Synchronize();
+        return std::nullopt;
+    }
+    AdvanceAndSNL(); // Consome "("
+
+    while (!Check(TokenType::RightParen) && !IsAtEnd())
+    {
+        // Atributos do parametro
+        AttrList paramAttrs;
+        while (Check(TokenType::LeftBracket) && Peek(1).Type == TokenType::LeftBracket)
+        {
+            ParseGroupAttr();
+            SkipNewLines();
+            paramAttrs = m_Pending.Build();
+            m_Pending.Clear();
+        }
+
+        if (!Check(TokenType::Identifier))
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected parameter name"
+            );
+            Advance();
+            Synchronize();
+            return std::nullopt;
+        }
+        Token paramName = Current();
+        Advance();
+
+        SkipNewLines();
+
+        if (!Consume(TokenType::Colon, "Expected ':' after parameter name."))
+        {
+            Synchronize();
+            return std::nullopt;
+        }
+        SkipNewLines();
+
+        auto paramTypeOpt = ParseTypeToken("Expected parameter type");
+        if (!paramTypeOpt.has_value())
+        {
+            Advance();
+            Synchronize();
+            return std::nullopt;
+        }
+
+        Token paramType = *paramTypeOpt;
+
+        funcNode->Parameters.emplace_back(paramType, paramName, paramAttrs);
+
+        if (Check(TokenType::Comma))
+        {
+            AdvanceAndSNL();
+        }
+        else if (!Check(TokenType::RightParen))
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected ',' or ')' in parameter list"
+            );
+            Advance();
+            Synchronize();
+            return std::nullopt;
+        }
+    }
+
+    if (!Check(TokenType::RightParen))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            Current().Location,
+            "Expected ')' after parameters"
+        );
+        return std::nullopt;
+    }
+    Advance(); // Consome ")"
+
+    // Tipo de retorno
+    auto returnTypeOpt = ParseTypeToken("Expected return type after '->'");
+    if (!returnTypeOpt.has_value())
+    {
+        Advance();
+        Synchronize();
+        return std::nullopt;
+    }
+    funcNode->ReturnType = *returnTypeOpt;
+    SkipNewLines();
+
+    // Corpo: { ... }
+    if (!Check(TokenType::LeftBrace))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            Current().Location,
+            "Expected '{' before method body"
+        );
+        Advance();
+        Synchronize();
+        return std::nullopt;
+    }
+
+    SkipNewLines();
+    Advance(); // Consome "{"
+
+    // Escopo lexical do corpo do metodo: o receiver e um local implicito.
+    PushLocalScope();
+    PushRenameScope();
+    m_FunctionLocalNames.clear();
+
+    // Registra o receiver como um local para que possa ser referenciado no corpo.
+    std::string receiverScopedName = m_CurrentScope.Name.Text + "::" +
+        receiverName->get().Text;
+    m_FunctionLocalNames.insert(receiverName->get().Text);
+    if (!m_LocalScopeStack.empty())
+    {
+        m_LocalScopeStack.back()[receiverName->get().Text] = receiverScopedName;
+    }
+
+    while (!Check(TokenType::RightBrace) && !IsAtEnd())
+    {
+        // Ignora linhas vazias e terminadores ';' soltos.
+        while (true)
+        {
+            SkipNewLines();
+            if (!Match(TokenType::Semicolon)) break;
+        }
+
+        if (Check(TokenType::RightBrace) || IsAtEnd())
+        {
+            break;
+        }
+
+        ParseStatement(*funcNode);
+    }
+
+    // Sai do escopo do metodo: locais deixam de ser visiveis.
+    PopRenameScope();
+    PopLocalScope();
+
+    if (!Check(TokenType::RightBrace))
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            Current().Location,
+            "Expected '}' after method body"
+        );
+        Advance();
+        Synchronize();
+        return std::nullopt;
+    }
+    Advance(); // Consome "}"
+
+    MethodDecl method;
+    method.ReceiverName = *receiverName;
+    method.ReceiverType = *receiverType;
+    method.IsPointerReceiver = isPtr;
+    method.Function = std::move(funcNode);
+
+    return method;
 }
 
 void Parser::ParseFunction(
@@ -1940,9 +2244,69 @@ std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
         base = ParseTemplateCall(std::move(base));
     }
 
-    while (base && (Check(TokenType::LeftBracket) || Check(TokenType::Dot)))
+    while (base && (Check(TokenType::LeftBracket) || Check(TokenType::Dot) || Check(TokenType::LeftParen)))
     {
         SourceLocation location = Current().Location;
+
+        // Chamada de metodo: base.metodo(args).
+        if (Check(TokenType::LeftParen))
+        {
+            // Se o base e um MemberAccess, trata como chamada de metodo.
+            std::string methodName;
+            if (base->GetType() == NodeType::MemberAccess)
+            {
+                auto& member = static_cast<MemberAccessNode&>(*base);
+                methodName = member.FieldName.Text;
+            }
+            else
+            {
+                methodName = base->Name.Text;
+            }
+
+            auto methodCall = std::make_unique<FunctionCallNode>(
+                Token{ TokenType::Identifier, methodName, location },
+                location
+            );
+            methodCall->IsMethodCall = true;
+            methodCall->CalleeBase = std::move(base);
+
+            Advance(); // Consome "("
+
+            ++m_ParenDepth;
+            SkipNewLines();
+            while (Current().Type != TokenType::RightParen && 
+                   Current().Type != TokenType::EndOfFile)
+            {
+                ParseExpression(*methodCall);
+
+                if (Check(TokenType::Comma))
+                {
+                    AdvanceAndSNL();
+                    continue;
+                }
+
+                if (!Check(TokenType::RightParen))
+                {
+                    m_Context.Diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        Current().Location,
+                        "Expected ',' or ')' after argument in method call."
+                    );
+                    break;
+                }
+            }
+            --m_ParenDepth;
+
+            if (!Consume(TokenType::RightParen, "Expected ')' after method arguments."))
+            {
+                Advance();
+                Synchronize();
+                return methodCall;
+            }
+
+            base = std::move(methodCall);
+            continue;
+        }
 
         // Acesso a campo: base.campo (encadeavel: s.inner.x).
         if (Check(TokenType::Dot))
