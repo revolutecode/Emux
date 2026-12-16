@@ -690,7 +690,7 @@ std::unordered_map<std::uint32_t, std::size_t> CountTempUses(const Function& fn)
 // Alloca produz um ponteiro na pilha. Mesmo tendo efeitos colaterais (ajusta rsp),
 // e seguro eliminar quando o ponteiro alocado nunca e usado: espaco de pilha morto
 // nao e observavel.
-bool IsDeadAlloca(const Instruction& inst, const std::unordered_set<std::uint32_t>& uses)
+[[maybe_unused]] bool IsDeadAlloca(const Instruction& inst, const std::unordered_set<std::uint32_t>& uses)
 {
     return inst.Op == OpCode::Alloca && !uses.contains(inst.DstId);
 }

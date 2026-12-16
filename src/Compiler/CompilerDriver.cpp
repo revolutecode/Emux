@@ -829,7 +829,7 @@ bool CollectLinkObjects(
     std::vector<Module>& modules,
     const Config::Project& project,
     const BuildLayout& layout,
-    const fs::path& runtimeCacheDir,
+    const fs::path& /*runtimeCacheDir*/,
     const std::string& entry,
     std::vector<fs::path>& objects,
     Diagnostics& diagnostics

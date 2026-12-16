@@ -43,6 +43,8 @@ inline Exir::Type ToExirType(const Type& type)
             return type.SubType && type.SubType->IsValid()
                 ? ToExirType(*type.SubType)
                 : Exir::Type::MakeInvalid();
+        case TypeKind::Deferred:
+            return Exir::Type::MakeInvalid();
     }
 
     return Exir::Type::MakeInvalid();

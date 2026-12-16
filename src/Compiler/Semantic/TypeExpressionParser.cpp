@@ -232,7 +232,8 @@ bool IsAnyWidthClass(char letter)
 }
 
 // i(auto), u(auto), f(auto), q(auto), b(auto): a letra define a classe e
-// "auto" a largura livre.
+// "auto" a largura livre. Cada ocorrencia recebe um AnyWidth; o
+// SemanticAnalyzer atribui um SourceLocation como ID unico no ponto de uso.
 bool TryParseAnyWidth(std::string_view text, TypeExpression& out)
 {
     if (text.size() < 7 || !IsAnyWidthClass(text[0]) || text[1] != '(' ||

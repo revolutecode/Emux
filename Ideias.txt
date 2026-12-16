@@ -104,10 +104,10 @@ completa e a suite fica verde (regra 1).
    - Arquivos `.c` em `sources` (compilar com libtcc) e/ou `cimport`
      (interpretar/gerar interface). Mesmo `.c` pode estar em ambos.
    - Suporte a C Blocks (`c "…"` / `c { … }`) será removido.
-   - Exir V3.2: novo opcode `calli` (call indirect, sem verificação de tipo),
+   - Exir V3.2: opcode `callptr`,
      `addr` retorna ponteiros de funções/blocos, sintaxe `^(args)` para
-     function pointers (ex.: `int ^(int, int)`), array de function pointers
-     `(tipo ^(args))[N]`.
+     function pointers (ex.: ^(int, int) int`), array de function pointers
+     `(^(args) tipo)[N]`.
    - Requer: parser C real, tabela de símbolos unificada, interpretador de
      headers C, integração com TccLinker (reuso de TCCState).
    - O `TccRuntimeDir` (libs/tcc/include, libs/tcc/lib) já é distribuído com
@@ -123,141 +123,44 @@ completa e a suite fica verde (regra 1).
      (poderão ser mais abrangentes).
 
 15. Representação explícita e projetos como módulos [criada: 2026-12-07 | estado: pendente]
-   - Representação explícita completa de módulo: símbolos públicos/privados,
-     externos necessários e interface hash por módulo.
-   - Projetos como módulos separados: hoje as dependências são fundidas em
-     `sources`; a separação por projeto entra com o grafo de projetos.
+    - Representação explícita completa de módulo: símbolos públicos/privados,
+      externos necessários e interface hash por módulo.
+    - Projetos como módulos separados: hoje as dependências são fundidas em
+      sources; a separação por projeto entra com o grafo de projetos.
 
-16. Metaprogramação completa e análise em fases [criada: 2026-12-09 | estado: concluída em 2026-12-09]
-   - Expressões de tipo: `typeof(...)` (por enquanto só em contexto de tipo);
-     `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` (classe de tipo com
-     qualquer largura); alternância `T || U` (decisão em tempo de compilação:
-     o resultado é T ou U, nunca uma união); ternário explícito
-     `(cond ? T : A)`; constrangimento `T where T > 32`; comparações e
-     condições de tipo. Um using e um template também podem receber
-     expressões.
-   - `if` (e qualquer statement) cuja condição seja uma expressão de tipo é
-     resolvido em tempo de compilação. `T || U` pode gerar funções/variáveis
-     diferentes por ramo, embora a fonte pareça a mesma.
-   - Funções, tipos e condições podem ser avaliados em comptime sempre que
-     possível.
-   - Nenhum tipo diferido chega ao Lowering nem aos generators.
-   - Fluxo de análise em fases (1 = por módulo; 2 = todos os módulos):
-     TypeAnalyzer(1) → SemanticAnalyzer(1) → ModuleAnalyzer →
-     TypeAnalyzer(2) → ComptimeResolver → SemanticAnalyzer(2) →
-     Lowering → ExirOptimizer → Codegen.
-   - TypeAnalyzer(1) reconhece os tipos óbvios e guarda-os num TypeContext; os
-     tipos desconhecidos ou complexos ficam marcados como diferidos,
-     preservando a expressão escrita. TypeAnalyzer(2) resolve os diferidos e os
-     templates, altura em que `MakeTemplateParam`/`IsTemplateParam` saem da
-     classe `Type` (que passa a ser apenas um contentor de tipos).
-   - ModuleAnalyzer agrega a informação dos vários módulos e prepara as fases
-     2. ComptimeResolver decide condições/rotas de execução em tempo de
-     compilação. SemanticAnalyzer(1)/(2) validam a lógica antes e depois de os
-     tipos estarem resolvidos.
+16. JobSystem para paralelismo de fases de compilacao [criada: 2026-12-14 | estado: pendente]
+    - O Parallel::For atual executa um corpo sobre indices usando ate N threads,
+      mas bloqueia ate todos terminarem (join no fim). Isso impede que modulos
+      independentes avancem para a proxima fase assim que terminam a sua;
+      todos esperam o modulo mais lento.
+    - Objetivo: substituir/ complementar o Parallel::For por um JobSystem com
+      fila de trabalhos e dependencias entre fases (frontend -> semantica ->
+      lowering -> otimizacao -> codegen -> link).
+    - Cada modulo e um trabalho; quando um modulo termina a fase N, fica
+      elegivel para a fase N+1 imediatamente, sem esperar os outros modulos
+      terminarem a fase N.
+    - Requer: grafo de dependencias entre fases, fila de trabalhos thread-safe,
+      contador de referencias para dependencias, e sinalizacao de conclusao.
+    - Isso melhora o tempo total de compilacao em projetos com muitos modulos
+      de tamanhos heterogeneos.
 
-   --- Fases da ideia 16 (ordem: TypeAnalyzer(1) → SemanticAnalyzer(1) →
-   ModuleAnalyzer → TypeAnalyzer(2) → ComptimeResolver → SemanticAnalyzer(2)) ---
-
-   - Fase 3.1 (tipos de projeto): concluída em 2026-12-09 (commit 2e5043f).
-     `static`/`executable`/`dynamic`/`interface`; `dynamic` recusado com E0408;
-     `interface` só como dependência.
-   - Fase 3.2 (TypeAnalyzer(1), TypeContext e expressões de tipo): concluída
-     em 2026-12-09 (commit 7b04836). `TypeExpression`/`TypeExpressionParser`,
-     `TypeContext` por módulo, `TypeAnalyzer(1)` resolve primitivos/ponteiros/
-     arrays literais; nomes/`typeof`/`||`/ternário/`where`/constraint ficam
-     diferidos. Parser aceita `typeof(...)`, `<classe>(auto)` e `A || B`. Suite
-     95/95 verde.
-   - Fase 3.3 (SemanticAnalyzer(1)): concluída em 2026-12-09 (commit b595348 /
-     0628c0f). Validação estrutural por módulo antes de tipos resolvidos:
-     campos duplicados em structs (E0217) e parâmetros de template duplicados
-     (E0202). `SemanticAnalyzer` dividido em `ComptimeValue` (decisões de
-     valor/largura/dobra), `SemanticSupport` (funções sem estado),
-     `SemanticTypes` (tipos por módulo), `ModuleAnalyzer` (agregação entre
-     módulos) e `SemanticAnalyzer` (análise por módulo). Suite 96/96 verde.
-   - Fase 3.4 (ModuleAnalyzer): concluída. `ModuleAnalyzer::AnalyzeProject`
-     orquestra o projeto multi-módulo (grafo de imports/amigos, visibilidade,
-     exports, validação de chamadas, entrada e fila de templates), retirando
-     a orquestração global do `SemanticAnalyzer`.
-   - Fase 3.5 (TypeAnalyzer(2) + ComptimeResolver): concluída. `ComptimeResolver`
-     resolve expressões de tipo diferidas (`typeof`, `||`, `?:`, `where`,
-     constrangimentos implícitos e `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)`),
-     avalia condições de tipo em `if` (analisando e baixando para EXIR apenas
-     o ramo escolhido), e `MakeTemplateParam`/`IsTemplateParam` foram removidos
-     de `Type`.
-   - Fase 3.6 (SemanticAnalyzer(2)): concluída. `SemanticAnalyzer` valida a
-     lógica de módulo com tipos já resolvidos; `bitsof(...)` e `typeof(...)`
-     em `if`, expressões de padrão `(i || u)(auto)` e `[[const]]` em `using`,
-     além da unificação de atributos booleanos (`[[inline(on/off)]]`,
-     `[[frame(on/off)]]`, `[[restrict(on/off)]]`). Suite 98/98 verde.
-   - Fase 3.7 (inferência implícita na prática): concluída em 2026-12-11.
-     Assinaturas com `i(auto)`/`u(auto)`/`f(auto)`/`q(auto)`/`b(auto)` são
-     templates implícitos inferidos no call site (sem `<T>` explícito),
-     monomorfizados por classe+largura. Escalares >64 bits passam a ser aceites
-     em parâmetros/retornos internos via ponteiro oculto (*byval*/*sret*);
-     `dllimport` continua a recusar wide/float/fixed. `__emux_wcmp` passa a
-     respeitar o sinal. `std/math.ex` reescrito com metaprogramação (`abs`,
-     `min`, `max`, `clamp`, `sign`, `pow`, `sqrt`, `gcd` recursivo e `lcm`).
-     Novos testes `exec_implicit` (O0/O2) e casos wide em `exec_wide`. Suite
-     102/102 verde; `object_format` sobe para 22.
-
-17. Correção da inferência implícita (i(auto)/u(auto)/f(auto)/q(auto)/b(auto)) [criada: 2026-12-14 | estado: pendente]
-    - A implementação atual (fase 3.7 da ideia 16) tem problemas arquiteturais:
-      1. Mapa global `m_ImplicitWidthParams` por módulo: todas as ocorrências
-         da mesma classe (`i(auto)`, `u(auto)`, etc.) partilham a largura inferida
-         da primeira chamada, em vez de cada expressão inferir independentemente.
-      2. `TypeContext` deduplica por texto normalizado: `local x : i(auto)` e
-         `global Fn(x: i(auto))` partilham a mesma entrada, impedindo inferência
-         por ponto de uso.
-      3. Inferência só existe em call sites de funções template implícito
-         (`InstantiateImplicitTemplate`). Não há inferência para:
-         - Variáveis locais com inicializador (`local x : i(auto) = 42`)
-         - Tipos de retorno inferidos do `return`
-         - Campos de struct
-         - `using` aliases sem `[[const]]` (hoje dá erro)
-      4. `using` aliases com `auto` têm semântica inconsistente: `[[const]]`
-         tenta inferir de todos os inicializadores do módulo (heurística global);
-         sem `[[const]]` é erro imediato.
-    - Solução: introduzir variáveis de inferência frescas (`InferenceVar`) por
-      ocorrência textual de `i(auto)`/etc., com unificação local no ponto de uso
-      (inicializador, tipo esperado, assinatura). Remover `m_ImplicitWidthParams`
-      global. Estender `ResolveType`/`ResolveTypeExpressionWithWidths` para
-      unificar no contexto imediato. Garantir que `TypeContext` não resolva
-      `AnyWidth` globalmente — fica sempre deferido até ao ponto de uso.
-    - Testes alvo: `exec_implicit`, `exec_comptime_types`, `err_type_expression`,
-      novos casos de variáveis locais, returns, structs e `using` sem `[[const]]`.
-
-18. JobSystem para paralelismo de fases de compilacao [criada: 2026-12-14 | estado: pendente]
-   - O `Parallel::For` atual executa um corpo sobre indices usando ate N threads,
-     mas bloqueia ate todos terminarem (join no fim). Isso impede que modulos
-     independentes avancem para a proxima fase assim que terminam a sua;
-     todos esperam o modulo mais lento.
-   - Objetivo: substituir/ complementar o Parallel::For por um JobSystem com
-     fila de trabalhos e dependencias entre fases (frontend -> semantica ->
-     lowering -> otimizacao -> codegen -> link).
-   - Cada modulo e um trabalho; quando um modulo termina a fase N, fica
-     elegivel para a fase N+1 imediatamente, sem esperar os outros modulos
-     terminarem a fase N.
-   - Requer: grafo de dependencias entre fases, fila de trabalhos thread-safe,
-     contador de referencias para dependencias, e sinalizacao de conclusao.
-   - Isso melhora o tempo total de compilacao em projetos com muitos modulos
-     de tamanhos heterogeneos.
-
+19. Refatoração do TestRunner: separar compilação paralela de execução sequencial [criada: 2026-12-16 | estado: pendente]
+    Problema: com --jobs N (padrão = hardware threads), vários testes são
+    compilados e executados simultaneamente. Testes de trap (divisão por zero,
+    overflow) executam UD2 e sob carga de paralelismo podem demorar mais que o
+    timeout de 10s de execução, causando "Execution timed out" falso.
+    Solução: dividir o TestRunner em duas fases:
+    Fase 1 (paralela): compilar todos os testes simultaneamente, gerando
+    os binários em disco.
+    Fase 2 (sequencial): executar cada binário um por um, verificando exit
+    code / trap / mensagens de erro.
+    Vantagem: mantém paralelismo na compilação (fase mais custosa) mas evita
+    sobrecarga na execução, eliminando timeouts em testes de trap.
+    Trade-off: execução sequencial soma os tempos de todos os testes (a
+    maioria é rápida, <1s); mantém todos os binários em disco simultaneamente
+    (pouco, poucos MB cada).
+    Estado: contornado temporariamente com timeout de 60s para testes Trap.
 === Ordem de implementação ===
-
-Das mais simples para as mais complexas, sem violar a ordem das dependências:
-As ideias 11 (runtime numérico em Exir), 13 (sintaxe dos parâmetros), 14 (Exir
-V3.1) e 16 (metaprogramação e fases de análise) foram concluídas. A ideia 17
-(correção da inferência implícita) é uma refatoração dependente da 16 e deve
-ser resolvida antes de avançar para novos usos de `i(auto)`/`u(auto)`/etc.
-A seguir retomam a nova 11 (libtcc para C embutido), 8 (ABI SysV, runtime
-portável e alvo ELF no CLI) e 6 (indexação por bit). A ideia 15 (representação
-explícita e projetos como módulos) entra com o grafo de projetos.
-A ideia 5 fica adiada por decisão de 2026-12-03.
-A ideia 7 (multithreading) e a ideia 12 (frontend em Emux) são os épicos maiores.
-A ideia 18 (JobSystem) é uma otimização transversal da infraestrutura de
-compilação. As ideias transversais e as lacunas restantes avançam à medida que
-estes itens entram.
 
 === Ideias deprecadas ===
 
@@ -270,4 +173,6 @@ estes itens entram.
 - "[[packed]] exige múltiplo de 8 bits". DEPRECADA: substituída pela proposta
   de structs da 0.8.0, em que [[packed]] remove todo o padding (u24 + u8 ocupa
   4 bytes).
+
+
 

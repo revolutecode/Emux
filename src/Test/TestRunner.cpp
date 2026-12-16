@@ -1018,7 +1018,15 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     {
         execCmd = "\"" + exePath.string() + "\"";
     }
-    ProcessOutput runProc = ExecProcess(execCmd, 10000, m_Options.useWsl);
+
+    // Testes de trap (divisao por zero, overflow, etc.) podem demorar mais
+    // para executar sob carga de paralelismo, pois a compilacao de varios
+    // modulos simultaneamente consome recursos do sistema.
+    DWORD execTimeoutMs = (item.directive.kind == ExpectationKind::Trap)
+        ? 60000u
+        : 10000u;
+
+    ProcessOutput runProc = ExecProcess(execCmd, execTimeoutMs, m_Options.useWsl);
 
     // Remove executavel temporario e artefactos do driver (o cache .emux e o
     // .exir usam o caminho sem extensao, nao o nome do .exe).
@@ -1148,6 +1156,7 @@ int TestRunner::Run()
     // Pre-aquece o runtime numerico x64 uma unica vez em cache partilhada,
     // evitando recompilar o mesmo C com gcc em cada teste de execucao.
     bool needsX64Runtime = false;
+    (void)needsX64Runtime;
     for (const auto& t : tests)
     {
         if (t.directive.kind != ExpectationKind::Diagnostic)

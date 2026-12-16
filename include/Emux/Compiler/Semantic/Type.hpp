@@ -4,6 +4,9 @@
 #include <string>
 #include <memory>
 #include <algorithm>
+#include <optional>
+
+#include "Emux/Compiler/SourceLocation.hpp"
 
 namespace Emux
 {
@@ -24,7 +27,7 @@ enum class TypeKind
     // distinto de qualquer outro com a mesma forma. E a base da restricao.
     Nominal,
     // Tipo diferido (using com largura nao inferida): sera resolvido no
-    // ponto de uso (ex.: T == Integer, typeof(expr)).
+    // ponto de uso (ex.: T == Integer, typeof(expr), i(auto), u(auto)).
     Deferred
 };
 
@@ -45,6 +48,11 @@ struct Type
     // template (ex: "T" em 'func Foo[T](x: T) T'). Vazio em tipos anonimos
     // e em tipos concretos que nao sao using nem template param.
     std::string Name;
+
+    // Localizacao da ocorrencia textual quando Kind == Deferred e a
+    // expressao e i(auto)/u(auto)/etc. Serve como ID unico da variavel
+    // de inferencia (uma ocorrencia textual = um SourceLocation).
+    std::optional<SourceLocation> DeferredLoc;
 
     Type() = default;
 
@@ -138,6 +146,15 @@ struct Type
                 }
                 return "n" + escaped;
             }
+            case TypeKind::Deferred:
+                if (DeferredLoc.has_value())
+                {
+                    // Usa a localizacao como identificador unico da ocorrencia
+                    const auto& loc = *DeferredLoc;
+                    return "d" + loc.File + std::to_string(loc.Line) +
+                           std::to_string(loc.Column) + std::to_string(loc.Offset);
+                }
+                return "d"; // tipo diferido: nao gera simbolo concreto
         }
 
         return "x";
@@ -155,10 +172,12 @@ struct Type
         return type;
     }
 
-    static Type MakeDeferred(std::string_view exprText)
+    static Type MakeDeferred(std::string_view exprText,
+                             std::optional<SourceLocation> loc = std::nullopt)
     {
         Type type(TypeKind::Deferred, 0);
         type.Name = std::string(exprText);
+        type.DeferredLoc = loc;
         return type;
     }
 
@@ -189,6 +208,13 @@ struct Type
         if (Kind == TypeKind::Array)
         {
             return MakeArray(SubType->Representation(), ElementCount);
+        }
+
+        if (Kind == TypeKind::Deferred)
+        {
+            // Tipo diferido nao tem representacao estrutural ate ser unificado
+            // no ponto de uso.
+            return MakeInvalid();
         }
 
         return *this;
@@ -230,6 +256,7 @@ struct Type
     bool IsBuffer() const { return Representation().Kind == TypeKind::Buffer; }
     bool IsPointer() const { return Representation().Kind == TypeKind::Pointer; }
     bool IsNumeric() const { return IsInteger() || IsFloat() || IsFixed(); }
+    bool IsDeferred() const { return Kind == TypeKind::Deferred; }
 
     std::uint32_t GetByteSize() const
     {
@@ -315,6 +342,8 @@ struct Type
                     return Name.empty() ? "invalid" : Name;
                 }
                 return SubType->ToString();
+            case TypeKind::Deferred:
+                return Name.empty() ? "deferred" : Name;
             default:
                 return "invalid";
         }
@@ -339,6 +368,16 @@ struct Type
 
     bool operator==(const Type& other) const
     {
+        // Tipos diferidos so sao iguais se tiverem a mesma localizacao
+        // de ocorrencia (mesma variavel de inferencia por ponto de uso).
+        if (Kind == TypeKind::Deferred || other.Kind == TypeKind::Deferred)
+        {
+            if (Kind != other.Kind) return false;
+            if (!DeferredLoc.has_value() || !other.DeferredLoc.has_value())
+                return Name == other.Name;
+            return *DeferredLoc == *other.DeferredLoc;
+        }
+
         // Usings restritos so sao iguais entre si quando partilham o nome.
         if (Kind == TypeKind::Nominal || other.Kind == TypeKind::Nominal)
         {

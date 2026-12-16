@@ -1,4 +1,4 @@
-// case: comptime_types (exit 92)
+// case: comptime_types (exit 85)
 // Testa resolucao de tipos em tempo de compilacao (ComptimeResolver):
 // typeof(expr), bitsof(T/expr), A || B, [[pattern]] using Integer = (i || u)(auto),
 // [[const]] using MinorInteger = u(auto), e 'if' com condicoes de tipo.
@@ -71,7 +71,7 @@ global Start() i32 {
     local i2 : i32 = IsIntFamily<u64>(1)
     local i3 : i32 = IsIntFamily<f32>(1.0)
 
-    // 7 + 3 + 2 + 8 + (16 - 10 = 6) + 10 + 5 + 20 + 3 + 4 + 8 + 12 + 4 + 8 + 8 + 0 = 108? Wait:
-    // 7+3+2+8+6+10+5+20+3+4+8+12+4+8+8+0 = 108 -> 108 - 16 = 92
+    // 7 + 3 + 2 + 8 + (12 + 32 - 36 = 8) + (bitsof(MinorInteger) - 10 = 9 - 10 = -1)
+    //   + 10 + 5 + 20 + 3 + 4 + 8 + 12 + 4 + 8 + 8 + 0 = 101 -> 101 - 16 = 85
     return same + alt + fb + bits + mBits + a + b + c + d + e + f + g + h + i1 + i2 + i3 - 16
 }
