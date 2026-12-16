@@ -27,7 +27,75 @@ std::optional<Type> TypeParser::Parse(
         return std::nullopt;
     }
 
-    // Suporte a ponteiros: ex "u8*" ou "i32*"
+    // Function pointer: ^(args) retorno
+    // Ex: ^(int, int) i32 ou ^() void
+    if (!text.empty() && text.front() == '^')
+    {
+        text.remove_prefix(1);
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+            text.remove_prefix(1);
+
+        if (text.empty() || text.front() != '(')
+            return std::nullopt;
+
+        // Parseia os tipos dos argumentos entre parênteses.
+        std::vector<Type> paramTypes;
+        size_t depth = 0;
+        size_t argStart = 1; // após o '('
+        size_t closeParen = std::string::npos;
+
+        for (size_t i = 1; i < text.size(); ++i)
+        {
+            if (text[i] == '(')
+            {
+                ++depth;
+            }
+            else if (text[i] == ')')
+            {
+                if (depth == 0)
+                {
+                    closeParen = i;
+                    break;
+                }
+                --depth;
+            }
+            else if (text[i] == ',' && depth == 0)
+            {
+                std::string argText(text.substr(argStart, i - argStart));
+                auto argType = Parse(argText, pointerBits);
+                if (!argType.has_value()) return std::nullopt;
+                paramTypes.push_back(*argType);
+                argStart = i + 1;
+            }
+        }
+
+        if (closeParen == std::string::npos)
+            return std::nullopt;
+
+        // Último argumento (ou vazio se ^()).
+        if (argStart < closeParen)
+        {
+            std::string argText(text.substr(argStart, closeParen - argStart));
+            auto argType = Parse(argText, pointerBits);
+            if (!argType.has_value()) return std::nullopt;
+            paramTypes.push_back(*argType);
+        }
+
+        // Avança após o ')'.
+        text.remove_prefix(closeParen + 1);
+
+        // Espaços entre ')' e o tipo de retorno.
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+            text.remove_prefix(1);
+
+        if (text.empty())
+            return std::nullopt;
+
+        auto retType = Parse(text, pointerBits);
+        if (!retType.has_value()) return std::nullopt;
+
+        return Type::MakeFunctionPointer(*retType, paramTypes);
+    }
     if (text.ends_with(']'))
     {
         std::string strCount(text.substr(text.find_last_of('[')));

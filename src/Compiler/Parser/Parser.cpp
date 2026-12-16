@@ -155,6 +155,157 @@ OptionalToken Parser::Consume(
 std::optional<Token> Parser::ParseTypeToken(std::string_view message)
 {
     Token type;
+    
+    // Function pointer: ^(args) retorno
+    // Ex: ^(int, int) i32
+    if (Check(TokenType::Xor))
+    {
+        const SourceLocation xorLoc = Current().Location;
+        Advance(); // '^'
+        SkipNewLines();
+
+        if (!Consume(TokenType::LeftParen, "Expected '(' after '^' in function pointer type."))
+        {
+            return std::nullopt;
+        }
+
+        std::string argsText;
+        bool firstArg = true;
+
+        while (!Check(TokenType::RightParen) && !IsAtEnd())
+        {
+            if (!firstArg)
+            {
+                // Espera vírgula entre argumentos
+                if (!Consume(TokenType::Comma, "Expected ',' between function pointer parameters."))
+                {
+                    return std::nullopt;
+                }
+                SkipNewLines();
+            }
+
+            auto argType = ParseTypeToken("Expected parameter type in function pointer.");
+            if (!argType.has_value())
+            {
+                return std::nullopt;
+            }
+            if (!firstArg)
+            {
+                argsText += ", ";
+            }
+            argsText += argType->Text;
+            firstArg = false;
+
+            if (!Check(TokenType::RightParen) && !Check(TokenType::Comma))
+            {
+                // Se não vem ',' nem ')', algo está errado
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected ',' or ')' in function pointer parameter list."
+                );
+                return std::nullopt;
+            }
+        }
+
+        if (!Consume(TokenType::RightParen, "Expected ')' after function pointer parameters."))
+        {
+            return std::nullopt;
+        }
+
+        SkipNewLines();
+
+        // Tipo de retorno
+        auto retType = ParseTypeToken(message);
+        if (!retType.has_value())
+        {
+            return std::nullopt;
+        }
+
+        type.Type = TokenType::Identifier;
+        type.Text = "^(" + argsText + ") " + retType->Text;
+        type.Location = xorLoc;
+        
+        // Pinteiros/arrays após o tipo de retorno
+        while (Check(TokenType::Mul))
+        {
+            type.Text += '*';
+            Advance();
+        }
+
+        while (Check(TokenType::LeftBracket))
+        {
+            const SourceLocation bracketLoc = Current().Location;
+            Advance(); // Consome '['
+            SkipNewLines();
+
+            int depth = 1;
+            std::string sizeText;
+            while (!IsAtEnd() && depth > 0)
+            {
+                const Token& tok = Current();
+                if (tok.Type == TokenType::LeftBracket)
+                {
+                    ++depth;
+                }
+                else if (tok.Type == TokenType::RightBracket)
+                {
+                    --depth;
+                    if (depth == 0)
+                    {
+                        Advance();
+                        break;
+                    }
+                }
+
+                if (tok.Type == TokenType::NewLine)
+                {
+                    if (!sizeText.empty() && sizeText.back() != ' ') sizeText.push_back(' ');
+                    Advance();
+                    continue;
+                }
+
+                if (!sizeText.empty())
+                {
+                    const char last = sizeText.back();
+                    const char first = tok.Text.empty() ? '\0' : tok.Text.front();
+                    if ((std::isalnum(static_cast<unsigned char>(last)) || last == '_') &&
+                        (std::isalnum(static_cast<unsigned char>(first)) || first == '_'))
+                    {
+                        sizeText.push_back(' ');
+                    }
+                }
+
+                sizeText += tok.Text;
+                Advance();
+            }
+
+            if (depth != 0)
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    bracketLoc,
+                    "Expected ']' after array size."
+                );
+                return std::nullopt;
+            }
+
+            if (sizeText.empty())
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    bracketLoc,
+                    "Expected array size in '[' ... ']'."
+                );
+                return std::nullopt;
+            }
+
+            type.Text += '[' + sizeText + ']';
+        }
+
+        return type;
+    }
+    
     if (Check(TokenType::LeftParen))
     {
         const SourceLocation parenLoc = Current().Location;

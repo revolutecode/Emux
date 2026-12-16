@@ -494,6 +494,11 @@
       "exit": 10
     },
     {
+      "name": "project_funcptr_type",
+      "path": "projects/funcptr_test/project.json",
+      "exit": 0
+    },
+    {
       "name": "project_static_library",
       "path": "projects/math_lib/project.json",
       "build": true

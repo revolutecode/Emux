@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "funcptr_test",
+        "type": "executable",
+        "sources": ["main.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/funcptr_test"
+    }
+}

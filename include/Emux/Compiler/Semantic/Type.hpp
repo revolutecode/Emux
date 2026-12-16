@@ -23,6 +23,9 @@ enum class TypeKind
     Array,
     Buffer,
     Pointer,
+    // Ponteiro para funcao: ^(args) retorno. SubType e o tipo de retorno;
+    // ParamTypes guarda os tipos dos parametros.
+    FunctionPointer,
     // Nome nominal (using): a representacao e a do subtipo, mas o tipo e
     // distinto de qualquer outro com a mesma forma. E a base da restricao.
     Nominal,
@@ -44,6 +47,9 @@ struct Type
     std::shared_ptr<Type> SubType = nullptr;
     // Numero de elementos quando Buffer e um array tipado; 0 para blocos cru.
     
+    // Tipos dos parametros quando Kind == FunctionPointer.
+    std::vector<Type> ParamTypes;
+
     // Nome canonico do using (ex: "main::byte") ou nome do parametro de
     // template (ex: "T" em 'func Foo[T](x: T) T'). Vazio em tipos anonimos
     // e em tipos concretos que nao sao using nem template param.
@@ -134,6 +140,14 @@ struct Type
                     (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
             case TypeKind::Pointer:
                 return "p" + (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
+            case TypeKind::FunctionPointer:
+            {
+                std::string m = "f";
+                for (const auto& p : ParamTypes)
+                    m += p.Mangle() + "_";
+                m += (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
+                return m;
+            }
             case TypeKind::Nominal:
             {
                 std::string escaped;
@@ -163,6 +177,16 @@ struct Type
     static Type MakePointer(const Type& pointee, std::uint32_t ptrBits = 64)
     {
         return Type(TypeKind::Pointer, ptrBits, pointee);
+    }
+
+    static Type MakeFunctionPointer(
+        const Type& returnType,
+        const std::vector<Type>& paramTypes
+    )
+    {
+        Type t(TypeKind::FunctionPointer, returnType.Bits, returnType);
+        t.ParamTypes = paramTypes;
+        return t;
     }
 
     static Type MakeNominal(std::string name, const Type& underlying)
@@ -255,6 +279,7 @@ struct Type
     bool IsArray() const { return Representation().Kind == TypeKind::Array; }
     bool IsBuffer() const { return Representation().Kind == TypeKind::Buffer; }
     bool IsPointer() const { return Representation().Kind == TypeKind::Pointer; }
+    bool IsFunctionPointer() const { return Representation().Kind == TypeKind::FunctionPointer; }
     bool IsNumeric() const { return IsInteger() || IsFloat() || IsFixed(); }
     bool IsDeferred() const { return Kind == TypeKind::Deferred; }
 
@@ -335,6 +360,18 @@ struct Type
                 return "b" + std::to_string(Bits);
             case TypeKind::Pointer:
                 return (SubType && SubType->IsValid() ? SubType->ToString() : std::string("void")) + "*";
+            case TypeKind::FunctionPointer:
+            {
+                std::string s = "^(";
+                for (std::size_t i = 0; i < ParamTypes.size(); ++i)
+                {
+                    if (i) s += ", ";
+                    s += ParamTypes[i].ToString();
+                }
+                s += ")";
+                s += (SubType && SubType->IsValid() ? SubType->ToString() : std::string("void"));
+                return s;
+            }
             case TypeKind::Nominal:
                 if (!SubType || SubType->Kind == TypeKind::Invalid)
                 {
@@ -385,10 +422,18 @@ struct Type
         }
 
         if (Kind != other.Kind || Bits != other.Bits || Scale != other.Scale) return false;
-        if (Kind == TypeKind::Pointer || Kind == TypeKind::Array)
+        if (Kind == TypeKind::Pointer || Kind == TypeKind::Array ||
+            Kind == TypeKind::FunctionPointer)
         {
             if (SubType && other.SubType) return *SubType == *other.SubType;
             return SubType == other.SubType;
+        }
+
+        if (Kind == TypeKind::FunctionPointer)
+        {
+            if (ParamTypes.size() != other.ParamTypes.size()) return false;
+            for (std::size_t i = 0; i < ParamTypes.size(); ++i)
+                if (ParamTypes[i] != other.ParamTypes[i]) return false;
         }
 
         return true;
@@ -459,6 +504,15 @@ struct Type
             if (SubType && SubType->IsValid() && SubType->IsVoid()) return true;
             if (from.SubType && from.SubType->IsValid() && from.SubType->IsVoid()) return true;
             return false;
+        }
+
+        // Ponteiros para funcao: mesma assinatura (parametros + retorno).
+        if (IsFunctionPointer() && from.IsFunctionPointer())
+        {
+            if (ParamTypes.size() != from.ParamTypes.size()) return false;
+            for (std::size_t i = 0; i < ParamTypes.size(); ++i)
+                if (ParamTypes[i] != from.ParamTypes[i]) return false;
+            return *SubType == *from.SubType;
         }
 
         if (IsPointer() && from.IsInteger())
