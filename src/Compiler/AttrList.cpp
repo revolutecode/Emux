@@ -38,9 +38,6 @@ std::uint32_t AllowedTargets(AttrId id)
                    TargetBit(AttrTarget::Parameter);
 
         case AttrId::DllImport:
-        case AttrId::Stdcall:
-        case AttrId::Cdecl:
-        case AttrId::Fastcall:
         case AttrId::Inline:
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Function);
 
@@ -76,9 +73,6 @@ const char* AttrName(AttrId id)
         case AttrId::Restrict: return "restrict";
         case AttrId::DllImport: return "dllimport";
         case AttrId::Export: return "export";
-        case AttrId::Stdcall: return "stdcall";
-        case AttrId::Cdecl: return "cdecl";
-        case AttrId::Fastcall: return "fastcall";
         case AttrId::Step: return "step";
         case AttrId::Frame: return "frame";
         case AttrId::Packed: return "packed";

@@ -24,10 +24,9 @@ enum class AttrId : uint8_t
     // Import de simbolo/DLL nativa: [[dllimport("kernel32")]].
     DllImport,
     Export,
-    Stdcall,
-    Cdecl,
-    Fastcall,
     // ABI unificada: [[abi(0)]], [[abi(cdecl)]], [[abi(stdcall)]], [[abi(sysv)]]
+    // stdcall/fastcall/cdecl como atributos individuais foram removidos;
+    // usam-se agora unicamente [[abi(stdcall)]], [[abi(fastcall)]], [[abi(cdecl)]].
     Abi,
     // Passo do auto-incremento de um enum: [[step(2)]], [[step(0.5)]],
     // [[step(off)]] para desativar.
@@ -150,9 +149,6 @@ inline const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"restrict", AttrId::Restrict},
     {"dllimport", AttrId::DllImport},
     {"export", AttrId::Export},
-    {"stdcall", AttrId::Stdcall},
-    {"cdecl", AttrId::Cdecl},
-    {"fastcall", AttrId::Fastcall},
     {"abi", AttrId::Abi},
     {"step", AttrId::Step},
     {"frame", AttrId::Frame},

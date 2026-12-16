@@ -220,8 +220,8 @@ bool IsValidSymbolName(std::string_view name)
 
 Abi AttributeAbi(const AttrList& attrs)
 {
-    // '[[abi(...)]]' consolida atributos de ABI contraditórios num único.
-    // Aceita número (0=cdecl, 1=stdcall, 2=fastcall, 3=sysv) ou string.
+    // '[[abi(...)]]' eh o unico atributo de ABI; stdcall/fastcall/cdecl como
+    // atributos individuais foram removidos. Aceita numero ou string.
     if (attrs.Has(AttrId::Abi))
     {
         const AttrValue& abiVal = attrs.TypedValue(AttrId::Abi);
@@ -245,19 +245,12 @@ Abi AttributeAbi(const AttrList& attrs)
             return Abi::Cdecl;
     }
 
-    if (attrs.Has(AttrId::Stdcall)) return Abi::Stdcall;
-    if (attrs.Has(AttrId::Fastcall)) return Abi::Fastcall;
     return Abi::Cdecl;
 }
 
 int AttributeAbiCount(const AttrList& attrs)
 {
-    int count = 0;
-    count += attrs.Has(AttrId::Stdcall) ? 1 : 0;
-    count += attrs.Has(AttrId::Cdecl) ? 1 : 0;
-    count += attrs.Has(AttrId::Fastcall) ? 1 : 0;
-    count += attrs.Has(AttrId::Abi) ? 1 : 0;
-    return count;
+    return attrs.Has(AttrId::Abi) ? 1 : 0;
 }
 
 bool IsValidLibraryName(std::string_view name)

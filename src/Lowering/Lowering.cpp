@@ -17,6 +17,7 @@
 #include "Emux/Compiler/AST/VariableCallNode.hpp"
 #include "Emux/Utilities/NumericLiteral.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
+#include "Emux/Compiler/Semantic/SemanticSupport.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -726,14 +727,9 @@ void Lowering::LowerFunction(const FunctionNode& node)
 
     // A convencao decide, so em win32, quem limpa a pilha e como o simbolo se
     // decora. O conflito entre atributos ja foi validado na analise semantica.
-    if (node.Attrs.Has(AttrId::Stdcall))
-    {
-        func->Convention = Abi::Stdcall;
-    }
-    else if (node.Attrs.Has(AttrId::Fastcall))
-    {
-        func->Convention = Abi::Fastcall;
-    }
+    // '[[abi(...)]]' eh o unico atributo de ABI; stdcall/fastcall/cdecl como
+    // atributos individuais foram removidos.
+    func->Convention = AttributeAbi(node.Attrs);
     m_Context->CurrentFunction = func.get();
 
     // [[export("simbolo")]] da ao modulo o alias publico da funcao; o gerador
