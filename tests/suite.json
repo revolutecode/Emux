@@ -489,6 +489,18 @@
       "exit": 35
     },
     {
+      "name": "project_abi_attr",
+      "path": "projects/abi_attr/project.json",
+      "exit": 6
+    },
+    {
+      "name": "project_abi_attr_conflict",
+      "path": "projects/abi_attr_conflict/project.json",
+      "build": true,
+      "errors": ["E0202"],
+      "messages": ["more than one calling convention attribute"]
+    },
+    {
       "name": "project_static_library",
       "path": "projects/math_lib/project.json",
       "build": true

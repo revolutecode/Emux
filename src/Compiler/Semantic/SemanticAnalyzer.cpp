@@ -1873,6 +1873,7 @@ void SemanticAnalyzer::DeclareFunction(
     if (abiCount > 1)
     {
         m_Diagnostics.Add(
+            DiagnosticCode::E0202_RedeclaredSymbol,
             DiagnosticLevel::Error,
             function.Name.Location,
             "Function '" + name + "' has more than one calling convention attribute."

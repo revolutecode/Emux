@@ -27,6 +27,8 @@ enum class AttrId : uint8_t
     Stdcall,
     Cdecl,
     Fastcall,
+    // ABI unificada: [[abi(0)]], [[abi(cdecl)]], [[abi(stdcall)]], [[abi(sysv)]]
+    Abi,
     // Passo do auto-incremento de um enum: [[step(2)]], [[step(0.5)]],
     // [[step(off)]] para desativar.
     Step,
@@ -151,6 +153,7 @@ inline const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"stdcall", AttrId::Stdcall},
     {"cdecl", AttrId::Cdecl},
     {"fastcall", AttrId::Fastcall},
+    {"abi", AttrId::Abi},
     {"step", AttrId::Step},
     {"frame", AttrId::Frame},
     {"packed", AttrId::Packed},

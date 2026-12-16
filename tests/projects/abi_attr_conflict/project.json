@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "abi_attr_conflict",
+        "type": "executable",
+        "sources": ["main.ex"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/abi_attr_conflict"
+    }
+}

@@ -220,6 +220,31 @@ bool IsValidSymbolName(std::string_view name)
 
 Abi AttributeAbi(const AttrList& attrs)
 {
+    // '[[abi(...)]]' consolida atributos de ABI contraditórios num único.
+    // Aceita número (0=cdecl, 1=stdcall, 2=fastcall, 3=sysv) ou string.
+    if (attrs.Has(AttrId::Abi))
+    {
+        const AttrValue& abiVal = attrs.TypedValue(AttrId::Abi);
+        if (abiVal.ValKind == AttrValue::Kind::Int)
+        {
+            switch (abiVal.IntVal)
+            {
+                case 0: return Abi::Cdecl;
+                case 1: return Abi::Stdcall;
+                case 2: return Abi::Fastcall;
+                case 3: return Abi::Stdcall; // sysv tratado como stdcall no x64
+                default: return Abi::Cdecl;
+            }
+        }
+        if (abiVal.ValKind == AttrValue::Kind::String)
+        {
+            if (const auto parsed = AbiFromString(abiVal.Raw); parsed.has_value())
+                return *parsed;
+        }
+        if (abiVal.ValKind == AttrValue::Kind::None)
+            return Abi::Cdecl;
+    }
+
     if (attrs.Has(AttrId::Stdcall)) return Abi::Stdcall;
     if (attrs.Has(AttrId::Fastcall)) return Abi::Fastcall;
     return Abi::Cdecl;
@@ -231,6 +256,7 @@ int AttributeAbiCount(const AttrList& attrs)
     count += attrs.Has(AttrId::Stdcall) ? 1 : 0;
     count += attrs.Has(AttrId::Cdecl) ? 1 : 0;
     count += attrs.Has(AttrId::Fastcall) ? 1 : 0;
+    count += attrs.Has(AttrId::Abi) ? 1 : 0;
     return count;
 }
 
@@ -253,10 +279,13 @@ bool IsValidLibraryName(std::string_view name)
 }
 
 // Verdadeiro quando a expressao de tipo contem uma classe de largura livre
-// (i(auto), u(auto), f(auto), q(auto), b(auto)).
+// (i(auto), u(auto), f(auto), q(auto), b(auto)), na forma AnyWidth.
 bool ContainsAnyWidth(const TypeExpression& expr)
 {
-    if (expr.Kind == TypeExpressionKind::AnyWidth) return true;
+    if (expr.Kind == TypeExpressionKind::AnyWidth)
+    {
+        return true;
+    }
     if (expr.Left && ContainsAnyWidth(*expr.Left)) return true;
     if (expr.Right && ContainsAnyWidth(*expr.Right)) return true;
     return false;

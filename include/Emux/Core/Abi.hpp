@@ -32,6 +32,7 @@ inline std::optional<Abi> AbiFromString(std::string_view name)
     if (name == "cdecl")    return Abi::Cdecl;
     if (name == "stdcall")  return Abi::Stdcall;
     if (name == "fastcall") return Abi::Fastcall;
+    if (name == "sysv")     return Abi::Stdcall; // sysv == stdcall no x64
     return std::nullopt;
 }
 
