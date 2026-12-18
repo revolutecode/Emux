@@ -2749,6 +2749,40 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
     std::string name = function.Name.Text;
     const bool explicitTemplateArgs = !function.TemplateArgs.empty();
 
+    // Chamada indireta: callee e uma expressao (ex.: table[0](args) ou
+    // f(args) com ponteiro de funcao). Analisa o callee para obter o tipo
+    // FunctionPointer; sem validacao de tipos de argumentos; retorno = SubType.
+    if (function.IsIndirectCall && function.CalleeBase)
+    {
+        Type calleeType = AnalyzeExpression(*function.CalleeBase);
+        if (!calleeType.IsValid() || !calleeType.IsFunctionPointer())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Indirect call requires a function pointer, but got '" +
+                calleeType.DisplayName() + "'."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Argumentos: apenas analisa, sem validar tipos contra assinatura.
+        for (auto& child : function.Children)
+        {
+            if (child)
+            {
+                AnalyzeExpression(*child);
+            }
+        }
+
+        auto subType = calleeType.SubType;
+        function.EvaluatedType = subType && subType->IsValid()
+            ? *subType
+            : Type::MakeVoid();
+        return function.EvaluatedType;
+    }
+
     // Chamada de método Go-style: receiver.metodo(args).
     // Transforma em uma chamada normal com o receiver como primeiro argumento.
     if (function.IsMethodCall && function.CalleeBase)

@@ -411,7 +411,11 @@ void Lowering::Lower(Module& module, std::uint32_t pointerBits)
     std::vector<std::string> externalFunctions;
     for (const std::string& callee : m_Context->calledFunctions)
     {
-        if (!definedFunctions.contains(callee) && !importSymbols.contains(callee))
+        // O nome em calledFunctions pode vir com '::' (ex.: Main::double_it)
+        // enquanto definedFunctions usa nomes IR (ex.: Main_double_it).
+        // Normaliza para comparacao correta.
+        const std::string calleeIr = LoweringContext::ReplaceDoublePoints(callee);
+        if (!definedFunctions.contains(calleeIr) && !importSymbols.contains(calleeIr))
         {
             externalFunctions.push_back(callee);
         }

@@ -1195,20 +1195,34 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         }
     }
 
-    // Chamada indireta via ponteiro de funcao: f(args).
-    // Detecta quando o callee (node.Name.Text) e uma variavel do tipo
-    // FunctionPointer registada localmente ou globalmente.
+    // Chamada indireta via ponteiro de funcao: f(args) ou table[0](args).
+    // Detecta quando o callee e um ponteiro de funcao.
     // Obtem o ponteiro via GetValue (Addr + Load do slot) e emite CallPtr.
     // Nao insere em calledFunctions (o simbolo e um valor em tempo de execucao).
     if (!signature &&
         node.Children.size() >= 1)
     {
-        // Procura o tipo do callee nas tabelas de tipos do contexto.
-        std::optional<Type> fpTyOpt = ctx.LookupType(node.Name.Text);
         const Type* fpTyPtr = nullptr;
-        if (fpTyOpt.has_value() && fpTyOpt->IsFunctionPointer())
+
+        if (node.IsIndirectCall && node.CalleeBase)
         {
-            fpTyPtr = &(*fpTyOpt);
+            // Callee e uma expressao: obtem o tipo do frontend.
+            fpTyPtr = &node.CalleeBase->EvaluatedType;
+            if (!fpTyPtr->IsFunctionPointer())
+            {
+                throw std::runtime_error(
+                    "Backend: indirect call callee is not a function pointer."
+                );
+            }
+        }
+        else
+        {
+            // Callee e uma variavel pelo nome: procura nas tabelas de tipos.
+            std::optional<Type> fpTyOpt = ctx.LookupType(node.Name.Text);
+            if (fpTyOpt.has_value() && fpTyOpt->IsFunctionPointer())
+            {
+                fpTyPtr = &(*fpTyOpt);
+            }
         }
 
         if (fpTyPtr)
@@ -1218,16 +1232,79 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
                 ? *fpTy.SubType
                 : Type::MakeVoid();
 
-            // Constrói um no VariableCall sintetico para o callee, a fim de
-            // obter o seu ponteiro via GetValue (Addr do slot + Load).
-            Token calleeTok;
-            calleeTok.Text = node.Name.Text;
-            calleeTok.Location = node.GetLocation();
-            VariableCallNode calleeVar(calleeTok, node.GetLocation());
-            calleeVar.EvaluatedType = fpTy;
+            // Obtem o ponteiro da funcao via Addr+Load do slot/local/global.
+            ExprResult calleePtr;
+            if (node.IsIndirectCall && node.CalleeBase)
+            {
+                // Para chamada indireta (table[0](args)), o callee e uma
+                // expressao ja analisada; GetValue devolve o ponteiro.
+                calleePtr = GetValue(*node.CalleeBase, ctx);
+            }
+            else
+            {
+                // Variavel local ou global: procura o slot e faz Addr+Load.
+                std::optional<std::uint32_t> slotOpt =
+                    ctx.FindLocalSlot(node.Name.Text);
+                if (slotOpt.has_value())
+                {
+                    const std::uint32_t slotId = *slotOpt;
+                    const Type ty = ctx.FindLocalType(node.Name.Text).IsValid()
+                        ? ctx.FindLocalType(node.Name.Text)
+                        : fpTy;
 
-            // Obtem o ponteiro da funcao: Addr do slot + Load (valor void*).
-            ExprResult calleePtr = GetValue(calleeVar, ctx);
+                    const std::uint32_t addrId = ctx.NewTempId();
+                    Exir::Instruction addrInst;
+                    addrInst.Op = Exir::OpCode::Addr;
+                    addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+                    addrInst.DstId = addrId;
+                    addrInst.Operands[0] = Exir::Value::MakeLocal(
+                        slotId, ToExirType(ty));
+                    ctx.Emit(std::move(addrInst));
+
+                    const std::uint32_t valId = ctx.NewTempId();
+                    Exir::Instruction loadInst;
+                    loadInst.Op = Exir::OpCode::Load;
+                    loadInst.ResultTy = Exir::Type::MakePointer(
+                        Exir::Type::MakeVoid(), ctx.pointerBits);
+                    loadInst.DstId = valId;
+                    loadInst.Operands[0] = Exir::Value::MakeTemp(
+                        addrId, addrInst.ResultTy);
+                    ctx.Emit(std::move(loadInst));
+
+                    calleePtr = ExprResult{
+                        Exir::Value::MakeTemp(
+                            valId, loadInst.ResultTy), false };
+                }
+                else
+                {
+                    // Global: FindOrImportGlobal, depois Addr+Load.
+                    const std::uint32_t globalId =
+                        ctx.FindOrImportGlobal(node.Name.Text).value_or(0);
+                    const Type ty = fpTy;
+
+                    const std::uint32_t addrId = ctx.NewTempId();
+                    Exir::Instruction addrInst;
+                    addrInst.Op = Exir::OpCode::Addr;
+                    addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+                    addrInst.DstId = addrId;
+                    addrInst.Operands[0] = ctx.MakeGlobalValue(globalId, ty);
+                    ctx.Emit(std::move(addrInst));
+
+                    const std::uint32_t valId = ctx.NewTempId();
+                    Exir::Instruction loadInst;
+                    loadInst.Op = Exir::OpCode::Load;
+                    loadInst.ResultTy = Exir::Type::MakePointer(
+                        Exir::Type::MakeVoid(), ctx.pointerBits);
+                    loadInst.DstId = valId;
+                    loadInst.Operands[0] = Exir::Value::MakeTemp(
+                        addrId, addrInst.ResultTy);
+                    ctx.Emit(std::move(loadInst));
+
+                    calleePtr = ExprResult{
+                        Exir::Value::MakeTemp(
+                            valId, loadInst.ResultTy), false };
+                }
+            }
 
             // Constrói argumentos, usando os ParamTypes do fp para coercao
             // quando disponiveis.
@@ -1238,7 +1315,6 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
                 ExprResult arg = GetValue(*argNode, ctx);
 
                 Type paramTy = argNode ? argNode->EvaluatedType : Type{};
-                auto fpParamIt = fpTy.ParamTypes.begin();
                 if (i < fpTy.ParamTypes.size())
                 {
                     paramTy = fpTy.ParamTypes[i];

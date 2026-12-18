@@ -2400,35 +2400,79 @@ std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
         SourceLocation location = Current().Location;
 
         // Chamada de metodo: base.metodo(args).
+        // Só é método quando o base é um MemberAccess (receiver.metodo).
+        // Caso contrário (ex.: table[0](args) ou f(args) com fp), segue como
+        // chamada normal/indireta.
         if (Check(TokenType::LeftParen))
         {
-            // Se o base e um MemberAccess, trata como chamada de metodo.
-            std::string methodName;
             if (base->GetType() == NodeType::MemberAccess)
             {
                 auto& member = static_cast<MemberAccessNode&>(*base);
-                methodName = member.FieldName.Text;
-            }
-            else
-            {
-                methodName = base->Name.Text;
+                const std::string methodName = member.FieldName.Text;
+
+                auto methodCall = std::make_unique<FunctionCallNode>(
+                    Token{ TokenType::Identifier, methodName, location },
+                    location
+                );
+                methodCall->IsMethodCall = true;
+                methodCall->CalleeBase = std::move(base);
+
+                Advance(); // Consome "("
+
+                ++m_ParenDepth;
+                SkipNewLines();
+                while (Current().Type != TokenType::RightParen && 
+                       Current().Type != TokenType::EndOfFile)
+                {
+                    ParseExpression(*methodCall);
+
+                    if (Check(TokenType::Comma))
+                    {
+                        AdvanceAndSNL();
+                        continue;
+                    }
+
+                    if (!Check(TokenType::RightParen))
+                    {
+                        m_Context.Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            Current().Location,
+                            "Expected ',' or ')' after argument in method call."
+                        );
+                        break;
+                    }
+                }
+                --m_ParenDepth;
+
+                if (!Consume(TokenType::RightParen, "Expected ')' after method arguments."))
+                {
+                    Advance();
+                    Synchronize();
+                    return methodCall;
+                }
+
+                base = std::move(methodCall);
+                continue;
             }
 
-            auto methodCall = std::make_unique<FunctionCallNode>(
-                Token{ TokenType::Identifier, methodName, location },
+            // Chamada indireta: callee é uma expressão (ex.: table[0](args)
+            // ou f(args) com fp). O base fica como CalleeBase e o nome fica
+            // vazio; a semantica resolve o tipo do callee.
+            auto indirectCall = std::make_unique<FunctionCallNode>(
+                Token{ TokenType::Identifier, "", location },
                 location
             );
-            methodCall->IsMethodCall = true;
-            methodCall->CalleeBase = std::move(base);
+            indirectCall->IsIndirectCall = true;
+            indirectCall->CalleeBase = std::move(base);
 
             Advance(); // Consome "("
 
             ++m_ParenDepth;
             SkipNewLines();
-            while (Current().Type != TokenType::RightParen && 
+            while (Current().Type != TokenType::RightParen &&
                    Current().Type != TokenType::EndOfFile)
             {
-                ParseExpression(*methodCall);
+                ParseExpression(*indirectCall);
 
                 if (Check(TokenType::Comma))
                 {
@@ -2441,21 +2485,21 @@ std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
                     m_Context.Diagnostics.Add(
                         DiagnosticLevel::Error,
                         Current().Location,
-                        "Expected ',' or ')' after argument in method call."
+                        "Expected ',' or ')' after argument in indirect call."
                     );
                     break;
                 }
             }
             --m_ParenDepth;
 
-            if (!Consume(TokenType::RightParen, "Expected ')' after method arguments."))
+            if (!Consume(TokenType::RightParen, "Expected ')' after indirect call arguments."))
             {
                 Advance();
                 Synchronize();
-                return methodCall;
+                return indirectCall;
             }
 
-            base = std::move(methodCall);
+            base = std::move(indirectCall);
             continue;
         }
 

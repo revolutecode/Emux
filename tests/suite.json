@@ -769,6 +769,14 @@
       "targets": [
         "pe"
       ]
+    },
+    {
+      "name": "exec_funcptr_array",
+      "path": "cases/exec_funcptr_array.ex",
+      "exit": 0,
+      "targets": [
+        "pe"
+      ]
     }
   ]
 }

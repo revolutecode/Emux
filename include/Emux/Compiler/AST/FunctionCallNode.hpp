@@ -29,6 +29,12 @@ public:
     // argumento da chamada.
     bool IsMethodCall = false;
     std::unique_ptr<Node> CalleeBase;
+
+    // Se verdadeiro, esta e uma chamada indireta: o callee e uma expressao
+    // (ex.: table[0](args) ou f(args) com ponteiro de funcao). CalleeBase
+    // guarda a expressao que e o ponteiro/endereco da funcao. Name.Text fica
+    // vazio; a semantica resolve o tipo do callee.
+    bool IsIndirectCall = false;
 };
 
 } // namespace Emux
