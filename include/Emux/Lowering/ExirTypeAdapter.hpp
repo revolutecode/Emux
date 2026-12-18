@@ -36,6 +36,10 @@ inline Exir::Type ToExirType(const Type& type)
                     : Exir::Type::MakeVoid();
             return Exir::Type::MakePointer(pointee, type.Bits ? type.Bits : 64);
         }
+        case TypeKind::FunctionPointer:
+            return Exir::Type::MakePointer(
+                Exir::Type::MakeVoid(),
+                type.Bits ? type.Bits : 64);
         case TypeKind::Array:
         case TypeKind::Buffer:
             return Exir::Type::MakeUnsigned(8);

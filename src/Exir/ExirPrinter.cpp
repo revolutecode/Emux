@@ -224,6 +224,37 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
             }
             break;
 
+        case OpCode::CallPtr:
+            if (inst.Extra)
+            {
+                out << " (";
+                for (std::size_t i = 0; i < inst.Extra->Arguments.size(); ++i)
+                {
+                    if (i > 0) out << ", ";
+                    out << inst.Extra->Arguments[i].Ty.ToString() << ' ';
+                    Print(inst.Extra->Arguments[i], out);
+                }
+                out << ')';
+            }
+            else
+            {
+                out << ' ';
+                Print(inst.Operands[0], out);
+            }
+            break;
+
+        case OpCode::Addr:
+            if (inst.Extra && !inst.Extra->Text.empty())
+            {
+                out << " @" << inst.Extra->Text;
+            }
+            else if (inst.Operands[0].Kind != ValueKind::None)
+            {
+                out << ' ';
+                Print(inst.Operands[0], out);
+            }
+            break;
+
         default:
             // Binarias normais: op <T> %a, %b
             if (inst.Operands[0].Kind != ValueKind::None)

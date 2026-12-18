@@ -94,7 +94,7 @@ std::optional<Type> TypeParser::Parse(
         auto retType = Parse(text, pointerBits);
         if (!retType.has_value()) return std::nullopt;
 
-        return Type::MakeFunctionPointer(*retType, paramTypes);
+        return Type::MakeFunctionPointer(*retType, paramTypes, pointerBits);
     }
     if (text.ends_with(']'))
     {

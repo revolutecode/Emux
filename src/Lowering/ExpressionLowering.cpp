@@ -1021,6 +1021,32 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
         };
     }
 
+    // '&funcao' devolve o endereco da funcao como ponteiro opaco (void*).
+    // O nome do operando ja foi reescrito para o simbolo mangled pela
+    // analise semantica. Nao avalia o operando como valor: emite Addr com
+    // Extra->Text = simbolo e regista em calledFunctions.
+    if (node.Operation == UnaryOperation::AddressOf &&
+        childNode.GetType() == NodeType::VariableCall &&
+        childNode.EvaluatedType.IsFunctionPointer())
+    {
+        auto& varCall = static_cast<VariableCallNode&>(childNode);
+        const std::string symbol = varCall.Name.Text;
+
+        const std::uint32_t addrId = ctx.NewTempId();
+        Exir::Instruction addrInst;
+        addrInst.Op = Exir::OpCode::Addr;
+        addrInst.ResultTy = ToExirType(varCall.EvaluatedType);
+        addrInst.DstId = addrId;
+        addrInst.Operands[0] = Exir::Value::MakeNone();
+        addrInst.Extra = std::make_unique<Exir::InstructionExtra>();
+        addrInst.Extra->Text = symbol;
+        ctx.Emit(std::move(addrInst));
+
+        ctx.calledFunctions.insert(symbol);
+
+        return ExprResult{ Exir::Value::MakeTemp(addrId, addrInst.ResultTy), false };
+    }
+
     ExprResult child = GetValue(childNode, ctx);
 
     if (node.Operation == UnaryOperation::LogicalNot)
@@ -1166,6 +1192,101 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         {
             signature = it->second;
             break;
+        }
+    }
+
+    // Chamada indireta via ponteiro de funcao: f(args).
+    // Detecta quando o callee (node.Name.Text) e uma variavel do tipo
+    // FunctionPointer registada localmente ou globalmente.
+    // Obtem o ponteiro via GetValue (Addr + Load do slot) e emite CallPtr.
+    // Nao insere em calledFunctions (o simbolo e um valor em tempo de execucao).
+    if (!signature &&
+        node.Children.size() >= 1)
+    {
+        // Procura o tipo do callee nas tabelas de tipos do contexto.
+        std::optional<Type> fpTyOpt = ctx.LookupType(node.Name.Text);
+        const Type* fpTyPtr = nullptr;
+        if (fpTyOpt.has_value() && fpTyOpt->IsFunctionPointer())
+        {
+            fpTyPtr = &(*fpTyOpt);
+        }
+
+        if (fpTyPtr)
+        {
+            const Type& fpTy = *fpTyPtr;
+            const Type fpRet = fpTy.SubType && fpTy.SubType->IsValid()
+                ? *fpTy.SubType
+                : Type::MakeVoid();
+
+            // Constrói um no VariableCall sintetico para o callee, a fim de
+            // obter o seu ponteiro via GetValue (Addr do slot + Load).
+            Token calleeTok;
+            calleeTok.Text = node.Name.Text;
+            calleeTok.Location = node.GetLocation();
+            VariableCallNode calleeVar(calleeTok, node.GetLocation());
+            calleeVar.EvaluatedType = fpTy;
+
+            // Obtem o ponteiro da funcao: Addr do slot + Load (valor void*).
+            ExprResult calleePtr = GetValue(calleeVar, ctx);
+
+            // Constrói argumentos, usando os ParamTypes do fp para coercao
+            // quando disponiveis.
+            std::vector<Exir::Value> args;
+            for (std::size_t i = 0; i < node.Children.size(); ++i)
+            {
+                const auto& argNode = node.Children[i];
+                ExprResult arg = GetValue(*argNode, ctx);
+
+                Type paramTy = argNode ? argNode->EvaluatedType : Type{};
+                auto fpParamIt = fpTy.ParamTypes.begin();
+                if (i < fpTy.ParamTypes.size())
+                {
+                    paramTy = fpTy.ParamTypes[i];
+                }
+
+                if (IsAggregateValue(paramTy))
+                {
+                    if (!AggregateUsesPointer(paramTy, ctx.pointerBits))
+                    {
+                        arg = LoadStructCarrier(arg.Val, paramTy, ctx);
+                    }
+                }
+                else if (AbiUsesPointer(paramTy, ctx.pointerBits))
+                {
+                    if (arg.Val.Ty != ToExirType(paramTy))
+                    {
+                        arg = Coerce(arg, paramTy, ctx);
+                    }
+                    arg = AddressOfValue(arg, ctx);
+                }
+                else
+                {
+                    if (NeedsArgumentConversion(FromExirType(arg.Val.Ty), paramTy))
+                    {
+                        arg = Coerce(arg, paramTy, ctx);
+                    }
+                }
+
+                args.push_back(arg.Val);
+            }
+
+            const bool noResult = fpRet.IsVoid();
+            const std::uint32_t dstId = noResult ? 0 : ctx.NewTempId();
+            Exir::Instruction inst;
+            inst.Op = Exir::OpCode::CallPtr;
+            inst.ResultTy = ToExirType(fpRet);
+            inst.DstId = dstId;
+            inst.Operands[0] = calleePtr.Val;
+            inst.Extra = std::make_unique<Exir::InstructionExtra>();
+            inst.Extra->Arguments = std::move(args);
+            ctx.Emit(std::move(inst));
+
+            if (noResult)
+            {
+                return ExprResult{ Exir::Value::MakeNone(), false };
+            }
+            return ExprResult{
+                Exir::Value::MakeTemp(dstId, ToExirType(fpRet)), false };
         }
     }
 

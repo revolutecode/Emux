@@ -36,5 +36,8 @@ global Start() u8 {
   }
   println(text, 74)
 
+  local f : ^(B74, u32) i32 = &println
+  f(text, 74)
+
   return 0
 }

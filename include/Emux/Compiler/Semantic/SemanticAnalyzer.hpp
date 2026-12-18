@@ -241,6 +241,23 @@ private:
         const std::vector<Type>& argumentTypes
     );
 
+    // Instancia um template implícito a partir dos tipos de parâmetro do tipo
+    // alvo esperado (ex.: ^(B74, u32) i32 para &println). Reutiliza o núcleo
+    // de InstantiateImplicitTemplate mas usa expected->ParamTypes como
+    // argumentTypes e escreve o nome mangled no operando do AddressOf.
+    bool InstantiateImplicitTemplateFromExpected(
+        UnaryNode& node,
+        const TemplateFunctionInfo& info,
+        FunctionNode& generic,
+        const Type* expected
+    );
+
+    // Procura uma função registada pelo nome exato ou pelo sufixo após '::'.
+    // Devolve o nome da chave encontrada (ou vazio).
+    std::optional<std::string> FindFunctionByName(
+        const std::string& name
+    ) const;
+
     // Cria (uma unica vez) o clone concreto no modulo dono, regista a
     // assinatura e agenda a analise do corpo. Devolve a assinatura concreta
     // em outSignature.
@@ -263,7 +280,8 @@ private:
     );
 
     Type AnalyzeUnary(
-        UnaryNode& node
+        UnaryNode& node,
+        const Type* expected = nullptr
     );
 
     Type AnalyzeIndex(
@@ -301,7 +319,8 @@ private:
     );
 
     Type AnalyzeExpression(
-        Node& node
+        Node& node,
+        const Type* expected = nullptr
     );
 
     // Resolucao de tipos (delegado para TypeAnalyzer).

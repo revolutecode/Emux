@@ -1,5 +1,6 @@
 #include "Emux/Generator/X64Generator.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
+#include "Emux/Lowering/LoweringContext.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -637,6 +638,18 @@ void X64Generator::EmitInstruction(
             const Exir::Value& base = inst.Operands[0];
             const std::string mem = SlotMemory(slots, inst.DstId, 8);
 
+            // Endereco de funcao por simbolo: 'lea rax, [simbolo]'.
+            // Operando vazio (None) com Extra->Text contendo o simbolo.
+            if (base.Kind == Exir::ValueKind::None &&
+                inst.Extra && !inst.Extra->Text.empty())
+            {
+                std::string symbol =
+                    LoweringContext::ReplaceDoublePoints(inst.Extra->Text);
+                out << "    lea rax, [" << GlobalSymbol(symbol) << "]\n";
+                out << "    mov qword " << mem << ", rax\n";
+                return;
+            }
+
             if (base.Kind == Exir::ValueKind::GlobalRef ||
                 base.Kind == Exir::ValueKind::External)
             {
@@ -877,6 +890,76 @@ void X64Generator::EmitInstruction(
             }
 
             out << "    call " << inst.Extra->Text << "\n";
+
+            if (stackCount > 0)
+            {
+                out << "    add rsp, " << reserved << "\n";
+            }
+
+            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
+            {
+                if (IsRegion(inst.ResultTy))
+                {
+                    throw std::runtime_error(
+                        "Backend x64: retorno de mais de 64 bits: '" +
+                        inst.ResultTy.ToString() + "'."
+                    );
+                }
+
+                out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+                EmitNormalizeSlot(out, inst.DstId, inst.ResultTy, slots);
+            }
+            return;
+        }
+
+        case Exir::OpCode::CallPtr:
+        {
+            static const char* const argRegs[4] = { "rcx", "rdx", "r8", "r9" };
+
+            if (!inst.Extra)
+            {
+                throw std::runtime_error("Backend x64: callptr sem argumentos.");
+            }
+
+            const std::vector<Exir::Value>& coerced = inst.Extra->Arguments;
+
+            const std::size_t count = coerced.size();
+            const std::size_t stackCount = count > 4 ? count - 4 : 0;
+
+            const std::uint32_t reserved = (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+
+            if (stackCount > 0)
+            {
+                out << "    sub rsp, " << reserved << "\n";
+            }
+
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const Exir::Value& argument = coerced[i];
+                const Exir::Type& type = argument.Ty;
+
+                if (IsRegion(type))
+                {
+                    throw std::runtime_error(
+                        "Backend x64: argumento de mais de 64 bits em chamada: '" +
+                        type.ToString() + "'."
+                    );
+                }
+
+                if (i < 4)
+                {
+                    EmitOperand(out, argument, type, argRegs[i], slots);
+                    continue;
+                }
+
+                EmitOperand(out, argument, type, "rax", slots);
+                out << "    mov qword [rsp + " << (32 + 8 * (i - 4)) << "], rax\n";
+            }
+
+            // Carrega o ponteiro da funcao num registo caller-saved livre e
+            // chama indiretamente.
+            EmitPointer(out, inst.Operands[0], "r11", slots);
+            out << "    call r11\n";
 
             if (stackCount > 0)
             {

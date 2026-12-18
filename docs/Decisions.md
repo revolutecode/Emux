@@ -2317,3 +2317,47 @@ Resultados:
 - Cross-compile PE x64 sem gcc/libtcc para runtime numérico
 
 Nota: O libtcc permanece linkado (emux::tinycc) e o TccRuntimeDir continua distribuído com o emux, permitindo futura ideia 11 (libtcc para compilação de C embutida / stb_image).
+
+=== 2026-12-18: Ponteiros de função (^(args) tipo) ===
+
+Implementados ponteiros de função com sintaxe `^(args) tipo` (tipo à direita).
+
+Semântica:
+- `&função` obtém o endereço de uma função como ponteiro opaco (`void*` no Exir).
+  Interceptado antes de `AnalyzeExpression` porque `AnalyzeVariableCall` falharia
+  para funções não registradas como variáveis.
+- Para templates implícitos (ex.: `println` com `b(auto)`), as larguras são
+  inferidas do tipo alvo esperado (`^(params) retorno`), reutilizando o núcleo
+  de `InstantiateImplicitTemplate`.
+- `f(args)` chama indiretamente via variável ponteiro de função. Sem validação
+  de tipos de argumentos; retorno = SubType do fp; não registra em
+  `FunctionCalls`; não insere em `calledFunctions` do lowering.
+- Variável fp tem prioridade sobre função de mesmo nome.
+
+Exir:
+- `OpCode::Addr` com `InstructionExtra::Text` = símbolo resolvido,
+  `ResultTy = void*`, operand vazio (`None`).
+- `OpCode::CallPtr` com `Operands[0]` = ponteiro do callee,
+  `Extra->Arguments` = argumentos, sem `Extra->Text`.
+
+Lowering:
+- `LowerUnary`: `AddressOf` de função emite `Addr` com símbolo e registra em
+  `calledFunctions`; buffers continuam via `DecayBuffer`.
+- `LowerFunctionCall`: detecta callee `FunctionPointer`, obtém ponteiro via
+  `GetValue(VariableCall)` (Addr + Load), emite `CallPtr`.
+- `LookupType` tem fallback para sufixo após `::`.
+
+Codegen (4 geradores: x64/x86 NASM, AsmJit x64/x86):
+- `Addr` de símbolo: `lea reg, [símbolo]` (com `ReplaceDoublePoints`).
+- `CallPtr`: carrega ponteiro para registo livre, `call reg`.
+
+Otimizador:
+- `PruneUnusedImportsAndExterns` e `CountCallSites` também contam `Addr` com
+  `Extra->Text` para não remover símbolos referenciados apenas via ponteiro
+  de função.
+
+Limitações:
+- Inicializador de ponteiro de função em globais não suportado.
+- Arrays de function pointers `(^(args) tipo)[N]` não implementados.
+
+Suite: 114/114 verde.

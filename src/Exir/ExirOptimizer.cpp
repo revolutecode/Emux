@@ -1401,7 +1401,11 @@ void PruneUnusedImportsAndExterns(Ir& ir)
         {
             for (const Instruction& inst : block->Instructions)
             {
-                if (inst.Op == OpCode::Call && inst.Extra) called.insert(inst.Extra->Text);
+                if (inst.Op == OpCode::Call && inst.Extra)
+                    called.insert(inst.Extra->Text);
+                // Endereco de funcao (@simbolo) tambem mantem o simbolo vivo.
+                if (inst.Op == OpCode::Addr && inst.Extra && !inst.Extra->Text.empty())
+                    called.insert(inst.Extra->Text);
             }
         }
     }
@@ -1433,6 +1437,9 @@ std::unordered_map<std::string, std::size_t> CountCallSites(const Ir& ir)
             for (const Instruction& inst : block->Instructions)
             {
                 if (inst.Op == OpCode::Call && inst.Extra) ++counts[inst.Extra->Text];
+                // Endereco de funcao tambem conta como uso do simbolo.
+                if (inst.Op == OpCode::Addr && inst.Extra && !inst.Extra->Text.empty())
+                    ++counts[inst.Extra->Text];
             }
             if (block->Terminator.Op == OpCode::Call && block->Terminator.Extra)
                 ++counts[block->Terminator.Extra->Text];

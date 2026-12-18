@@ -2,6 +2,7 @@
 
 #include "Emux/Core/Abi.hpp"
 #include "Emux/Generator/CoffWriter.hpp"
+#include "Emux/Lowering/LoweringContext.hpp"
 #include "Emux/Generator/NasmGeneratorBase.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
 
@@ -988,6 +989,18 @@ void EmitIdiv64Helper(Emitter& e)
 void EmitAddr(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
     const Exir::Value& target = inst.Operands[0];
+
+    // Endereco de funcao por simbolo: lea eax, [simbolo].
+    if (target.Kind == Exir::ValueKind::None &&
+        inst.Extra && !inst.Extra->Text.empty())
+    {
+        std::string symbol =
+            LoweringContext::ReplaceDoublePoints(inst.Extra->Text);
+        EMUX_ASM(e.Asm->lea(x86::eax, x86::ptr(GetExternal(e, symbol))));
+        StoreScalarAt(e, x86::ptr(x86::ebp, state.Slots.Temp(inst.DstId, 8)), 4, x86::eax);
+        return;
+    }
+
     if (target.Kind != Exir::ValueKind::GlobalRef &&
         target.Kind != Exir::ValueKind::External &&
         target.Kind != Exir::ValueKind::LocalSlot &&
@@ -1827,6 +1840,43 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     StoreResult(e, inst, state);
 }
 
+void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
+{
+    if (!inst.Extra)
+    {
+        throw std::runtime_error("callptr without arguments in asmjit x86.");
+    }
+
+    const std::vector<Exir::Value>& args = inst.Extra->Arguments;
+
+    // Empilha argumentos da direita para a esquerda (cdecl).
+    for (auto it = args.rbegin(); it != args.rend(); ++it)
+    {
+        const Exir::Value& value = *it;
+        const Exir::Type& type = value.Ty;
+        if (type.GetByteSize() > 4)
+        {
+            throw std::runtime_error(
+                "asmjit x86: argument wider than 32 bits in callptr.");
+        }
+        LoadScalar(e, value, x86::eax, state);
+        EMUX_ASM(e.Asm->push(x86::eax));
+    }
+
+    // Carrega o ponteiro da funcao em eax e chama indiretamente.
+    LoadPointerInto(e, x86::eax, inst.Operands[0], state);
+    EMUX_ASM(e.Asm->call(x86::eax));
+
+    // Limpa a pilha (cdecl: chamador limpa).
+    const std::uint32_t stackBytes = static_cast<std::uint32_t>(args.size()) * 4;
+    if (stackBytes > 0)
+    {
+        EMUX_ASM(e.Asm->add(x86::esp, stackBytes));
+    }
+
+    StoreResult(e, inst, state);
+}
+
 // ---------------------------------------------------------------------------
 // Funcoes, prologo, epilogo e terminadores
 // ---------------------------------------------------------------------------
@@ -1957,6 +2007,7 @@ void EmitInstruction(Emitter& e, const Exir::Instruction& inst, FunctionState& s
         case Exir::OpCode::Conv:     EmitConversion(e, inst, state); break;
 
         case Exir::OpCode::Call:     EmitCall(e, inst, state); break;
+        case Exir::OpCode::CallPtr:  EmitCallPtr(e, inst, state); break;
         case Exir::OpCode::Trap:     EMUX_ASM(e.Asm->ud2()); break;
 
         default:

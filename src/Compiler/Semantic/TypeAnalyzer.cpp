@@ -1370,6 +1370,22 @@ Type TypeAnalyzer::ResolveDeferredTypes(const Type& type) const
         return resolved;
     }
 
+    // Ponteiro para funcao: resolve o retorno e os parametros recursivamente.
+    if (type.Kind == TypeKind::FunctionPointer)
+    {
+        Type resolved = type;
+        if (resolved.SubType && resolved.SubType->IsValid())
+        {
+            resolved.SubType = std::make_shared<Type>(
+                ResolveDeferredTypes(*resolved.SubType));
+        }
+        for (Type& param : resolved.ParamTypes)
+        {
+            param = ResolveDeferredTypes(param);
+        }
+        return resolved;
+    }
+
     return type;
 }
 

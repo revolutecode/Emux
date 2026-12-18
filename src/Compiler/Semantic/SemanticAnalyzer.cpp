@@ -1465,7 +1465,11 @@ void SemanticAnalyzer::ValidateInitializer(
     // a exigir literal.
     if (isLocal && init->GetType() != NodeType::Literal)
     {
-        const Type exprType = AnalyzeExpression(*init);
+        // Passa o tipo alvo quando e um ponteiro para funcao, para que o
+        // '&funcao' possa inferir larguras de um template implicito (ex:
+        // &println com expected ^(B74, u32) i32).
+        const Type exprType = AnalyzeExpression(*init,
+            type.IsFunctionPointer() ? &type : nullptr);
 
         if (exprType.IsVoid())
         {
@@ -2532,6 +2536,158 @@ void SemanticAnalyzer::InstantiateTemplateFunction(
     }
 }
 
+std::optional<std::string> SemanticAnalyzer::FindFunctionByName(
+    const std::string& name
+) const
+{
+    // Nome exato primeiro.
+    if (m_Semantic.Functions.contains(name))
+    {
+        return name;
+    }
+
+    // Sufixo apos '::' (ex: 'Main::println' -> 'println' nao serve; procura
+    // o nome simples em qualquer modulo).
+    auto colonPos = name.find("::");
+    if (colonPos != std::string::npos)
+    {
+        const std::string base = name.substr(colonPos + 2);
+        if (m_Semantic.Functions.contains(base))
+        {
+            return base;
+        }
+    }
+
+    return std::nullopt;
+}
+
+bool SemanticAnalyzer::InstantiateImplicitTemplateFromExpected(
+    UnaryNode& node,
+    const TemplateFunctionInfo& info,
+    FunctionNode& generic,
+    const Type* expected
+)
+{
+    const std::string baseName = static_cast<VariableCallNode&>(*node.Children[0]).Name.Text;
+
+    if (!info.IsExported &&
+        info.OwnerModule != m_Semantic.ModuleName &&
+        !m_Semantic.FriendModules.contains(info.OwnerModule))
+    {
+        m_Diagnostics.Add(
+            DiagnosticCode::E0221_PrivateSymbolAccess,
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            "Generic function '" + baseName + "' is local to module '" +
+            info.OwnerModule + "' and is not accessible here."
+        );
+        return false;
+    }
+
+    if (expected->ParamTypes.size() != generic.Parameters.size())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            "Generic function '" + baseName + "' expects " +
+            std::to_string(generic.Parameters.size()) +
+            " argument(s), expected type provides " +
+            std::to_string(expected->ParamTypes.size()) + "."
+        );
+        return false;
+    }
+
+    std::unordered_map<char, Type> widths;
+
+    for (std::size_t i = 0; i < generic.Parameters.size(); ++i)
+    {
+        if (!expected->ParamTypes[i].IsValid())
+        {
+            return false;
+        }
+
+        const TypeExpression pattern = TypeExpressionParser::Parse(
+            generic.Parameters[i].Type.Text);
+
+        if (!ContainsAnyWidth(pattern))
+        {
+            continue;
+        }
+
+        if (!InferAnyWidthPattern(pattern, expected->ParamTypes[i], widths))
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.GetLocation(),
+                "Cannot infer the width of parameter '" +
+                generic.Parameters[i].Name.Text + "' of generic function '" +
+                baseName + "' from expected type '" +
+                expected->ParamTypes[i].DisplayName() + "'."
+            );
+            return false;
+        }
+    }
+
+    if (!AllSignatureWidthsBound(generic, widths))
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            node.GetLocation(),
+            "Cannot infer all type widths of generic function '" + baseName +
+            "'; the return type or a parameter uses a class that no argument fixes."
+        );
+        return false;
+    }
+
+    // Nome canonico: classes por ordem fixa.
+    std::vector<Type> mangleTypes;
+    for (char classChar : { 'i', 'u', 'f', 'q', 'b' })
+    {
+        auto it = widths.find(classChar);
+        if (it != widths.end())
+        {
+            mangleTypes.push_back(it->second);
+        }
+    }
+
+    const std::string mangledName = MangledTemplateName(baseName, mangleTypes);
+
+    SemanticAnalyzer* owner = this;
+
+    if (info.OwnerModule != m_Semantic.ModuleName)
+    {
+        auto ownerIt = m_World->Analyzers.find(info.OwnerModule);
+
+        if (ownerIt == m_World->Analyzers.end() || !ownerIt->second)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.GetLocation(),
+                "Cannot instantiate generic function '" + baseName +
+                "': module '" + info.OwnerModule + "' is not available."
+            );
+            return false;
+        }
+
+        owner = ownerIt->second;
+    }
+
+    FunctionSignature signature;
+    owner->InstantiateTemplateFunction(info, mangledName, {}, widths, signature);
+
+    if (!signature.ReturnType.IsValid())
+    {
+        return false;
+    }
+
+    m_Semantic.Functions.insert_or_assign(mangledName, signature);
+
+    // Reescreve o nome do operando do AddressOf para o nome mangled.
+    auto& varCall = static_cast<VariableCallNode&>(*node.Children[0]);
+    varCall.Name.Text = mangledName;
+    return true;
+}
+
 void SemanticAnalyzer::AnalyzeTemplateInstance(
     FunctionNode& instance,
     const std::unordered_map<std::string, Type>& substitutions,
@@ -2771,6 +2927,42 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
     {
         argumentTypes.push_back(
             child ? AnalyzeExpression(*child) : Type::MakeInvalid());
+    }
+
+    // Chamada indireta via variavel ponteiro para funcao: f(args).
+    // A variavel fp tem prioridade sobre uma funcao de mesmo nome.
+    // Sem validacao de tipos de argumentos; retorno = SubType do fp;
+    // nao regista em FunctionCalls (o lowering emite CallPtr).
+    {
+        std::optional<Type> fpType;
+        auto varIt = m_Semantic.Variables.find(name);
+        if (varIt != m_Semantic.Variables.end() && varIt->second.IsFunctionPointer())
+        {
+            fpType = varIt->second;
+        }
+        else
+        {
+            // Tenta o sufixo apos '::' (ex: 'Main::f' -> 'f').
+            auto colonPos = name.find("::");
+            if (colonPos != std::string::npos)
+            {
+                auto baseIt = m_Semantic.Variables.find(name.substr(colonPos + 2));
+                if (baseIt != m_Semantic.Variables.end() && baseIt->second.IsFunctionPointer())
+                {
+                    fpType = baseIt->second;
+                }
+            }
+        }
+
+        if (fpType.has_value())
+        {
+            const Type& fp = *fpType;
+            auto subType = fp.SubType;
+            function.EvaluatedType = subType && subType->IsValid()
+                ? *subType
+                : Type::MakeVoid();
+            return function.EvaluatedType;
+        }
     }
 
     const FunctionSignature* functionSignature = nullptr;
@@ -3158,7 +3350,8 @@ void SemanticAnalyzer::AnalyzeAssignment(
         return;
     }
 
-    Type exprType = AnalyzeExpression(*node.Children[0]);
+    Type exprType = AnalyzeExpression(*node.Children[0],
+        targetType.IsFunctionPointer() ? &targetType : nullptr);
 
     // Um alvo ainda diferido (local x : i(auto); x = 42) infere a largura do
     // valor atribuido, no proprio ponto de uso.
@@ -3506,13 +3699,79 @@ void SemanticAnalyzer::AnalyzeAssignment(
 }
 
 Type SemanticAnalyzer::AnalyzeUnary(
-    UnaryNode& node
+    UnaryNode& node,
+    const Type* expected
 )
 {
     if (node.Children.empty() || !node.Children[0])
     {
         node.EvaluatedType = Type::MakeInvalid();
         return node.EvaluatedType;
+    }
+
+    // AddressOf de funcao: intercepta '&nome' antes de analisar o operando
+    // como variavel, porque AnalyzeVariableCall falharia com
+    // "Variable 'Main::println' not defined." para funcoes.
+    if (node.Operation == UnaryOperation::AddressOf &&
+        node.Children[0]->GetType() == NodeType::VariableCall)
+    {
+        auto& varCall = static_cast<VariableCallNode&>(*node.Children[0]);
+        const std::string name = varCall.Name.Text;
+
+        // 1. Procura como funcao registada (nome exato ou sufixo apos '::').
+        auto funcKey = FindFunctionByName(name);
+        if (funcKey.has_value())
+        {
+            const auto& sig = m_Semantic.Functions.at(*funcKey);
+            if (sig.ReturnType.IsValid())
+            {
+                // Reescreve o nome do operando para o simbolo mangled, para
+                // que o lowering/use posterior encontre a assinatura.
+                varCall.Name.Text = *funcKey;
+                varCall.EvaluatedType = Type::MakeFunctionPointer(
+                    sig.ReturnType, sig.ParameterTypes, m_PointerBits);
+                node.EvaluatedType = varCall.EvaluatedType;
+                return node.EvaluatedType;
+            }
+        }
+
+        // 2. Procura como template implicito (ex: println com b(auto)).
+        //    Usa o tipo esperado '^(params) ret' para inferir larguras.
+        if (expected && expected->IsFunctionPointer() && m_World)
+        {
+            auto templateIt = m_World->Templates.find(name);
+            if (templateIt != m_World->Templates.end())
+            {
+                TemplateFunctionInfo& info = templateIt->second;
+                FunctionNode* generic = info.Node;
+
+                if (generic && !generic->IsTemplate() &&
+                    SignatureHasAnyWidth(*generic))
+                {
+                    // Usa os tipos de parametro do tipo esperado como
+                    // argumentTypes para inferir as larguras.
+                    std::vector<Type> argumentTypes = expected->ParamTypes;
+
+                    if (InstantiateImplicitTemplateFromExpected(
+                            node, info, *generic, expected))
+                    {
+                        // varCall.Name.Text ja foi reescrito para mangled pelo helper.
+                        auto it = m_Semantic.Functions.find(varCall.Name.Text);
+                        if (it != m_Semantic.Functions.end())
+                        {
+                            const auto& sig = it->second;
+                            varCall.EvaluatedType = Type::MakeFunctionPointer(
+                                sig.ReturnType, sig.ParameterTypes, m_PointerBits);
+                            node.EvaluatedType = varCall.EvaluatedType;
+                            return node.EvaluatedType;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Nao e funcao nem template: cai no caminho normal de variavel/
+        //    buffer (endereco de bloco, slot local, global).
     }
 
     Type operandType = AnalyzeExpression(*node.Children[0]);
@@ -4652,7 +4911,8 @@ Type SemanticAnalyzer::AnalyzeSize(
 }
 
 Type SemanticAnalyzer::AnalyzeExpression(
-    Node& node
+    Node& node,
+    const Type* expected
 )
 {
     const NodeType type = node.GetType();
@@ -4724,7 +4984,7 @@ Type SemanticAnalyzer::AnalyzeExpression(
         case NodeType::Unary:
         {
             UnaryNode& unary = static_cast<UnaryNode&>(node);
-            return AnalyzeUnary(unary);
+            return AnalyzeUnary(unary, expected);
         }
 
         case NodeType::Index:

@@ -1,5 +1,6 @@
 #include "Emux/Generator/X86Generator.hpp"
 #include "Emux/Generator/NasmUtils.hpp"
+#include "Emux/Lowering/LoweringContext.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -883,6 +884,17 @@ void X86Generator::EmitAddress(std::ostringstream& out, const Exir::Instruction&
                                StackSlots& slots)
 {
     const Exir::Value& target = inst.Operands[0];
+
+    // Endereco de funcao por simbolo: 'lea eax, [simbolo]'.
+    if (target.Kind == Exir::ValueKind::None &&
+        inst.Extra && !inst.Extra->Text.empty())
+    {
+        std::string symbol =
+            LoweringContext::ReplaceDoublePoints(inst.Extra->Text);
+        out << "    lea eax, [" << GlobalSymbol(symbol) << "]\n";
+        StoreScalarAt(Memory(ScratchAddress(inst.DstId, slots)), 4, "eax", out);
+        return;
+    }
 
     if (target.Kind != Exir::ValueKind::GlobalRef &&
         target.Kind != Exir::ValueKind::External &&
@@ -1869,6 +1881,44 @@ void X86Generator::EmitCall(std::ostringstream& out, const Exir::Instruction& in
     StoreResult(inst, out, slots);
 }
 
+void X86Generator::EmitCallPtr(std::ostringstream& out, const Exir::Instruction& inst,
+                               StackSlots& slots)
+{
+    if (!inst.Extra)
+    {
+        throw std::runtime_error("callptr sem argumentos.");
+    }
+
+    const std::vector<Exir::Value>& args = inst.Extra->Arguments;
+
+    // Empilha argumentos da direita para a esquerda (cdecl).
+    for (auto it = args.rbegin(); it != args.rend(); ++it)
+    {
+        const Exir::Value& value = *it;
+        const Exir::Type& type = value.Ty;
+        if (type.GetByteSize() > 4)
+        {
+            throw std::runtime_error(
+                "Backend x86: argumento de mais de 32 bits em callptr.");
+        }
+        LoadScalar(value, "eax", out, slots);
+        out << "    push eax\n";
+    }
+
+    // Carrega o ponteiro da funcao em eax e chama indiretamente.
+    LoadPointerInto("eax", inst.Operands[0], out, slots);
+    out << "    call eax\n";
+
+    // Limpa a pilha (cdecl: chamador limpa).
+    const std::uint32_t stackBytes = static_cast<std::uint32_t>(args.size()) * 4;
+    if (stackBytes > 0)
+    {
+        out << "    add esp, " << stackBytes << '\n';
+    }
+
+    StoreResult(inst, out, slots);
+}
+
 // ---------------------------------------------------------------------------
 // Terminadores
 // ---------------------------------------------------------------------------
@@ -2105,6 +2155,10 @@ void X86Generator::EmitInstruction(std::ostringstream& out, const Exir::Instruct
 
         case Exir::OpCode::Call:
             EmitCall(out, inst, slots);
+            return;
+
+        case Exir::OpCode::CallPtr:
+            EmitCallPtr(out, inst, slots);
             return;
 
         default:

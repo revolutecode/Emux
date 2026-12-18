@@ -3,6 +3,7 @@
 #include "Emux/Generator/CoffWriter.hpp"
 #include "Emux/Generator/ElfWriter.hpp"
 #include "Emux/Generator/NasmGeneratorBase.hpp"
+#include "Emux/Lowering/LoweringContext.hpp"
 
 #include <asmjit/x86.h>
 
@@ -1154,6 +1155,71 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     }
 }
 
+void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    static const x86::Gp argRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+
+    if (!inst.Extra)
+    {
+        throw std::runtime_error("asmjit x64: callptr without arguments.");
+    }
+
+    const std::vector<Exir::Value>& arguments = inst.Extra->Arguments;
+    const std::size_t count = arguments.size();
+    const std::size_t stackCount = count > 4 ? count - 4 : 0;
+    const std::uint32_t reserved =
+        (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+
+    if (stackCount > 0)
+    {
+        EMUX_ASM(e.Asm->sub(x86::rsp, imm(reserved)));
+    }
+
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const Exir::Value& argument = arguments[i];
+        const Exir::Type& type = argument.Ty;
+
+        if (IsRegion(type))
+        {
+            throw std::runtime_error(
+                "asmjit x64: argument wider than 64 bits in callptr ('" + type.ToString() + "').");
+        }
+
+        if (i < 4)
+        {
+            EmitOperand(e, argument, type, argRegs[i], slots);
+            continue;
+        }
+
+        EmitOperand(e, argument, type, x86::rax, slots);
+        EMUX_ASM(e.Asm->mov(
+            Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(32 + 8 * (i - 4))), 8),
+            x86::rax));
+    }
+
+    // Carrega o ponteiro da funcao em r11 e chama indiretamente.
+    EmitPointer(e, inst.Operands[0], x86::r11, slots);
+    EMUX_ASM(e.Asm->call(x86::r11));
+
+    if (stackCount > 0)
+    {
+        EMUX_ASM(e.Asm->add(x86::rsp, imm(reserved)));
+    }
+
+    if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
+    {
+        if (IsRegion(inst.ResultTy))
+        {
+            throw std::runtime_error(
+                "asmjit x64: return wider than 64 bits in callptr ('" + inst.ResultTy.ToString() + "').");
+        }
+
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        EmitNormalizeSlot(e, slots, inst.DstId, inst.ResultTy);
+    }
+}
+
 void EmitMemcpyOrMemset(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
     if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
@@ -1252,6 +1318,17 @@ void EmitInstruction(
         case Exir::OpCode::Addr:
         {
             const Exir::Value& base = inst.Operands[0];
+
+            if (base.Kind == Exir::ValueKind::None &&
+                inst.Extra && !inst.Extra->Text.empty())
+            {
+                // Endereco de funcao por simbolo: lea rax, [simbolo].
+                std::string symbol =
+                    LoweringContext::ReplaceDoublePoints(inst.Extra->Text);
+                EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(GetExternal(e, symbol))));
+                StoreSlot(e, slots, inst.DstId, x86::rax);
+                return;
+            }
 
             if (base.Kind == Exir::ValueKind::GlobalRef ||
                 base.Kind == Exir::ValueKind::External)
@@ -1450,6 +1527,10 @@ void EmitInstruction(
 
         case Exir::OpCode::Call:
             EmitCall(e, inst, slots);
+            return;
+
+        case Exir::OpCode::CallPtr:
+            EmitCallPtr(e, inst, slots);
             return;
 
         case Exir::OpCode::Trap:

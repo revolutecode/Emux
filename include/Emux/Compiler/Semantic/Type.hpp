@@ -5,6 +5,7 @@
 #include <memory>
 #include <algorithm>
 #include <optional>
+#include <vector>
 
 #include "Emux/Compiler/SourceLocation.hpp"
 
@@ -181,10 +182,11 @@ struct Type
 
     static Type MakeFunctionPointer(
         const Type& returnType,
-        const std::vector<Type>& paramTypes
+        const std::vector<Type>& paramTypes,
+        std::uint32_t ptrBits = 64
     )
     {
-        Type t(TypeKind::FunctionPointer, returnType.Bits, returnType);
+        Type t(TypeKind::FunctionPointer, ptrBits, returnType);
         t.ParamTypes = paramTypes;
         return t;
     }
@@ -227,6 +229,20 @@ struct Type
         if (Kind == TypeKind::Pointer && SubType)
         {
             return MakePointer(SubType->Representation(), Bits);
+        }
+
+        if (Kind == TypeKind::FunctionPointer)
+        {
+            std::vector<Type> params;
+            params.reserve(ParamTypes.size());
+            for (const Type& param : ParamTypes)
+            {
+                params.push_back(param.Representation());
+            }
+            const Type returnType = (SubType && SubType->IsValid())
+                ? SubType->Representation()
+                : MakeVoid();
+            return MakeFunctionPointer(returnType, params, Bits ? Bits : 64);
         }
 
         if (Kind == TypeKind::Array)
@@ -400,6 +416,19 @@ struct Type
             return (SubType && SubType->IsValid() ? SubType->DisplayName() : std::string("void")) + "*";
         }
 
+        if (Kind == TypeKind::FunctionPointer)
+        {
+            std::string s = "^(";
+            for (std::size_t i = 0; i < ParamTypes.size(); ++i)
+            {
+                if (i) s += ", ";
+                s += ParamTypes[i].DisplayName();
+            }
+            s += ") ";
+            s += (SubType && SubType->IsValid() ? SubType->DisplayName() : std::string("void"));
+            return s;
+        }
+
         return ToString();
     }
 
@@ -422,18 +451,20 @@ struct Type
         }
 
         if (Kind != other.Kind || Bits != other.Bits || Scale != other.Scale) return false;
-        if (Kind == TypeKind::Pointer || Kind == TypeKind::Array ||
-            Kind == TypeKind::FunctionPointer)
-        {
-            if (SubType && other.SubType) return *SubType == *other.SubType;
-            return SubType == other.SubType;
-        }
 
         if (Kind == TypeKind::FunctionPointer)
         {
             if (ParamTypes.size() != other.ParamTypes.size()) return false;
             for (std::size_t i = 0; i < ParamTypes.size(); ++i)
                 if (ParamTypes[i] != other.ParamTypes[i]) return false;
+            if (SubType && other.SubType) return *SubType == *other.SubType;
+            return SubType == other.SubType;
+        }
+
+        if (Kind == TypeKind::Pointer || Kind == TypeKind::Array)
+        {
+            if (SubType && other.SubType) return *SubType == *other.SubType;
+            return SubType == other.SubType;
         }
 
         return true;
@@ -512,7 +543,8 @@ struct Type
             if (ParamTypes.size() != from.ParamTypes.size()) return false;
             for (std::size_t i = 0; i < ParamTypes.size(); ++i)
                 if (ParamTypes[i] != from.ParamTypes[i]) return false;
-            return *SubType == *from.SubType;
+            if (SubType && from.SubType) return *SubType == *from.SubType;
+            return SubType == from.SubType;
         }
 
         if (IsPointer() && from.IsInteger())

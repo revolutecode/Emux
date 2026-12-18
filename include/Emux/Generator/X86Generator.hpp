@@ -129,6 +129,7 @@ private:
                              StackSlots& slots);
     void EmitMemcmp(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitCall(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitCallPtr(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void PushArgument(const PendingArgument& argument, std::ostringstream& out,
                       StackSlots& slots) const;
     void EmitInstruction(std::ostringstream& out, const Exir::Instruction& inst,

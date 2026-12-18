@@ -104,10 +104,10 @@ completa e a suite fica verde (regra 1).
    - Arquivos `.c` em `sources` (compilar com libtcc) e/ou `cimport`
      (interpretar/gerar interface). Mesmo `.c` pode estar em ambos.
    - Suporte a C Blocks (`c "…"` / `c { … }`) será removido.
-   - Exir V3.2: opcode `callptr`,
-     `addr` retorna ponteiros de funções/blocos, sintaxe `^(args)` para
-     function pointers (ex.: ^(int, int) int`), array de function pointers
-     `(^(args) tipo)[N]`.
+   - Exir V3.2: opcode `callptr`, `addr` retorna ponteiros de fun��es.
+     Ponteiros de fun��o com sintaxe `^(args) tipo` est�o implementados:
+     `&fun��o` devolve o endere�o da fun��o; `f(args)` chama indiretamente.
+     Arrays de function pointers `(^(args) tipo)[N]` ainda n�o implementados.
    - Requer: parser C real, tabela de símbolos unificada, interpretador de
      headers C, integração com TccLinker (reuso de TCCState).
    - O `TccRuntimeDir` (libs/tcc/include, libs/tcc/lib) já é distribuído com

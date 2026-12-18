@@ -378,6 +378,24 @@ public:
             }
         }
 
+        // Fallback: sufixo apos '::' (ex: 'Main::f' -> 'f').
+        auto colonPos = name.rfind("::");
+        if (colonPos != std::string::npos)
+        {
+            const std::string base = name.substr(colonPos + 2);
+            if (auto local = localTypes.find(base); local != localTypes.end())
+            {
+                return local->second;
+            }
+            if (globalTypes)
+            {
+                if (auto it = globalTypes->find(base); it != globalTypes->end())
+                {
+                    return it->second;
+                }
+            }
+        }
+
         return std::nullopt;
     }
 
