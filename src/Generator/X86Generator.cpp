@@ -466,18 +466,21 @@ const char* UnsignedSetccFor(Exir::OpCode op)
 // os desconta, por isso serve tambem para a decoracao @N.
 std::uint32_t PushedBytes(const std::vector<std::uint32_t>& sizes, Abi abi)
 {
-    if (abi != Abi::Cdecl)
-    {
-        return static_cast<std::uint32_t>(AbiStackBytes(abi, sizes, Architecture::X86));
-    }
-
+    // Cdecl e SysV: chamador limpa a pilha, entao retornamos o total empilhado.
+    // Stdcall/Fastcall: chamado limpa (ret N), mas o total ainda e necessario
+    // para o name mangling.
     std::uint32_t total = 0;
     for (const std::uint32_t size : sizes)
     {
         total += size;
     }
 
-    return total;
+    if (abi == Abi::Cdecl || abi == Abi::SysV)
+    {
+        return total;
+    }
+
+    return static_cast<std::uint32_t>(AbiStackBytes(abi, sizes, Architecture::X86));
 }
 
 const char* OpName(Exir::OpCode op)
@@ -1873,7 +1876,7 @@ void X86Generator::EmitCall(std::ostringstream& out, const Exir::Instruction& in
 
     out << "    call " << symbol << '\n';
 
-    if (abi == Abi::Cdecl && stackBytes > 0)
+    if ((abi == Abi::Cdecl || abi == Abi::SysV) && stackBytes > 0)
     {
         out << "    add esp, " << stackBytes << '\n';
     }

@@ -157,6 +157,7 @@ struct Emitter
     Section* Bss = nullptr;
     const ModuleNames* Names = nullptr;
     const Exir::Ir* Module = nullptr;
+    Abi currentAbi = Abi::Cdecl;
     std::unordered_map<std::string, Label> Externals;
     const std::unordered_map<std::uint32_t, Label>* BlockLabels = nullptr;
 };
@@ -1094,7 +1095,11 @@ void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    static const x86::Gp argRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    const bool isSysV = e.currentAbi == Abi::SysV;
+    static const x86::Gp sysvArgRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
+    static const x86::Gp win64ArgRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    const x86::Gp* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
+    const int argRegCount = isSysV ? 6 : 4;
 
     if (!inst.Extra || inst.Extra->Text.empty())
     {
@@ -1103,9 +1108,15 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
     const std::vector<Exir::Value>& arguments = inst.Extra->Arguments;
     const std::size_t count = arguments.size();
-    const std::size_t stackCount = count > 4 ? count - 4 : 0;
+    const std::size_t stackCount = count > static_cast<std::size_t>(argRegCount)
+        ? count - static_cast<std::size_t>(argRegCount)
+        : 0;
+
+    // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
+    // No Win64: 32 bytes de shadow space + argumentos na pilha.
+    const std::uint32_t shadowBytes = isSysV ? 0u : 32u;
     const std::uint32_t reserved =
-        (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+        (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
     if (stackCount > 0)
     {
@@ -1123,15 +1134,17 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
                 "asmjit x64: argument wider than 64 bits in a call ('" + type.ToString() + "').");
         }
 
-        if (i < 4)
+        if (i < static_cast<std::size_t>(argRegCount))
         {
             EmitOperand(e, argument, type, argRegs[i], slots);
             continue;
         }
 
+        const std::uint32_t stackOffset = shadowBytes +
+            static_cast<std::uint32_t>(8 * (i - argRegCount));
         EmitOperand(e, argument, type, x86::rax, slots);
         EMUX_ASM(e.Asm->mov(
-            Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(32 + 8 * (i - 4))), 8),
+            Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
             x86::rax));
     }
 
@@ -1157,7 +1170,11 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    static const x86::Gp argRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    const bool isSysV = e.currentAbi == Abi::SysV;
+    static const x86::Gp sysvArgRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
+    static const x86::Gp win64ArgRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    const x86::Gp* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
+    const int argRegCount = isSysV ? 6 : 4;
 
     if (!inst.Extra)
     {
@@ -1166,9 +1183,15 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
     const std::vector<Exir::Value>& arguments = inst.Extra->Arguments;
     const std::size_t count = arguments.size();
-    const std::size_t stackCount = count > 4 ? count - 4 : 0;
+    const std::size_t stackCount = count > static_cast<std::size_t>(argRegCount)
+        ? count - static_cast<std::size_t>(argRegCount)
+        : 0;
+
+    // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
+    // No Win64: 32 bytes de shadow space + argumentos na pilha.
+    const std::uint32_t shadowBytes = isSysV ? 0u : 32u;
     const std::uint32_t reserved =
-        (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+        (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
     if (stackCount > 0)
     {
@@ -1186,19 +1209,22 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
                 "asmjit x64: argument wider than 64 bits in callptr ('" + type.ToString() + "').");
         }
 
-        if (i < 4)
+        if (i < static_cast<std::size_t>(argRegCount))
         {
             EmitOperand(e, argument, type, argRegs[i], slots);
             continue;
         }
 
+        const std::uint32_t stackOffset = shadowBytes +
+            static_cast<std::uint32_t>(8 * (i - argRegCount));
         EmitOperand(e, argument, type, x86::rax, slots);
         EMUX_ASM(e.Asm->mov(
-            Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(32 + 8 * (i - 4))), 8),
+            Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
             x86::rax));
     }
 
-    // Carrega o ponteiro da funcao em r11 e chama indiretamente.
+    // Carrega o ponteiro da funcao em r11 (caller-saved em SysV e Win64) e
+    // chama indiretamente.
     EmitPointer(e, inst.Operands[0], x86::r11, slots);
     EMUX_ASM(e.Asm->call(x86::r11));
 
@@ -1676,18 +1702,24 @@ void EmitFunction(
         static_cast<std::uint32_t>(e.Text->buffer_size());
     functionOffsets.emplace(function.Name, functionOffset);
 
+    e.currentAbi = function.Convention;
+
     // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
-    // empilhados (5+): veja comentario no X64Generator.
+    // empilhados (6+ no SysV, 5+ no Win64).
+    const bool isSysV = function.Convention == Abi::SysV;
+    const int sysvParamRegCount = 6;
+    const int win64ParamRegCount = 4;
+    const int maxParamRegs = isSysV ? sysvParamRegCount : win64ParamRegCount;
     const bool frameless = function.IsNoFrame &&
         !function.HasDynamicAlloca &&
-        function.Parameters.size() <= 4;
+        function.Parameters.size() <= maxParamRegs;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
-    // Tamanho total da frame: locais + shadow space (32) para calls internas.
-    // Em frameless, nao ha push rbp, entao o frameSize deve ser 8 mod 16 para
-    // manter rsp alinhado a 16 (apos call, rsp esta em 8 mod 16).
+    // Tamanho total da frame: locais + shadow space (32) apenas para Win64.
+    // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
+    const std::uint32_t shadowBytes = isSysV ? 0u : 32u;
     const std::uint32_t frameSize =
-        (static_cast<std::uint32_t>(slots.Used) + 32 + 15) & ~15u;
+        (static_cast<std::uint32_t>(slots.Used) + shadowBytes + 15) & ~15u;
     slots.FrameSize = static_cast<int>(frameSize);
     if (frameless && slots.FrameSize % 16 == 0)
     {
@@ -1711,7 +1743,10 @@ void EmitFunction(
         throw std::runtime_error("asmjit x64: parameters without a reserved local slot.");
     }
 
-    static const x86::Gp paramRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    static const x86::Gp sysvParamRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
+    static const x86::Gp win64ParamRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
+    const x86::Gp* paramRegs = isSysV ? sysvParamRegs : win64ParamRegs;
+    const int paramRegCount = isSysV ? sysvParamRegCount : win64ParamRegCount;
     for (std::size_t i = 0; i < function.Parameters.size(); ++i)
     {
         const x86::Mem mem = Sized(
@@ -1720,16 +1755,21 @@ void EmitFunction(
                 : x86::ptr(x86::rbp, slots.GetLocal(function.Locals[i].Id)),
             8);
 
-        if (i < 4)
+        if (i < static_cast<std::size_t>(paramRegCount))
         {
             EMUX_ASM(e.Asm->mov(mem, paramRegs[i]));
             continue;
         }
 
+        // Argumentos empilhados: acima do endereco de retorno (8) e do
+        // push rbp (8, quando nao frameless).
+        const std::uint32_t stackOffset = frameless
+            ? 8 + 8 * (i - paramRegCount)
+            : 16 + 8 * (i - paramRegCount);
         EMUX_ASM(e.Asm->mov(x86::rax,
             Sized(frameless
-                ? x86::ptr(x86::rsp, slots.FrameSize + 40 + 8 * (i - 4))
-                : x86::ptr(x86::rbp, static_cast<std::int32_t>(48 + 8 * (i - 4))), 8)));
+                ? x86::ptr(x86::rsp, slots.FrameSize + stackOffset)
+                : x86::ptr(x86::rbp, static_cast<std::int32_t>(stackOffset)), 8)));
         EMUX_ASM(e.Asm->mov(mem, x86::rax));
     }
 

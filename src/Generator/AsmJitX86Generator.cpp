@@ -1832,7 +1832,7 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
     EmitCallLabel(e, symbol);
 
-    if (abi == Abi::Cdecl && stackBytes > 0)
+    if ((abi == Abi::Cdecl || abi == Abi::SysV) && stackBytes > 0)
     {
         EMUX_ASM(e.Asm->add(x86::esp, stackBytes));
     }

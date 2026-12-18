@@ -542,19 +542,23 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     PreAllocateTemps(slots, function);
 
     // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
-    // empilhados (5+): paramentros 5+ sao lidos acima do endereco de retorno,
-    // o que exige saber o rsp do chamador — nao suportado sem salvar rsp num
-    // registrador. Nesses casos usamos frame pointer.
+    // empilhados (6+ no SysV, 5+ no Win64): paramentros 6+ sao lidos acima do
+    // endereco de retorno, o que exige saber o rsp do chamador - nao suportado
+    // sem salvar rsp num registrador. Nesses casos usamos frame pointer.
+    const bool isSysV = function.Convention == Abi::SysV;
+    const int sysvParamRegCount = 6;
+    const int win64ParamRegCount = 4;
+    const int maxParamRegs = isSysV ? sysvParamRegCount : win64ParamRegCount;
     const bool frameless = function.IsNoFrame &&
         !function.HasDynamicAlloca &&
-        function.Parameters.size() <= 4;
+        function.Parameters.size() <= maxParamRegs;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
-    // Tamanho total da frame: locais + shadow space (32) para calls internas.
-    // Em frameless, nao ha push rbp, então o frameSize deve ser 8 mod 16 para
-    // manter rsp alinhado a 16 (apos call, rsp esta em 8 mod 16).
+    // Tamanho total da frame: locais + shadow space (32) apenas para Win64.
+    // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
+    const std::uint32_t shadowBytes = isSysV ? 0u : 32u;
     const std::uint32_t frameSize =
-        (static_cast<std::uint32_t>(slots.Used) + 32 + 15) & ~15u;
+        (static_cast<std::uint32_t>(slots.Used) + shadowBytes + 15) & ~15u;
     m_FrameSize = static_cast<int>(frameSize);
     if (frameless && m_FrameSize % 16 == 0)
     {
@@ -596,20 +600,30 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
         throw std::runtime_error("Backend x64: parametros sem slot local reservado.");
     }
 
-    // Os parametros partilham o espaco dos locais: os primeiros quatro chegam
-    // em rcx, rdx, r8 e r9; os restantes ja estao acima do retorno.
-    static const char* const paramRegs[4] = { "rcx", "rdx", "r8", "r9" };
+    // Os parametros partilham o espaco dos locais. Em SysV os primeiros seis
+    // inteiros vao em rdi, rsi, rdx, rcx, r8, r9; no Win64 os primeiros quatro
+    // vao em rcx, rdx, r8, r9. Os restantes ja estao acima do retorno.
+    static const char* const sysvParamRegs[6] = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
+    static const char* const win64ParamRegs[4] = { "rcx", "rdx", "r8", "r9" };
+    const char* const* paramRegs = isSysV ? sysvParamRegs : win64ParamRegs;
+    const int paramRegCount = isSysV ? sysvParamRegCount : win64ParamRegCount;
     for (std::size_t i = 0; i < function.Parameters.size(); ++i)
     {
         const std::string mem = MemAt(slots.GetLocal(function.Locals[i].Id), m_FrameSize, slots.Mode);
 
-        if (i < 4)
+        if (i < static_cast<std::size_t>(paramRegCount))
         {
             text << "    mov qword " << mem << ", " << paramRegs[i] << "\n";
             continue;
         }
 
-        text << "    mov rax, " << (frameless ? "[rsp + " : "[rbp + ") << (frameless ? 40 : 48) + 8 * (i - 4) << (frameless ? "]" : "]") << "\n";
+        // Argumentos empilhados: acima do endereco de retorno (8) e do
+        // push rbp (8, quando nao frameless).
+        const std::uint32_t stackOffset = frameless
+            ? 8 + 8 * (i - paramRegCount)
+            : 16 + 8 * (i - paramRegCount);
+        const std::string baseReg = frameless ? "rsp" : "rbp";
+        text << "    mov rax, [" << baseReg << " + " << stackOffset << "]\n";
         text << "    mov qword " << mem << ", rax\n";
     }
 
@@ -838,7 +852,11 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::Call:
         {
-            static const char* const argRegs[4] = { "rcx", "rdx", "r8", "r9" };
+            const bool isSysV = inst.Extra && inst.Extra->CallConv == Abi::SysV;
+            static const char* const sysvArgRegs[6] = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
+            static const char* const win64ArgRegs[4] = { "rcx", "rdx", "r8", "r9" };
+            const char* const* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
+            const int argRegCount = isSysV ? 6 : 4;
 
             if (!inst.Extra || inst.Extra->Text.empty())
             {
@@ -851,11 +869,15 @@ void X64Generator::EmitInstruction(
             const std::vector<Exir::Value>& coerced = inst.Extra->Arguments;
 
             const std::size_t count = coerced.size();
-            const std::size_t stackCount = count > 4 ? count - 4 : 0;
+            const std::size_t stackCount = count > static_cast<std::size_t>(argRegCount)
+                ? count - static_cast<std::size_t>(argRegCount)
+                : 0;
 
-            // 32 bytes de shadow space mais um qword por argumento extra,
-            // sempre com a pilha alinhada a 16 no 'call'.
-            const std::uint32_t reserved = (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+            // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
+            // No Win64: 32 bytes de shadow space + argumentos na pilha.
+            const std::uint32_t shadowBytes = isSysV ? 0u : 32u;
+            const std::uint32_t reserved =
+                (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
             if (stackCount > 0)
             {
@@ -875,18 +897,18 @@ void X64Generator::EmitInstruction(
                     );
                 }
 
-                if (i < 4)
+                if (i < static_cast<std::size_t>(argRegCount))
                 {
                     EmitOperand(out, argument, type, argRegs[i], slots);
                     continue;
                 }
 
+                // Argumentos na pilha: em SysV começam em [rsp]; em Win64
+                // depois do shadow space (32 bytes). rsp ja foi baixado acima.
+                const std::uint32_t stackOffset = shadowBytes +
+                    static_cast<std::uint32_t>(8 * (i - argRegCount));
                 EmitOperand(out, argument, type, "rax", slots);
-                // Depois de 'sub rsp, reserved', o shadow space fica em
-                // [rsp, rsp + 32) e o 5.o argumento (e seguintes) a partir de
-                // [rsp + 32]. Nao se soma m_FrameSize: rsp ja foi baixado pelo
-                // 'sub' acima e os argumentos sao relativos ao novo rsp.
-                out << "    mov qword [rsp + " << (32 + 8 * (i - 4)) << "], rax\n";
+                out << "    mov qword [rsp + " << stackOffset << "], rax\n";
             }
 
             out << "    call " << inst.Extra->Text << "\n";
@@ -914,7 +936,11 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::CallPtr:
         {
-            static const char* const argRegs[4] = { "rcx", "rdx", "r8", "r9" };
+            const bool isSysV = inst.Extra && inst.Extra->CallConv == Abi::SysV;
+            static const char* const sysvArgRegs[6] = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
+            static const char* const win64ArgRegs[4] = { "rcx", "rdx", "r8", "r9" };
+            const char* const* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
+            const int argRegCount = isSysV ? 6 : 4;
 
             if (!inst.Extra)
             {
@@ -924,9 +950,15 @@ void X64Generator::EmitInstruction(
             const std::vector<Exir::Value>& coerced = inst.Extra->Arguments;
 
             const std::size_t count = coerced.size();
-            const std::size_t stackCount = count > 4 ? count - 4 : 0;
+            const std::size_t stackCount = count > static_cast<std::size_t>(argRegCount)
+                ? count - static_cast<std::size_t>(argRegCount)
+                : 0;
 
-            const std::uint32_t reserved = (32 + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
+            // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
+            // No Win64: 32 bytes de shadow space + argumentos na pilha.
+            const std::uint32_t shadowBytes = isSysV ? 0u : 32u;
+            const std::uint32_t reserved =
+                (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
             if (stackCount > 0)
             {
@@ -946,18 +978,21 @@ void X64Generator::EmitInstruction(
                     );
                 }
 
-                if (i < 4)
+                if (i < static_cast<std::size_t>(argRegCount))
                 {
                     EmitOperand(out, argument, type, argRegs[i], slots);
                     continue;
                 }
 
+                const std::uint32_t stackOffset = shadowBytes +
+                    static_cast<std::uint32_t>(8 * (i - argRegCount));
                 EmitOperand(out, argument, type, "rax", slots);
-                out << "    mov qword [rsp + " << (32 + 8 * (i - 4)) << "], rax\n";
+                out << "    mov qword [rsp + " << stackOffset << "], rax\n";
             }
 
             // Carrega o ponteiro da funcao num registo caller-saved livre e
-            // chama indiretamente.
+            // chama indiretamente. r10 e r11 sao caller-saved tanto em SysV
+            // quanto em Win64.
             EmitPointer(out, inst.Operands[0], "r11", slots);
             out << "    call r11\n";
 

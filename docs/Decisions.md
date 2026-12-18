@@ -2361,3 +2361,39 @@ Limitações:
 - Arrays de function pointers `(^(args) tipo)[N]` não implementados.
 
 Suite: 114/114 verde.
+
+=== 2026-12-XX: convencao de chamada SysV (x86_64) ===
+
+Pedido: suporte a ponteiros de funcao e ABI SysV para chamada de funcoes
+x86_64 fora do modelo Win32/MS-x64 (ideia 8 de Ideias.txt, agora removida).
+
+Contexto: o Emux ja emitia objetos ELF64 e executaveis ELF64 x86_64
+(`--target elf` com o linker proprio). Faltava a camada de plataforma/ABI para
+que o codigo gerado e o runtime corressem fora do Windows.
+
+Decisao:
+- Adicionado `Abi::SysV` ao enum `Abi` (include/Emux/Core/Abi.hpp).
+- `AbiFromString("sysv")` retorna `Abi::SysV`; `AbiName(Abi::SysV)` = "sysv".
+- `AbiStackBytes` x86_64 SysV = 0 (chamador limpa a pilha); x86 SysV = 0.
+- `PushedBytes` para SysV/Cdecl: chamador limpa, retorna o total empilhado.
+- `InstructionExtra.CallConv` eh preenchido no Lowering com
+  `signature->CallingConvention` (convenio do callee, nao do caller).
+- Codegen usa `inst.Extra->CallConv` (callee convention) em vez de
+  `m_CurrentFunction->Convention` (caller convention).
+
+SysV x86_64:
+- 6 registos de argumento: rdi, rsi, rdx, rcx, r8, r9.
+- Sem shadow space (ao contrario dos 32 bytes do Win64).
+- Chamador limpa a pilha (`add rsp` depois da chamada).
+- Alinhamento de 16 bytes na pilha antes da `call`.
+- Valor de retorno em rax.
+
+Codegens afetados: X64Generator, AsmJitX64Generator (EmitFunction,
+EmitCall, EmitCallPtr), X86Generator, AsmJitX86Generator (EmitCall,
+EmitCallPtr - caller cleanup com `add esp`).
+
+Teste: `tests/cases/exec_abi_sysv.ex` chama `sysv_add(3, 4)` (2 args via
+rdi/rsi) e `sysv_mul(2, 3, 4, 5, 6, 7)` (6 args via rdi..r9), validando
+passagem de argumentos e valor de retorno.
+
+Suite: 116/116 verde (NASM x64).

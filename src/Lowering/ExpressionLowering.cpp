@@ -1463,6 +1463,7 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
     inst.Extra = std::make_unique<Exir::InstructionExtra>();
     inst.Extra->Text = callee;
     inst.Extra->Arguments = std::move(args);
+    inst.Extra->CallConv = signature ? signature->CallingConvention : Abi::Cdecl;
 
     // O simbolo final (ja resolvido para o import, quando aplicavel) e o que
     // o linker ve. No fim do modulo, os que nao pertencem a este ficheiro

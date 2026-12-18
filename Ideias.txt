@@ -68,16 +68,6 @@ completa e a suite fica verde (regra 1).
      de elemento de bloco, prólogo frameless e templates de função) foram
      implementadas e documentadas em docs/Decisions.md e docs/SyntaxAndFlow.md.
 
-8. ABI SysV e runtime portável [criada: 2026-11-15 | estado: pendente]
-   A emissão de objetos ELF64 e de um executável ELF64 x86_64 já existe
-   (`--target elf` com o linker próprio, fase 5 da ideia 9). Falta a camada de
-   plataforma/ABI para o código gerado e o runtime correrem fora do modelo
-   Win32/MS-x64:
-   - Convenção de chamada SysV (x86_64 primeiro).
-   - Runtime C sem pressupostos MS-x64.
-   Sem isto, a posição de linguagem para desenvolvimento de sistemas fica
-   limitada a Windows.
-
 11. libtcc para compilação de C embutida (stb_image, etc.) [criada: 2026-12-14 | estado: pendente]
    - O `libtcc` (já linkado no emux via `emux::tinycc`) permanece disponível.
    - Objetivo: permitir que o emux compile/interpretar C em tempo de compilação

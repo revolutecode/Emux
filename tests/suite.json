@@ -777,6 +777,14 @@
       "targets": [
         "pe"
       ]
+    },
+    {
+      "name": "exec_abi_sysv",
+      "path": "cases/exec_abi_sysv.ex",
+      "exit": 0,
+      "targets": [
+        "pe"
+      ]
     }
   ]
 }
