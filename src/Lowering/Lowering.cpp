@@ -572,7 +572,7 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
             {
                 const auto& literal = static_cast<const LiteralNode&>(*init);
                 bytes = static_cast<std::uint32_t>(
-                    std::min<std::size_t>(capacity, literal.Value.Text.size() + 1));
+                    std::min<std::size_t>(capacity, literal.Value.Text.size()));
             }
             else if (init->EvaluatedType.IsBuffer())
             {
@@ -1164,7 +1164,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
             }
 
             bytes = static_cast<std::uint32_t>(
-                std::min<std::size_t>(capacity, literal.Value.Text.size() + 1));
+                std::min<std::size_t>(capacity, literal.Value.Text.size()));
         }
         else if (valueNode.EvaluatedType.IsBuffer() || valueNode.EvaluatedType.IsArray())
         {

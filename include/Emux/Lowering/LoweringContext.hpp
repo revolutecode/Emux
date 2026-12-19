@@ -200,13 +200,14 @@ public:
         g.Id = globalCounter++;
         g.Name = "__emux_str" + std::to_string(stringLabels.size());
         g.Ty = Exir::Type::MakeUnsigned(8);
-        g.ByteSize = static_cast<std::uint32_t>(text.size() + 1);
+        g.ByteSize = static_cast<std::uint32_t>(text.size());
         g.IsConst = true;
         for (const char c : text)
         {
             g.InitialData.push_back(static_cast<std::uint8_t>(c));
         }
-        g.InitialData.push_back(0);
+        // Sem NUL terminator: literais de string sao bN com exatamente N bytes.
+        // Quem precisa de C string termina em NUL explicitamente.
 
         const std::uint32_t id = g.Id;
         stringLabels.emplace(text, id);

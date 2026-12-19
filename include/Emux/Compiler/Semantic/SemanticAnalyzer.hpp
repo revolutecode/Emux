@@ -266,7 +266,8 @@ private:
         const std::string& mangledName,
         const std::unordered_map<std::string, Type>& substitutions,
         const std::unordered_map<char, Type>& widths,
-        FunctionSignature& outSignature
+        FunctionSignature& outSignature,
+        const std::unordered_map<std::string, Type>& paramTypeOverrides = {}
     );
 
     // Poe o clone no AST do modulo, na mesma seccao da funcao generica.
@@ -390,6 +391,11 @@ private:
     // Nomes escopados dos 'local' declarados no corpo em analise; saem do
     // ambito quando AnalyzeFunctionBody termina, como os parametros.
     std::vector<std::string> m_BodyLocals;
+
+    // Tipos concretos por nome de parametro durante a declaracao de uma
+    // instancia: permite que cada parametro b(auto) infira o seu proprio
+    // tamanho de buffer, independentemente dos restantes.
+    std::unordered_map<std::string, Type> m_ParamTypeOverrides;
 
     // Soma dos bytes dos 'local' declarados no corpo em analise; comparada com
     // kMaxFrameBytes para diagnosticar frames grandes demais em comptime.

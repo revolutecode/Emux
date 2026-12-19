@@ -642,7 +642,7 @@ void SemanticAnalyzer::AnalyzeEnum(
                 }
 
                 const auto& literal = static_cast<const LiteralNode&>(*element.Value);
-                const std::size_t required = literal.Value.Text.size() + 1;
+                const std::size_t required = literal.Value.Text.size();
                 const std::uint32_t capacity = elementType.GetByteSize();
 
                 if (required > capacity)
@@ -1380,7 +1380,7 @@ void SemanticAnalyzer::ValidateInitializer(
             static_cast<const LiteralNode&>(*init).Value.Type == TokenType::String)
         {
             const auto& literal = static_cast<const LiteralNode&>(*init);
-            const std::size_t required = literal.Value.Text.size() + 1;
+            const std::size_t required = literal.Value.Text.size();
 
             if (required > capacity)
             {
@@ -1712,8 +1712,9 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
     {
     }
 
-    // O tipo do buffer mantem-se na expressao: o decaimento para T* acontece
-    // no local de uso, onde o tamanho da regiao e o tipo alvo sao conhecidos.
+    // O tipo do buffer mantem-se na expressao; qualquer conversao para
+    // ponteiro e decidida no local de uso, onde o tamanho da regiao e o tipo
+    // alvo sao conhecidos.
     variable.EvaluatedType = it->second;
     return variable.EvaluatedType;
 }
@@ -1815,8 +1816,9 @@ void SemanticAnalyzer::DeclareFunction(
     }
     else
     {
-        // Structs e arrays por valor mantem o tipo do frontend (nao decaem);
-        // os buffers crus continuam a decair para o endereco do primeiro byte.
+        // Structs e arrays por valor mantem o tipo do frontend (nao decaem).
+        // Buffers (bN) tambem nao decaem mais para u8*: viajam como regioes
+        // com o seu proprio tipo. Quem precisa do endereco usa '&' explicitamente.
         const bool aggregateRet = IsStructType(*rtype) ||
             rtype->Representation().IsArray();
         funcRetType = aggregateRet ? *rtype : DecayBufferOrArray(*rtype, m_PointerBits);
@@ -1914,18 +1916,29 @@ void SemanticAnalyzer::DeclareFunction(
         std::string ptypeScope = typeScope.empty()
             ? (ScopePrefixOf(name).empty() ? m_CurrentScopePrefix : ScopePrefixOf(name))
             : typeScope;
-        auto ptype = m_TypeAnalyzer.ResolveType(param.Type.Text,
-            ptypeScope,
-            {},
-            [this, &name, ptypeScope](std::string_view exprText) -> std::optional<Type>
-            {
-                const std::string scope = ptypeScope;
-                NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, scope);
-                if (!expr) return std::nullopt;
-                const Type t = AnalyzeExpression(*expr);
-                if (!t.IsValid()) return std::nullopt;
-                return t;
-            });
+        std::optional<Type> ptype;
+        if (auto ov = m_ParamTypeOverrides.find(pname);
+            ov != m_ParamTypeOverrides.end())
+        {
+            // Parametro b(auto) instanciado: usa diretamente o tipo concreto
+            // inferido para este parametro (cada um infere independentemente).
+            ptype = ov->second;
+        }
+        else
+        {
+            ptype = m_TypeAnalyzer.ResolveType(param.Type.Text,
+                ptypeScope,
+                {},
+                [this, &name, ptypeScope](std::string_view exprText) -> std::optional<Type>
+                {
+                    const std::string scope = ptypeScope;
+                    NodePtr expr = Parser::ParseStandaloneExpression(exprText, m_Diagnostics, scope);
+                    if (!expr) return std::nullopt;
+                    const Type t = AnalyzeExpression(*expr);
+                    if (!t.IsValid()) return std::nullopt;
+                    return t;
+                });
+        }
         Type parameterType = Type::MakeInvalid();
 
         if(!ptype.has_value() || !ptype->IsValid())
@@ -1939,10 +1952,13 @@ void SemanticAnalyzer::DeclareFunction(
         else
         {
             // Structs e arrays por valor mantem o tipo do frontend (nao
-            // decaem); os buffers crus continuam a decair para ponteiro.
+            // decaem). Buffers crus (bN, incluindo b(auto) instanciado) nao
+            // decaem mais para ponteiro, para que bytesof/bitsof sobre o
+            // parametro devolvam o tamanho final.
             const bool aggregateParam = IsStructType(*ptype) ||
                 ptype->Representation().IsArray();
-            parameterType = aggregateParam ? *ptype : DecayBufferOrArray(*ptype, m_PointerBits);
+            parameterType = aggregateParam ? *ptype :
+                (ptype->IsBuffer() ? *ptype : DecayBufferOrArray(*ptype, m_PointerBits));
 
             if (aggregateParam)
             {
@@ -2226,6 +2242,85 @@ static std::string MangledTemplateName(
     return mangled;
 }
 
+// Parametros cujo tipo e exatamente b(auto): cada um infere o tipo concreto do
+// seu proprio argumento. Devolve um mapa nome-do-parametro -> tipo concreto.
+static std::unordered_map<std::string, Type> InferBufferParamTypeOverrides(
+    const FunctionNode& generic,
+    const std::vector<Type>& concreteTypes
+)
+{
+    std::unordered_map<std::string, Type> overrides;
+    const std::size_t count =
+        std::min(generic.Parameters.size(), concreteTypes.size());
+
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const TypeExpression pattern = TypeExpressionParser::Parse(
+            generic.Parameters[i].Type.Text);
+
+        if (pattern.Kind != TypeExpressionKind::AnyWidth || pattern.Text.empty())
+        {
+            continue;
+        }
+
+        if (std::tolower(static_cast<unsigned char>(pattern.Text[0])) != 'b')
+        {
+            continue;
+        }
+
+        if (!concreteTypes[i].IsBuffer())
+        {
+            continue;
+        }
+
+        overrides.emplace(generic.Parameters[i].Name.Text, concreteTypes[i]);
+    }
+
+    return overrides;
+}
+
+// Ordem canonica dos tipos usados no simbolo da instancia: classes numericas
+// por ordem fixa e, por fim, cada parametro b(auto) na ordem dos parametros.
+static std::vector<Type> BuildImplicitMangleTypes(
+    const FunctionNode& generic,
+    const std::unordered_map<char, Type>& widths,
+    const std::unordered_map<std::string, Type>& paramOverrides
+)
+{
+    std::vector<Type> types;
+
+    for (char classChar : { 'i', 'u', 'f', 'q' })
+    {
+        auto it = widths.find(classChar);
+        if (it != widths.end())
+        {
+            types.push_back(it->second);
+        }
+    }
+
+    bool addedBuffer = false;
+    for (const FunctionParameter& parameter : generic.Parameters)
+    {
+        auto it = paramOverrides.find(parameter.Name.Text);
+        if (it != paramOverrides.end())
+        {
+            types.push_back(it->second);
+            addedBuffer = true;
+        }
+    }
+
+    if (!addedBuffer)
+    {
+        auto it = widths.find('b');
+        if (it != widths.end())
+        {
+            types.push_back(it->second);
+        }
+    }
+
+    return types;
+}
+
 bool SemanticAnalyzer::InstantiateTemplate(
     FunctionCallNode& callNode
 )
@@ -2427,15 +2522,10 @@ bool SemanticAnalyzer::InstantiateImplicitTemplate(
 
     // Nome canonico: classes por ordem fixa, para que chamadas equivalentes em
     // modulos diferentes produzam o mesmo simbolo.
-    std::vector<Type> mangleTypes;
-    for (char classChar : { 'i', 'u', 'f', 'q', 'b' })
-    {
-        auto it = widths.find(classChar);
-        if (it != widths.end())
-        {
-            mangleTypes.push_back(it->second);
-        }
-    }
+    const auto paramOverrides =
+        InferBufferParamTypeOverrides(generic, argumentTypes);
+    const std::vector<Type> mangleTypes =
+        BuildImplicitMangleTypes(generic, widths, paramOverrides);
 
     const std::string mangledName = MangledTemplateName(baseName, mangleTypes);
 
@@ -2460,7 +2550,8 @@ bool SemanticAnalyzer::InstantiateImplicitTemplate(
     }
 
     FunctionSignature signature;
-    owner->InstantiateTemplateFunction(info, mangledName, {}, widths, signature);
+    owner->InstantiateTemplateFunction(
+        info, mangledName, {}, widths, signature, paramOverrides);
 
     if (!signature.ReturnType.IsValid())
     {
@@ -2477,7 +2568,8 @@ void SemanticAnalyzer::InstantiateTemplateFunction(
     const std::string& mangledName,
     const std::unordered_map<std::string, Type>& substitutions,
     const std::unordered_map<char, Type>& widths,
-    FunctionSignature& outSignature
+    FunctionSignature& outSignature,
+    const std::unordered_map<std::string, Type>& paramTypeOverrides
 )
 {
     auto existing = m_Semantic.Functions.find(mangledName);
@@ -2506,9 +2598,12 @@ void SemanticAnalyzer::InstantiateTemplateFunction(
     // substituicoes ativos.
     auto savedParamTypes = m_TypeAnalyzer.TemplateTypeParams();
     auto savedWidths = m_TypeAnalyzer.ImplicitWidthParams();
+    auto savedOverrides = m_ParamTypeOverrides;
     m_TypeAnalyzer.TemplateTypeParams() = substitutions;
     m_TypeAnalyzer.ImplicitWidthParams() = widths;
+    m_ParamTypeOverrides = paramTypeOverrides;
     DeclareFunction(*clone);
+    m_ParamTypeOverrides = savedOverrides;
     m_TypeAnalyzer.TemplateTypeParams() = savedParamTypes;
     m_TypeAnalyzer.ImplicitWidthParams() = savedWidths;
 
@@ -2640,15 +2735,10 @@ bool SemanticAnalyzer::InstantiateImplicitTemplateFromExpected(
     }
 
     // Nome canonico: classes por ordem fixa.
-    std::vector<Type> mangleTypes;
-    for (char classChar : { 'i', 'u', 'f', 'q', 'b' })
-    {
-        auto it = widths.find(classChar);
-        if (it != widths.end())
-        {
-            mangleTypes.push_back(it->second);
-        }
-    }
+    const auto paramOverrides =
+        InferBufferParamTypeOverrides(generic, expected->ParamTypes);
+    const std::vector<Type> mangleTypes =
+        BuildImplicitMangleTypes(generic, widths, paramOverrides);
 
     const std::string mangledName = MangledTemplateName(baseName, mangleTypes);
 
@@ -2673,7 +2763,8 @@ bool SemanticAnalyzer::InstantiateImplicitTemplateFromExpected(
     }
 
     FunctionSignature signature;
-    owner->InstantiateTemplateFunction(info, mangledName, {}, widths, signature);
+    owner->InstantiateTemplateFunction(
+        info, mangledName, {}, widths, signature, paramOverrides);
 
     if (!signature.ReturnType.IsValid())
     {
@@ -3508,7 +3599,7 @@ void SemanticAnalyzer::AnalyzeAssignment(
 
             if (literal.Value.Type == TokenType::String)
             {
-                const std::size_t required = literal.Value.Text.size() + 1;
+                const std::size_t required = literal.Value.Text.size();
 
                 if (required > capacity)
                 {
@@ -3921,22 +4012,19 @@ Type SemanticAnalyzer::AnalyzeUnary(
 
         case UnaryOperation::Deref:
         {
-            // *bloco b e o primeiro byte da view (equivale a b[0] ou
-            // *(b + K) para o primeiro byte de `b + K`).
+            // Buffers sao donos da memoria e nao ponteiros: nao ha decay nem
+            // desreferenciacao implicita. Le-se/escreve-se com b[i]; para
+            // tratar a regiao como memoria crua usa-se um ponteiro explicito
+            // obtido com &b ou static_cast.
             if (operandType.IsBuffer())
             {
-                if (operandType.GetByteSize() == 0)
-                {
-                    m_Diagnostics.Add(
-                        DiagnosticLevel::Error,
-                        node.GetLocation(),
-                        "Cannot read through an empty buffer view; the slice has no bytes left."
-                    );
-                    node.EvaluatedType = Type::MakeInvalid();
-                    return node.EvaluatedType;
-                }
-
-                node.EvaluatedType = Type::MakeUnsigned(8);
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Cannot dereference buffer '" + operandType.DisplayName() +
+                    "'; buffers own memory and are not pointers. Use buffer[0] or an explicit pointer."
+                );
+                node.EvaluatedType = Type::MakeInvalid();
                 return node.EvaluatedType;
             }
 
@@ -4959,10 +5047,9 @@ Type SemanticAnalyzer::AnalyzeExpression(
 
             if (lit.Value.Type == TokenType::String)
             {
-                lit.EvaluatedType = Type::MakePointer(
-                    Type::MakeUnsigned(8),
-                    m_PointerBits
-                );
+                // Literais de string sao buffers bN (sem NUL terminator).
+                lit.EvaluatedType = Type::MakeBuffer(
+                    static_cast<std::uint32_t>(lit.Value.Text.size() * 8));
                 return lit.EvaluatedType;
             }
 

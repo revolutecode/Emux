@@ -1621,9 +1621,11 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             // sao materializados pelo caminho comum de constante no inicio de
             // GetValue: nao ha memoria a ler.
 
-            // Um bloco e a propria regiao de armazenamento: em contexto de
-            // valor decai para o endereco do primeiro byte, tal como um array.
-            // Ler o bloco como se fosse um valor escalar leria lixo.
+            // Um bloco/buffer e uma regiao de memoria: para indexacao/GEP o
+            // lowering precisa do endereco do primeiro byte como u8*. Isto e
+            // interno a memoria; o tipo do frontend continua bN e a copia
+            // entre variaveis/parametros e feita pela regiao. Quem precisa do
+            // endereco no fonte usa '&' explicitamente.
             if (varCall.EvaluatedType.IsBuffer())
             {
                 return ExprResult{ DecayBuffer(varCall, ctx), false };
@@ -1635,8 +1637,9 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                 const std::uint32_t slotId = *slotOpt;
                 const Type ty = ctx.FindLocalType(name).IsValid() ? ctx.FindLocalType(name) : varCall.EvaluatedType;
 
-                // Regioes (buffer/array) decai para o endereco: nao ha load.
-                if (ty.IsBuffer() || ty.IsArray())
+                // Arrays continuam a decair para o endereco do primeiro byte
+                // (sao valores agregados; os buffers ja foram tratados acima).
+                if (ty.IsArray())
                 {
                     const std::uint32_t addrId = ctx.NewTempId();
                     Exir::Instruction addrInst;

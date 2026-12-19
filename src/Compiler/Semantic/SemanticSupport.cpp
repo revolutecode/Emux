@@ -342,7 +342,8 @@ Type WidthClassType(char classChar, const Type& concrete)
 }
 
 // Combina duas inferencias da mesma classe (ex.: dois parametros i(auto)).
-// Numeros crescem para a maior largura; blocos so combinam se forem iguais.
+// Numeros crescem para a maior largura; blocos (b) sao inferidos
+// independentemente por parametro.
 bool MergeInferredWidth(Type& existing, const Type& incoming)
 {
     if (existing == incoming)
@@ -379,7 +380,9 @@ bool MergeInferredWidth(Type& existing, const Type& incoming)
 
     if (left.IsBuffer() && right.IsBuffer())
     {
-        return left.GetByteSize() == right.GetByteSize();
+        // Buffers de tamanhos diferentes sao tipos diferentes; cada parametro
+        // b(auto) infere independentemente do seu argumento. Nao unificamos.
+        return true;
     }
 
     return false;
@@ -496,14 +499,10 @@ bool AllSignatureWidthsBound(const FunctionNode& function,
 
 
 
-// Um bloco b e uma regiao estatica dona; usado como valor decai para o
-// endereco do primeiro byte, tal como um array em C++.
+// Sem decaimento automatico: blocos (bN) e arrays viajam como regioes de
+// memoria com o seu proprio tipo. Quem precisa do endereco usa '&' explicitamente.
 Type DecayBufferOrArray(const Type& type, std::uint32_t pointerBits)
 {
-    if (type.IsBuffer() || type.IsArray())
-    {
-        return Type::MakePointer(Type::MakeUnsigned(8), pointerBits);
-    }
     return type;
 }
 

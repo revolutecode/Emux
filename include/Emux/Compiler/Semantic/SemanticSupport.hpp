@@ -104,8 +104,8 @@ bool AllSignatureWidthsBound(
     const std::unordered_map<char, Type>& widths
 );
 
-// Um bloco b ou array usado como valor decai para ponteiro para o primeiro
-// byte, tal como em C.
+// Mantido como ponto unico de consulta, mas sem decaimento automatico:
+// buffers e arrays mantem o proprio tipo ate o local de uso.
 Type DecayBufferOrArray(const Type& type, std::uint32_t pointerBits);
 
 // Atributos de ABI ([[stdcall]]/[[fastcall]]/[[cdecl]]) e a sua contagem.

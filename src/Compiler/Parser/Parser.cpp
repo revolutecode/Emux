@@ -2280,7 +2280,7 @@ std::unique_ptr<Node> Parser::ParsePrimary()
             Synchronize();
             return nullptr;
         }
-        return expr;
+        return ParsePostfix(std::move(expr));
     }
 
     // 1b. Literal agregado anonimo '{ a, b, ... }' para inicializar/atribuir

@@ -37,22 +37,28 @@ inline bool IsArrayValue(const Type& type)
     return type.Representation().IsArray();
 }
 
-// Agregado por valor: struct ou array. Os buffers crus continuam a decair para
-// ponteiro (decisao registada em Decisions.md).
+// Agregado por valor: struct, array ou buffer. Os buffers sao donos da
+// memoria e viajam por copia (ponteiro oculto), nunca por referencia.
 inline bool IsAggregateValue(const Type& type)
 {
-    return IsStructValue(type) || IsArrayValue(type);
+    return IsStructValue(type) || IsArrayValue(type) || type.IsBuffer();
 }
 
 // Agregados que nao cabem na palavra nativa viajam por ponteiro oculto:
 // o chamador passa uma copia propria (byval) e o retorno usa o ponteiro do
 // chamador (sret). Structs ate a palavra mantem o carrier inteiro; arrays usam
 // sempre o caminho por ponteiro para nao dependerem do carrier.
+// Buffers crus usam sempre o caminho por ponteiro oculto (copia byval/sret).
 inline bool AggregateUsesPointer(const Type& type, std::uint32_t pointerBits)
 {
     if (!IsAggregateValue(type))
     {
         return false;
+    }
+
+    if (type.IsBuffer())
+    {
+        return true;
     }
 
     if (IsArrayValue(type))
