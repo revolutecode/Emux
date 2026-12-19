@@ -617,14 +617,14 @@ bool Parser::IsGroupAttrStart() const
 
 bool Parser::IsLiteral() const
 {
-    return Check(TokenType::Number) || Check(TokenType::String);
+    return Check(TokenType::Number) || Check(TokenType::String) || Check(TokenType::Char);
 }
 
 bool Parser::IsLiteral(
     const Token& token
 ) const
 {
-    return (token.Type == TokenType::Number) || (token.Type == TokenType::String);
+    return (token.Type == TokenType::Number) || (token.Type == TokenType::String) || (token.Type == TokenType::Char);
 }
 
 bool Parser::IsBinary() const
@@ -1192,7 +1192,7 @@ bool Parser::ParseDeclaration(
                 DiagnosticLevel::Error,
                 Current().Location,
                 "Initializer of '" + name->get().Text +
-                "' must be a literal number or string."
+                "' must be a literal number, string or character."
             );
             Synchronize();
         }
@@ -3273,7 +3273,7 @@ void Parser::ParseLiteral(Node& node)
         Advance();
     }
 
-    if (!Check(TokenType::Number) && !Check(TokenType::String))
+    if (!Check(TokenType::Number) && !Check(TokenType::String) && !Check(TokenType::Char))
     {
         return;
     }
@@ -3356,6 +3356,10 @@ void Parser::ParseLiteral(Node& node)
         // Um literal de string e um ponteiro para bytes estaticos, terminado
         // por NUL. O bloco 'data' e emitido pelo IRBuilder.
         type.Text = "u8*";
+    } else if (Check(TokenType::Char))
+    {
+        // Um literal de caractere (ex: 'A') e um u8.
+        type.Text = "u8";
     }
 
     Advance();

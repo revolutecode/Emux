@@ -36,6 +36,7 @@ private:
     Token ScanIdentifierOrKeyword();
     Token ScanNumber();
     Token ScanString();
+    Token ScanChar();
 
     void SkipLineComment();
     void SkipBlockComment();

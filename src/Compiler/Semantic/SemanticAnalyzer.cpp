@@ -1570,13 +1570,14 @@ void SemanticAnalyzer::ValidateInitializer(
     }
 
     if (init->GetType() != NodeType::Literal ||
-        static_cast<const LiteralNode&>(*init).Value.Type != TokenType::Number)
+        (static_cast<const LiteralNode&>(*init).Value.Type != TokenType::Number &&
+         static_cast<const LiteralNode&>(*init).Value.Type != TokenType::Char))
     {
         m_Diagnostics.Add(
             DiagnosticLevel::Error,
             init->GetLocation(),
             noun + name + "' of type '" + type.DisplayName() +
-            "' must be initialized with a numeric literal."
+            "' must be initialized with a numeric or character literal."
         );
         return;
     }
@@ -5059,6 +5060,14 @@ Type SemanticAnalyzer::AnalyzeExpression(
         case NodeType::Literal:
         {
             LiteralNode& lit = static_cast<LiteralNode&>(node);
+
+            if (lit.Value.Type == TokenType::Char)
+            {
+                // Literais de caractere (ex: 'A') sao u8.
+                lit.EvaluatedType = Type::MakeUnsigned(8);
+                lit.FoldedValue = BigInt(static_cast<std::int64_t>(static_cast<unsigned char>(lit.Value.Text[0])));
+                return lit.EvaluatedType;
+            }
 
             if (lit.Value.Type == TokenType::String)
             {

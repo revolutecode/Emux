@@ -42,6 +42,7 @@ enum class TokenType
     // Literais
     Number, // 0
     String, // ""
+    Char,   // ''
 
     // Símbolos
     Hash, // # (prefixo de diretiva do preprocessador)

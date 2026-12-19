@@ -122,6 +122,11 @@ Token Lexer::ScanToken()
         return ScanToken();
     }
 
+    if(Current() == '\'')
+    {
+        return ScanChar();
+    }
+
     if(Current() == '"')
     {
         return ScanString();
@@ -914,6 +919,68 @@ Token Lexer::ScanString()
     {
         TokenType::String,
         text,
+        location
+    };
+}
+
+Token Lexer::ScanChar()
+{
+    SourceLocation location
+    {
+        .File = m_Source.GetName(),
+        .Line = m_Line,
+        .Column = m_Column,
+        .Offset = m_Position
+    };
+
+    Advance(); // consome o aspas simples de abertura
+
+    char value = '\0';
+
+    if (Current() == '\\')
+    {
+        Advance();
+        const char escaped = Current();
+        switch (escaped)
+        {
+            case '0': value = '\0'; Advance(); break;
+            case 'n': value = '\n'; Advance(); break;
+            case 'r': value = '\r'; Advance(); break;
+            case 't': value = '\t'; Advance(); break;
+            case '\\': value = '\\'; Advance(); break;
+            case '\'': value = '\''; Advance(); break;
+            default:
+                value = escaped;
+                Advance();
+                break;
+        }
+    }
+    else
+    {
+        value = Current();
+        Advance();
+    }
+
+    if (Current() == '\'')
+    {
+        Advance(); // consome o aspas simples de fechamento
+    }
+    else
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticCode::E0002_UnterminatedString,
+            DiagnosticLevel::Error,
+            location,
+            "Unterminated character literal."
+        );
+    }
+
+    location.Length = m_Position - location.Offset;
+
+    return
+    {
+        TokenType::Char,
+        std::string(1, value),
         location
     };
 }

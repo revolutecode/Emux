@@ -14,6 +14,11 @@
       ]
     },
     {
+      "name": "exec_char",
+      "path": "cases/exec_char.ex",
+      "exit": 65
+    },
+    {
       "name": "exec_block",
       "path": "cases/exec_block.ex",
       "exit": 31,
@@ -558,7 +563,7 @@
       ],
       "messages": [
         "Imported function 'Sleep' must not have a body.",
-        "Initializer of 'g' must be a literal number or string.",
+        "Initializer of 'g' must be a literal number, string or character.",
         "'global' is only allowed at section scope. Use 'local' for variables inside a function.",
         "'global' is only allowed at section scope. Use 'local' for variables inside a function.",
         "'exir' blocks are not implemented yet; raw Exir emission is not available.",

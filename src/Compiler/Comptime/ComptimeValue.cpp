@@ -221,6 +221,11 @@ std::optional<BigInt> LiteralBigValueOf(const Node& node)
 
     const auto& literal = static_cast<const LiteralNode&>(node);
 
+    if (literal.Value.Type == TokenType::Char)
+    {
+        return BigInt(static_cast<std::int64_t>(static_cast<unsigned char>(literal.Value.Text[0])));
+    }
+
     if (literal.Value.Type != TokenType::Number)
     {
         return std::nullopt;
