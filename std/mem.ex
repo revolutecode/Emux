@@ -1,5 +1,6 @@
 // STD - Gestao de Memoria para Emux
 // Fornece alocacao dinamica no heap do processo e manipulacao de blocos de memoria.
+// Funcoes que escrevem recebem u8* (ponteiro); funcoes que leem podem receber b(auto).
 
 #ifndef EMUX_STD_MEM
 #define EMUX_STD_MEM
@@ -24,8 +25,7 @@ global free(ptr : u8*) bool {
 }
 
 // Copia 'count' bytes da origem para o destino.
-// O caminho rapido usa palavras de 8 bytes (x86/x64 toleram acessos nao
-// alinhados); o resto e copiado byte a byte.
+// Ambos recebem ponteiros porque sao modificados/lidos como memoria crua.
 global copy(dst : u8*, src : u8*, count : usize) void {
     local i : usize = 0
     local words : usize = count / 8
@@ -52,7 +52,7 @@ global mem_copy(dst : u8*, src : u8*, count : usize) void {
 }
 
 // Preenche 'count' bytes do destino com o valor 'val'.
-// O byte e replicado por toda a palavra de 8 bytes para o caminho rapido.
+// dst e um ponteiro porque e modificado.
 global set(dst : u8*, val : u8, count : usize) void {
     local i : usize = 0
     local words : usize = count / 8
@@ -80,12 +80,13 @@ global mem_set(dst : u8*, val : u8, count : usize) void {
 }
 
 // Compara dois blocos de memoria; retorna 1 se forem identicos, 0 caso contrario
-global equal(a : u8*, b : u8*, count : usize) bool {
+// Ambos recebem b(auto) porque apenas leem.
+global equal(a : b(auto), b : b(auto), count : usize) bool {
     local words : usize = count / 8
 
     if (words > 0) {
-        local wa : u64* = reinterpret_cast<u64*>(a)
-        local wb : u64* = reinterpret_cast<u64*>(b)
+        local wa : u64* = reinterpret_cast<u64*>(static_cast<u8*>(&a))
+        local wb : u64* = reinterpret_cast<u64*>(static_cast<u8*>(&b))
         local w : usize = 0
         while (w < words) {
             if (wa[w] != wb[w]) {
@@ -105,7 +106,7 @@ global equal(a : u8*, b : u8*, count : usize) bool {
     return 1
 }
 
-global mem_equal(a : u8*, b : u8*, count : usize) bool {
+global mem_equal(a : b(auto), b : b(auto), count : usize) bool {
     return equal(a, b, count)
 }
 

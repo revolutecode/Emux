@@ -65,9 +65,9 @@ global file_write(handle : FILE, buffer : LPCVOID, length : DWORD) i32 {
     return windows::WriteFile(handle, buffer, length, &bytes_written, 0)
 }
 
-// Escreve uma string terminada em NUL.
-global write_text(handle : FILE, text : u8*) i32 {
-    return windows::WriteFile(handle, text, windows::lstrlenA(text), 0, 0)
+// Escreve uma string (buffer) no ficheiro.
+global write_text(handle : FILE, text : b(auto)) i32 {
+    return windows::WriteFile(handle, static_cast<u8*>(&text), static_cast<u32>(bytesof(text)), 0, 0)
 }
 
 global close(handle : FILE) i32 {

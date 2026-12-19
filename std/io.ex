@@ -11,27 +11,27 @@
 
 import windows
 
-[[const]] global Newline : B3 = "\r\n"
+[[const]] global Newline : B2 = "\r\n"
 
-// Escreve uma string terminada em NUL no stdout.
-global print(text : u8*) i32 {
-    return windows::console_out(text, windows::lstrlenA(text))
+// Escreve uma string (buffer) no stdout. Usa bytesof para o tamanho.
+global print(text : b(auto)) i32 {
+    return windows::console_out(reinterpret_cast<u8*>(&text), static_cast<u32>(bytesof(text)))
 }
 
 // Escreve a string e termina a linha.
-global println(text : u8*) i32 {
-    windows::console_out(text, windows::lstrlenA(text))
-    return windows::console_out(Newline, 2)
+global println(text : b(auto)) i32 {
+    print(text)
+    return print(Newline)
 }
 
-// Escreve uma string terminada em NUL no stderr.
-global eprint(text : u8*) i32 {
-    return windows::console_err(text, windows::lstrlenA(text))
+// Escreve uma string (buffer) no stderr.
+global eprint(text : b(auto)) i32 {
+    return windows::console_err(reinterpret_cast<u8*>(&text), static_cast<u32>(bytesof(text)))
 }
 
-global eprintln(text : u8*) i32 {
-    windows::console_err(text, windows::lstrlenA(text))
-    return windows::console_err(Newline, 2)
+global eprintln(text : b(auto)) i32 {
+    eprint(text)
+    return eprint(Newline)
 }
 
 // Bytes crus, sem contar com o NUL.
@@ -87,7 +87,7 @@ global print_int(val : i64) void {
 // Escreve um inteiro decimal no stdout e salta de linha
 global println_int(val : i64) void {
     print_int(val)
-    windows::console_out(Newline, 2)
+    print(Newline)
 }
 
 // Escreve um inteiro em formato hexadecimal (ex: 0x2A)
@@ -121,7 +121,7 @@ global print_hex(val : u64) void {
 // Escreve um hexadecimal e salta de linha
 global println_hex(val : u64) void {
     print_hex(val)
-    windows::console_out(Newline, 2)
+    print(Newline)
 }
 
 #endif
