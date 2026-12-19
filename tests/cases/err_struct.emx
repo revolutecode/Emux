@@ -109,7 +109,7 @@ global Start() i32 {
 }
 
 // case: struct_replacement_cycle_error
-// struct_replacement_cycle_error.ex
+// struct_replacement_cycle_error.emx
 // Replacement (ideia 2): ciclo de heranca deve ser rejeitado como erro de
 // compilacao. 'A : B' e 'B : A' cria um ciclo. O compilador deteta o ciclo
 // com a mesma logica de m_ComputingStructs ja usada para campos aninhados.

@@ -2,7 +2,7 @@
     "project": {
         "name": "math_lib",
         "type": "static",
-        "sources": ["math.ex"]
+        "sources": ["math.emx"]
     },
     "build": {
         "arch": "64",

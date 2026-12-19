@@ -86,7 +86,7 @@ Cache: a definicao dos usings (nome canonico, alvo e restricao) passou a fazer p
 
 Parser: o lookahead que detetava chamadas e atribuicoes usava apenas "o quarto token e '(' ou '='", o que transformava `a + b + (c)` em `a(...)`. Agora exige a forma real `nome(` ou `Escopo::nome(`. Isto era um bug pre-existente exposto pelos novos testes.
 
-Testes: std_types (usize/isize/bool em x64 e x86), using_types (restrito/unrestrict), using_unrestrict_param, using_restrict_error (Offset -> Counter), bool_literal_error (2 -> bool), casts (static_cast/reinterpret_cast com uptr), address_of_param (&parametro) e o projecto multifile usings (alias definido em types.ex e usado em main.ex).
+Testes: std_types (usize/isize/bool em x64 e x86), using_types (restrito/unrestrict), using_unrestrict_param, using_restrict_error (Offset -> Counter), bool_literal_error (2 -> bool), casts (static_cast/reinterpret_cast com uptr), address_of_param (&parametro) e o projecto multifile usings (alias definido em types.emx e usado em main.emx).
 
 Strings: um literal de string e um u8* para bytes NUL-terminados, emitido como bloco `data` na Exir e como `db` na seccao .data do objecto. O parser tipa o literal como u8* e o IRBuilder faz a coleta/interning antes das funcoes (literais iguais partilham o bloco). O rotulo usa o prefixo __emux_strN. Decisao: rotulos de dados sao privados do modulo, porque exporta-los como global colidia na ligacao quando dois modulos tinham literais com o mesmo indice; o gerador continua a reconhece-los como simbolos definidos para resolver `addr` sem os tratar como extern. Escapes: \0 \n \r \t \\ \" e \xNN (exatamente dois digitos). Testes: string_literal (65), string_param (\x2A), string_shared (interning e rotulo nao-global), multifile strings (dois modulos com literais), string_literal_x86 e invalid_escape_error.
 
@@ -138,7 +138,7 @@ Semantica: literais numericos passam a definir FoldedValue (BigInt exato) e Eval
 
 Bug encontrado ao testar a STL: GetStdHandle(-11) gerava 245, nao -11. O literal 11 tem tipo minimo u8; o menos unario mantinha a largura u8 e -11 era dobrado como 245, pelo que o kernel32 recebia 0xF5. Correcao: para operandos constantes, o resultado de '-' usa o tipo minimo do valor negado (i8 para -11); para operandos sem valor conhecido e sem sinal, promove-se para um tipo com sinal de largura dupla (u8->i16, u16->i32, u32->i64; u64 mantem-se). Isto segue a promocao de inteiros de C sem alargar todas as operacoes binarias, que continuam a respeitar a largura do tipo comum.
 
-STL: reestruturada em stl/windows.ex (kernel32 + wrappers), stl/io.ex ([io]) e stl/file.ex ([file]), com stl/std.ex como umbrella. Cada ficheiro tem guard @ifndef/@define, porque o preprocessador mantem defines locais por modulo e a inclusao repetida duplicaria declaracoes. HANDLE/LPVOID/LPCVOID/POINTER sao usize para nao assumir 64 bits. Os imports kernel32 levam [[stdcall]] para que o alvo x86 decore os simbolos corretamente (_GetStdHandle@4, _WriteFile@20, _lstrlenA@4, ...); em x64 os atributos sao aceites e nao alteram a ABI. io::Newline e B3 (dois bytes + NUL), nao B2, porque o inicializador de bloco inclui o terminador. file::FILE e um using nominal sobre usize; as constantes de acesso/criacao/seek sao [[const]]. O tamanho usa o DWORD baixo de GetFileSize (limite 4 GiB documentado); nao ha ainda leitura/escrita assincrona nem paths wide.
+STL: reestruturada em stl/windows.emx (kernel32 + wrappers), stl/io.emx ([io]) e stl/file.emx ([file]), com stl/std.emx como umbrella. Cada ficheiro tem guard @ifndef/@define, porque o preprocessador mantem defines locais por modulo e a inclusao repetida duplicaria declaracoes. HANDLE/LPVOID/LPCVOID/POINTER sao usize para nao assumir 64 bits. Os imports kernel32 levam [[stdcall]] para que o alvo x86 decore os simbolos corretamente (_GetStdHandle@4, _WriteFile@20, _lstrlenA@4, ...); em x64 os atributos sao aceites e nao alteram a ABI. io::Newline e B3 (dois bytes + NUL), nao B2, porque o inicializador de bloco inclui o terminador. file::FILE e um using nominal sobre usize; as constantes de acesso/criacao/seek sao [[const]]. O tamanho usa o DWORD baixo de GetFileSize (limite 4 GiB documentado); nao ha ainda leitura/escrita assincrona nem paths wide.
 
 Testes: bigint_div (10), bigint_shift (64), bigint_negshift (17, shift aritmetico), bigint_bitwise (255), bigint_cast (35, truncagem de & 0xFF), bigint_u64max (127, 0xFFFFFFFFFFFFFFFF >> 57), bigint_fits (63, expressao >64 normalizada para i64), bigint_arg_error e bigint_assign_error (diagnosticos de materializacao), projeto multifile stl_io (69: cria/escreve/fecha/abre/GetFileSize/le e confirma o primeiro byte) e stl_x86 (assembly win32 com simbolos stdcall decorados). O smoke completo passou com 102 casos, 0 falhas, em debug e warn sem avisos. object_format mantem-se 4 e a versao 0.3.0, porque nao houve alteracao da gramatica da Exir.
 
@@ -204,7 +204,7 @@ project.json: project.include passou a ser opcional. A STL e um caminho implicit
 
 Diagnostico: um @include em falta passa a listar todos os caminhos procurados, nao so o ultimo candidato.
 
-Testes: os projetos multifile stl e stl_io deixaram de declarar include e dependem unicamente da STL junto ao executavel; o smoke verifica que <dir do exe>/stl/std.ex existe.
+Testes: os projetos multifile stl e stl_io deixaram de declarar include e dependem unicamente da STL junto ao executavel; o smoke verifica que <dir do exe>/stl/std.emx existe.
 
 Regra do projeto: registar sempre as decisoes aqui e um resumo no README.md.
 
@@ -313,7 +313,7 @@ Limite deliberado: globais e funcoes nao usadas NAO sao podados por modulo — o
 
 Plumbing: IRContext ganhou um bool optimize; IRBuilder::Build(...) tem novo parametro bool optimize (default false), e Application.cpp passa optimizationLevel != Exir::OptimizationLevel::O0. Nao houve bump de object_format nem de versao: a composicao da chave de cache nao mudou (opt:<n> ja la estava desde a fase anterior) e o caminho -O0 continua byte a byte identico.
 
-Testes: novo caso opt_unused_import.ex (dois [[import]] — Sleep usado, GetTickCount nao) com helper run_opt_import no smoke.sh: -O0 retem ambos os imports, -O1/-O2 podam GetTickCount e preservam Sleep, exit 42 em todos. O dce_dead_load.ex continua valido (agora o load morto nem e emitido em -O1, em vez de ser removido pelo texto; O0=2 loads, O1=1, exit 5). Smoke completo: 223 verificacoes e 0 falhas.
+Testes: novo caso opt_unused_import.emx (dois [[import]] — Sleep usado, GetTickCount nao) com helper run_opt_import no smoke.sh: -O0 retem ambos os imports, -O1/-O2 podam GetTickCount e preservam Sleep, exit 42 em todos. O dce_dead_load.emx continua valido (agora o load morto nem e emitido em -O1, em vez de ser removido pelo texto; O0=2 loads, O1=1, exit 5). Smoke completo: 223 verificacoes e 0 falhas.
 
 Proximo passo (mantem-se): fluxo de controlo — comparacoes (== != < > <= >=) + Label/Jump/BranchIf/BranchIfNot na Exir e nos geradores, depois if/else/while/for.
 
@@ -336,7 +336,7 @@ Desenho por camada (7 camadas tocadas):
 
 Versao/object_format: o caminho -O0 e o codigo gerado para programas sem comparacoes ficam byte a byte identicos, MAS a gramatica da Exir ganhou opcodes novos (eq/ne/lt/gt/le/ge). O bump de object_format e tomado no commit de fecho do fluxo de controlo (A+B+C em conjunto, ja que nenhuma fase e commitada isoladamente), porque um .emo/.exir com comparacoes ou saltos nao e legivel por um parser anterior. Compiler mantem-se 0.5.0 (sem pedido de release). Ver nota final na entrada da Fase C.
 
-Testes: comparison_int.ex (soma de 8 comparacoes com literais positivos -> 6, cobre os seis operadores e dois resultados falsos) e comparison_signed.ex (a=-1, b=1 em i32; a<b -> 1, a>b -> 0, soma 1; apanha signedness trocada, porque em unsigned -1 seria enorme). Ambos ligados ao smoke.sh junto dos casos de expressao. Smoke completo: 225 verificacoes e 0 falhas.
+Testes: comparison_int.emx (soma de 8 comparacoes com literais positivos -> 6, cobre os seis operadores e dois resultados falsos) e comparison_signed.emx (a=-1, b=1 em i32; a<b -> 1, a>b -> 0, soma 1; apanha signedness trocada, porque em unsigned -1 seria enorme). Ambos ligados ao smoke.sh junto dos casos de expressao. Smoke completo: 225 verificacoes e 0 falhas.
 
 Proximo passo: Fase B — instrucoes Label/Jump/BranchIf/BranchIfNot na Exir e nos geradores (com cmp+jcc), prerequisito para a Fase C (if/else/while/for no Parser/Semantic/IRBuilder).
 
@@ -344,7 +344,7 @@ Regra do projeto: registar sempre as decisoes aqui e um resumo no README.md.
 
 === 2026-11-04: fluxo de controlo, Fase B — instrucoes de salto na Exir + geradores ===
 
-Infra interna de controlo de fluxo, pre-requisito das instrucoes de alto nivel. Nada de novo fica acessivel ao utilizador por esta entrada (so a Fase C produz saltos a partir de .ex); por isso NAO ha seccao nova no README ate if/while existirem.
+Infra interna de controlo de fluxo, pre-requisito das instrucoes de alto nivel. Nada de novo fica acessivel ao utilizador por esta entrada (so a Fase C produz saltos a partir de .emx); por isso NAO ha seccao nova no README ate if/while existirem.
 
 Formato de texto da Exir (gerado pelo IRBuilder na Fase C, lido pelo ExirParser, emitido pelos geradores):
 - "label <nome>"            -> define um alvo (A = nome)
@@ -359,7 +359,7 @@ DCE (Exir::Optimize) e seguro por construcao: so elimina linhas que sejam DEFINI
 
 Geradores X64/X86 (switch de EmitFunction): Label -> "<nome>:"; Jump -> "jmp <nome>"; BranchIf/BranchIfNot -> LoadValue do condicional, "test reg, reg", "jne"/"je <alvo>". No X64 o reg e rax/eax conforme Ty.Bits>32; no X86 e sempre eax (saltos sobre valores de 32 bits; condicionais largos >32 ficam fora do ambito da Fase C). Casos adicionados explicitamente para o switch continuar exhaustivo (sem default).
 
-So linhas novas no corpo func/end; os caminhos existentes (-O0 e todos os .ex atuais) nunca emitem estas instrucoes, logo o output e byte a byte identico. O bump de object_format e tomado no commit de fecho do fluxo de controlo (ver nota final da Fase C).
+So linhas novas no corpo func/end; os caminhos existentes (-O0 e todos os .emx atuais) nunca emitem estas instrucoes, logo o output e byte a byte identico. O bump de object_format e tomado no commit de fecho do fluxo de controlo (ver nota final da Fase C).
 
 Estado apos Fase B: build verde e smoke 225/0 sem regressoes (a infra nova esta dormente ate a Fase C a exercer). Proximo passo: Fase C — nodes If/While/For no AST, parsing no Parser (blocos aninhados), analise no SemanticAnalyzer e lowering para label/jump/branch no IRBuilder.
 
@@ -381,11 +381,11 @@ IRBuilder lowering (BuildIf/BuildWhile/BuildFor/BuildStatements; dispatch em Bui
 - for:                init; Ltop: (<c>; branchnot <t> <c>, Lend)?; body; step; jump Ltop; Lend:
 O tipo <t> do branch vem de cond.Ty.ToString() (u8 para comparacoes; tipo inteiro do operando para `while (x)`), para o gerador dimensionar o test. Rotulos via IRContext::NewLabel() (prefixo .Lctl_), contador resetado em ResetFunction. BuildStatements espelha o loop de BuildFunction: Return->BuildReturn senao BuildExpression.
 
-Poda de imports em -O1+: CollectFunctionCalls foi alargado para recursar nos membros Condition/ThenBody/ElseBody/Init/Step/Body. Sem isto, uma chamada dentro de um bloco de controlo seria invisivel e o respetivo import (ex: Sleep) seria podado indevidamente em -O1. Teste opt_import_in_loop.ex (chamada num while) + helper run_opt_import_in_loop no smoke provam o contrario: Sleep preservado, GetTickCount podado.
+Poda de imports em -O1+: CollectFunctionCalls foi alargado para recursar nos membros Condition/ThenBody/ElseBody/Init/Step/Body. Sem isto, uma chamada dentro de um bloco de controlo seria invisivel e o respetivo import (ex: Sleep) seria podado indevidamente em -O1. Teste opt_import_in_loop.emx (chamada num while) + helper run_opt_import_in_loop no smoke provam o contrario: Sleep preservado, GetTickCount podado.
 
 Testes: if_else (a>3 -> 10), if_elseif (else-if chain, n=15 -> 2), while_loop (soma 1..5 -> 15), for_loop (soma pares 0..9 -> 20). Todos verde em -O0 e, via run_opt_case, em -O2.
 
-As instrucoes de salto sao linhas novas no corpo, que em -O0 e para os .ex existentes continuam byte a byte identicas.
+As instrucoes de salto sao linhas novas no corpo, que em -O0 e para os .emx existentes continuam byte a byte identicas.
 
 BUMP DE OBJECT_FORMAT (decisao final do fluxo de controlo): object_format 8 -> 9. VERSIONING 4 define o contrato da Exir como gatilho, e a gramatica da Exir mudou de facto com este trabalho: ganhou os opcodes de comparacao (eq/ne/lt/gt/le/ge, Fase A) e os kinds de instrucao label/jump/branch/branchnot (Fases B+C). Um .emo/.exir gravado por esta build com comparacoes ou saltos NAO e interpretavel por um parser anterior, e como o compilador se mantem 0.5.0 (sem bump de versao pedido) o object_format e o unico mecanismo para invalidar a cache. O campo vive em version.json (SSOT); cmake/Version.cmake le-o e configure_file gera cmake/Version.hpp.in -> kObjectFormatVersion no build; tools/version.py bump object fez o incremento. Requer rebuild para regenerar o Version.hpp (o emux.exe e o --version ainda diziam 8). Compiler mantem-se 0.5.0; sem tag, sem push.
 
@@ -421,30 +421,30 @@ DECISAO DE NOMES (fechada com o utilizador): atributo na VARIAVEL que vive na st
 - CONFLITO com os temps do compilador: NewTemp emite %t0,%t1,... por funcao (counter resetado em ResetFunction), logo um %tN escrito pelo utilizador COLIDE. RESOLUCAO NECESSARIA: namespace separado para temporarios do utilizador (proposta: %uN = "user") OU desligar a geracao automatica de temps dentro de uma funcao [[control]]. Decidir ao implementar. Nota: StackSlots e Offsets usam a chave nome-stripped, entao "u5" colide com um parametro chamado "u5"; recomenda-se tambem namespace os slots de parametro (ex. $p+nome) antes de expor temps crus.
 - Base ja existente: o ExirParser aceita %qualquercoisa como Dst (402-423, nao valida o prefixo 't') e o inline IR (NodeType::IR) passa texto verbatim (IRBuilder.cpp:1120-1132). Falta: gate por atributo, check SSA, e aceitar %tN/%uN como OPERANDO em primary_expr (nao so como Dst).
 
-ORDENS DE IMPLEMENTACAO (fatias independentes, cada uma com testes .ex + smoke + docs):
+ORDENS DE IMPLEMENTACAO (fatias independentes, cada uma com testes .emx + smoke + docs):
 1. Buffer: nao-decaimento + `&b`->`bN*` (ponteiro de buffer) + `b + n` sub-view + `static_cast<T>(b+n)` bounds-checked via `addr <tipo> <base>, <off>` + `load <container>` (novo object_format).
 2. Frame/local: keyword `local` + `[[frame]]` + declaracoes no corpo + slots de stack + directive `local` na Exir.
 3. [[control]]: gate por atributo + SSA + temps nome-spaced (%uN) + aceitar temporario como operando.
 Consolidar os bumps de object_format entre fatias (todas mudam a gramatica da Exir: addr tipado, directive local, temporarios de utilizador). Regra do projeto: registar decisoes aqui e resumir no README quando cada funcionalidade existir.
 
-Estado de implementacao (2026-11-04): fatia &b concluida. O analisador devolvia o proprio Buffer para `&b` (leak em SemanticAnalyzer AnalyzeUnary AddressOf, ~2390); passou a devolver `u8*`, coerente com o codegen que ja emitia `addr`+ponteiro u8 (IRExpressionBuilder:334). Consequencia do novo modelo: os LIMITES passam a viver so na view (`b + n`), nao no ponteiro cru de `&`. buffer_cast_size_error.ex continua a dar erro, mas agora pela restricao de cast de ponteiro (u8*->u32*), nao pelo check de tamanho — aceitavel porque `&b` e por definiçao um endereco sem tamanho. Build verde, smoke 234/0. `b + n` e o `static_cast` bounds-checked ficam na proxima fatia (1b), porque a view so e observavel com o `addr` tipado.
+Estado de implementacao (2026-11-04): fatia &b concluida. O analisador devolvia o proprio Buffer para `&b` (leak em SemanticAnalyzer AnalyzeUnary AddressOf, ~2390); passou a devolver `u8*`, coerente com o codegen que ja emitia `addr`+ponteiro u8 (IRExpressionBuilder:334). Consequencia do novo modelo: os LIMITES passam a viver so na view (`b + n`), nao no ponteiro cru de `&`. buffer_cast_size_error.emx continua a dar erro, mas agora pela restricao de cast de ponteiro (u8*->u32*), nao pelo check de tamanho — aceitavel porque `&b` e por definiçao um endereco sem tamanho. Build verde, smoke 234/0. `b + n` e o `static_cast` bounds-checked ficam na proxima fatia (1b), porque a view so e observavel com o `addr` tipado.
 
-Actualizacao (2026-11-04, slice concluido): `b + K` (fatia/view) implementado e testado; o exemplo do utilizador `io::println(text + 1)` passa a funcionar (imprime "ello, World"). DECISAO: o slice NAO precisa do `addr <tipo> <base>, <offset>` sugerido na spec §2.4 — reutiliza os opcodes existentes. O analisador marca o resultado como Buffer com Bits reduzidos (bounds estaticos) e o IR baixa `b + K` como `addr <simbolo>` (decaimento ja existente em GetValue, IRExpressionBuilder:729) + `add u<ptr> <addr>, K` (K em BYTES, sem escalar), devolvendo u8*. Logo SEM bump de object_format. Offset de runtime (nao-constante) da erro explicito, porque o tamanho restante tem de ser estatico. Slices encadeiam-se porque os ramos (analisador e IR) olham para EvaluatedType.IsBuffer() da view. Casos: buffer_slice.ex (return *(text+7)=87), buffer_slice_chain.ex (*(text+3+4)=87), buffer_slice_oob_error.ex (erro "Buffer slice is out of bounds"); ligados ao smoke (run_case + run_opt_case -O2 + expect_compile_error). Smoke 238/0.
-Fica POR FAZER em 1b: `static_cast<T>(b + K)` de leitura com bounds pelo container FISICO de load. Hoje o cast de um Buffer para numerico nao e aceite pelo analisador, logo nao existe leitura nao verificada (sem buraco de som). Quando implementar: ramo em AnalyzeCast (source Buffer, target numerico) + lowering que emita `load <container> <addr>` em vez de cast. Ficheiros tocados: SemanticAnalyzer AnalyzeBinary Add, IRExpressionBuilder BuildBinary, tests/cases/buffer_slice*.ex, smoke.sh, README.md (bullet de slices).
+Actualizacao (2026-11-04, slice concluido): `b + K` (fatia/view) implementado e testado; o exemplo do utilizador `io::println(text + 1)` passa a funcionar (imprime "ello, World"). DECISAO: o slice NAO precisa do `addr <tipo> <base>, <offset>` sugerido na spec §2.4 — reutiliza os opcodes existentes. O analisador marca o resultado como Buffer com Bits reduzidos (bounds estaticos) e o IR baixa `b + K` como `addr <simbolo>` (decaimento ja existente em GetValue, IRExpressionBuilder:729) + `add u<ptr> <addr>, K` (K em BYTES, sem escalar), devolvendo u8*. Logo SEM bump de object_format. Offset de runtime (nao-constante) da erro explicito, porque o tamanho restante tem de ser estatico. Slices encadeiam-se porque os ramos (analisador e IR) olham para EvaluatedType.IsBuffer() da view. Casos: buffer_slice.emx (return *(text+7)=87), buffer_slice_chain.emx (*(text+3+4)=87), buffer_slice_oob_error.emx (erro "Buffer slice is out of bounds"); ligados ao smoke (run_case + run_opt_case -O2 + expect_compile_error). Smoke 238/0.
+Fica POR FAZER em 1b: `static_cast<T>(b + K)` de leitura com bounds pelo container FISICO de load. Hoje o cast de um Buffer para numerico nao e aceite pelo analisador, logo nao existe leitura nao verificada (sem buraco de som). Quando implementar: ramo em AnalyzeCast (source Buffer, target numerico) + lowering que emita `load <container> <addr>` em vez de cast. Ficheiros tocados: SemanticAnalyzer AnalyzeBinary Add, IRExpressionBuilder BuildBinary, tests/cases/buffer_slice*.emx, smoke.sh, README.md (bullet de slices).
 
 Actualizacao (2026-11-04, 1c concluida — leitura bounds-checked): `static_cast<T>(b)` e `static_cast<T>(b + K)` passam a ser leitura de bytes com limite estatico. Analisador: novo ramo em AnalyzeCast (target numerico, source Buffer) exige `source.GetByteSize() >= target.Representation().GetByteSize()`; o source de uma view `b + K` ja e o Buffer com os bits REDUZIDOS, logo o bounds-check da view aplica-se automaticamente. IR: no caso Cast de GetValue, quando o operando e Buffer e o alvo numerico emite `load <tipo-alvo> <address>` (o address vem do decaimento/slice ja existente) em vez de `cast`. Reutiliza o opcode `load` existente (o mesmo do `*p`, IRExpressionBuilder:379) => nao houve bump de object_format por esta fatia.
 CORRECCAO A SPEC §5 (verificada no codigo, nao assumida): a largura FISICA de um load e `Representation().GetByteSize()` em todos os casos — X64Generator::LoadFromMemory (283-356) usa `mov reg, dword/qword` para larguras standard (8/16/32/64 bits) e `EmitExactLoad(bytes)` byte-a-byte para as restantes (i5, u24, q40). `q32.16` e Type::MakeFixed(32, 16) (TypeParser.cpp:176-182), ou seja Bits=32 = LARGURA TOTAL DO CONTAINER (4 bytes), NAO 32 bits inteiros + 16 fraccionarios; a nota da spec sobre "container i64 de 8 bytes" estava errada e o guard usa GetByteSize() sem surpresas. Testado com `static_cast<q16.8>(text + 1)` sobre "ABCD" => 67 (a parte inteira de 'B','C' lidos LE), provando que o load de fixed funciona.
-Casos novos: buffer_cast_read.ex (static_cast<u32>(word)%256=65, prova little-endian de 4 bytes), buffer_cast_slice_read.ex (static_cast<u16>(word+2)>>8=68) e buffer_cast_read_oob_error.ex (erro "reads 4 bytes, but the buffer has only 2 bytes remaining"). Ligados ao smoke com run_case + run_opt_case -O2 + expect_compile_error.
+Casos novos: buffer_cast_read.emx (static_cast<u32>(word)%256=65, prova little-endian de 4 bytes), buffer_cast_slice_read.emx (static_cast<u16>(word+2)>>8=68) e buffer_cast_read_oob_error.emx (erro "reads 4 bytes, but the buffer has only 2 bytes remaining"). Ligados ao smoke com run_case + run_opt_case -O2 + expect_compile_error.
 Escrita larga (`static_cast<T>(b + K) = v`) continua POR FAZER — so a leitura existe.
 
 Actualizacao (2026-11-04, assignment estruturado): o lado que recebe passou a ser uma EXPRESSAO DE ENDERECO, nao apenas um nome. Parser: em ParseExpression(Node&) — depois de falharem as quatro formas fechadas (incremento, indice, nome, *nome) — o nucleo de precedencia desenrola o LHS e, se o token seguinte for `=` ou composto, ParseExpressionAssignment classifica o no: Unary(Deref) => IsDereference com Target = operando arbitrario; Index => IsIndexed com Target = o IndexNode; VariableCall => forma por nome (preserva a semantica de copia de bloco). Qualquer outro no da "The left-hand side of an assignment must be a variable, an index or a dereference expression."
 Consequencia: `*(text + 3) = 90`, `*(text + 1) += 1` e `Primeiro(p)[0] = 65` funcionam sem tocar nos geradores — o `store <tipo> <endereco>, <valor>` ja aceita um operando de endereco arbitrario (lowering do indice faz-lo desde sempre).
 Som de seguranca: (1) a deteccao de bloco [[const]] no alvo passou a percorrer RECURSIVAMENTE o caminho do endereco (`&`/`*`/Add/Sub/Index), por isso `*(text + 1) = 90` num bloco const da erro; nao desce em FunctionCall nem Cast porque a constness de um bloco nao se transmite a um ponteiro independente. (2) Uma view com zero bytes restantes (`text + 8` num B8) ja nao e desreferenciavel — erro explicito de leitura e de escrita — porque o slice permite o offset == capacidade (um ponto-fim util para decair em ponteiro).
-Casos novos: buffer_slice_write.ex (90), buffer_slice_compound.ex (132), buffer_empty_view_error.ex (erro "empty buffer view").
+Casos novos: buffer_slice_write.emx (90), buffer_slice_compound.emx (132), buffer_empty_view_error.emx (erro "empty buffer view").
 
 Actualizacao (2026-11-04, inicializador sem [[const]] => .data): `var text : B13 = "Hello, World"` compila sem atributo e a regiao e mutavel. Decisao: o inicializador de declaracao deixa de ser exclusivo de [[const]]; a constness passa a ser so imutabilidade + seccao. Fluxo por camada: Parser (remove o erro "has an initializer but is not declared [[const]]"), SemanticAnalyzer (ValidateConstInitializer passou a ValidateInitializer, chamado sempre; mensagens adaptadas com/sem "Const"; [[const]] sem inicializador mantem a regra antiga, mutavel sem inicializador continua .bss; tipo nao-escalar/nao-bloco com inicializador da "cannot take an initializer"), IRBuilder::BuildVariable (emite `global <nome> : <tipo> init b0,b1,...` quando ha inicializador mutavel; `const` mantem-se para [[const]] inclusive sem inicializador, para nao perder o bloco de zeros em .rdata), ExirParser (a directiva `global` aceita `const` OU `init`; Global ja tinha Init + IsConst, logo nenhum campo novo), NasmGeneratorBase (terceiro bucket: mutavel-inicializado vai para `section .data` + `db`; const/.rdata e bss/.bss inalterados).
 BUMP: object_format 9 -> 10 (gramatica da Exir mudou: `global ... init`). version.json e SSOT, `tools/version.py bump object` + `cmake .` para regerar Version.hpp.
-Casos novos: buffer_data_init.ex (65 — copia do bloco inicializado e depois sobrescreve), global_init_scalar.ex (5 — u32=7 e i64=-3, `counter += 1`), global_init_pointer_error.ex (erro). Removido init_requires_const_error.ex porque a regra que testava foi deliberadamente abolida. Smoke final: 249 ok / 0 FAIL.
+Casos novos: buffer_data_init.emx (65 — copia do bloco inicializado e depois sobrescreve), global_init_scalar.emx (5 — u32=7 e i64=-3, `counter += 1`), global_init_pointer_error.emx (erro). Removido init_requires_const_error.emx porque a regra que testava foi deliberadamente abolida. Smoke final: 249 ok / 0 FAIL.
 
 Actualizacao (2026-11-08, fatia 2 concluida — frame/`local`): as variaveis de corpo passaram a existir e sao SLOTS DE STACK, nao globais.
 DECISOES DO UTILIZADOR (vinculativas, registadas porque nao se veem no codigo):
@@ -784,7 +784,7 @@ a escala fracionaria, e a parte inteira e calculada como (total - scale).
     Exemplo: Q32.16 = 32 bytes totais, 16 bytes fracionarios, 16 bytes inteiros (32 bytes no total, metade de cada lado).
     Exemplo: Q4.2   = 4 bytes totais, 2 bytes fracionarios, 2 bytes inteiros (equivalente a q32.16).
 
-Implementado e validado em TypeParser.cpp e com caso de teste tests/cases/exec_fixed.ex (caso `fixed_uppercase`).
+Implementado e validado em TypeParser.cpp e com caso de teste tests/cases/exec_fixed.emx (caso `fixed_uppercase`).
 
 === 2026-11-15: correcao dos bugs 1-4 da analise da 0.7.2 (decisoes) ===
 
@@ -823,7 +823,7 @@ f491b43 docs(exir): docs/ExirV3.md passou a descrever apenas o que o front-end e
 
 f512962 build(deps): removida a dependencia emux::asmjit, cmake/dependencies/asmjit.cmake e third_party/asmjit (243 ficheiros). Nao havia uma unica referencia no codigo-fonte. Configuracao, build e smoke passaram sem ela.
 
-5c1aaab fix(cache): o hash de interface inclui a calling convention (AbiName) de cada funcao e a restricao de cada parametro. O run_incremental do smoke muda [[stdcall]] no modulo math.ex sem alterar o corpo, verifica que os 2 modulos sao recompilados (--force nao usado) e que o executavel continua a devolver 42.
+5c1aaab fix(cache): o hash de interface inclui a calling convention (AbiName) de cada funcao e a restricao de cada parametro. O run_incremental do smoke muda [[stdcall]] no modulo math.emx sem alterar o corpo, verifica que os 2 modulos sao recompilados (--force nao usado) e que o executavel continua a devolver 42.
 
 95d0209 feat(exir): SourceLine/SourceCol passam a ser preenchidos a partir do no da AST. IRContext guarda a localizacao corrente (SetLocation), Emit herda-a quando a instrucao nao traz uma propria e o printer escreve "; !dbg line N". Novo caso debug_info (42) confirma o sidecar e a execucao. A tabela de linhas COFF/DWARF continua fora de ambito.
 
@@ -897,7 +897,7 @@ Regra de conflito (obrigatoria, registada na ideia 11) — cumprida:
 Implementacao:
 - Lexer: deteccao de '//' (SkipLineComment) e '/*' (SkipBlockComment reescrito para terminar em '*/') no inicio de ScanToken, antes dos operadores. O token de diretiva passa de TokenType::At ('@') para TokenType::Hash ('#'); '@' deixa de ser token valido.
 - Preprocessor: deteta TokenType::Hash; todas as mensagens de diagnostico passaram de '@' para '#' (ex.: "Unknown preprocessor directive '#...'", "missing '#endif'").
-- Migracao dos ficheiros: 122 .ex (STD, exemplos, testes e copias de build) convertidos por substituicao ao nivel de bytes — primeiro '#'->'//', depois '@'->'#' — preservando BOM/encoding e sem tocar em strings (nao havia '#'/'@' dentro de strings nem '###').
+- Migracao dos ficheiros: 122 .emx (STD, exemplos, testes e copias de build) convertidos por substituicao ao nivel de bytes — primeiro '#'->'//', depois '@'->'#' — preservando BOM/encoding e sem tocar em strings (nao havia '#'/'@' dentro de strings nem '###').
 
 Testes: smoke completo verde — 345 verificacoes ok, 0 falhas, exit 0. Os casos de macros, preprocessador (elif_chain, preprocessor_neq), STD e multi-ficheiro confirmam a nova sintaxe nos dois backends.
 
@@ -915,7 +915,7 @@ Decisao (melhor decisao, smoke verde primeiro): em vez de um retrofit arriscado 
 - NasmPeephole (include/Emux/Generator/NasmPeephole.hpp, src/Generator/NasmPeephole.cpp): passe arch-agnostico sobre o assembly emitido. Mantem temporarios de vida curta em registos via forwarding store->load (quando um slot da frame e escrito e logo relido, o valor ainda esta no registo: o reload e substituido por mov reg,reg ou eliminado se o registo ja e o destino), elimina mov reg,reg redundantes e deduplica lea repetidos do mesmo slot.
 - Conservador e seguro: so encaminha quando o registo ainda espelha o slot (validade regToSlot) e as larguras coincidem (qword/dword); reset total em labels, call, ret, ud2, saltos e instrucoes desconhecidas; invalida o registo em qualquer escrita; so rastreia slots da frame [rbp/ebp]. mul/div/idiv invalidam A+D; cqo/cdq invalidam D.
 - Plumbing: IGenerator::SetOptLevel (virtual, default no-op), NasmGeneratorBase guarda m_OptLevel e aplica NasmPeephole::Optimize em GenerateModule quando m_OptLevel >= 2; Application chama generator->SetOptLevel(project.opt) antes de GenerateModule. -O0/-O1 mantem o texto byte a byte (a suite existente nao muda).
-- Medicao: tests/cases/exec_opt.ex (caso `opt_regalloc`, cadeia aritmetica a=3,b=5,c=a+b,d=c*2,e=d-a,f=e+b,g=f+c, return g -> exit 26). run_opt_measure no smoke compila -O0 e -O2 (--force), confirma exit identico (26) e conta linhas de instrucao no .asm: -O0=736, -O2=729, ganho=7 instrucoes, com O2 < O0 exigido. O total e dominado pelos helpers de runtime; o ganho esta no corpo da funcao do utilizador.
+- Medicao: tests/cases/exec_opt.emx (caso `opt_regalloc`, cadeia aritmetica a=3,b=5,c=a+b,d=c*2,e=d-a,f=e+b,g=f+c, return g -> exit 26). run_opt_measure no smoke compila -O0 e -O2 (--force), confirma exit identico (26) e conta linhas de instrucao no .asm: -O0=736, -O2=729, ganho=7 instrucoes, com O2 < O0 exigido. O total e dominado pelos helpers de runtime; o ganho esta no corpo da funcao do utilizador.
 
 Testes: smoke completo verde — 346 verificacoes ok, 0 falhas, exit 0 (incl. ~36 casos -O2 e a nova medicao opt_regalloc_measure). O forwarding foi verificado por diff do .asm (mov reg,reg corretos e reloads redundantes eliminados) e preservacao dos exit codes em toda a suite.
 
@@ -1607,7 +1607,7 @@ Extracao do pipeline do Application e consolidacao do runner integrado:
      fatais visiveis.
    - Descoberta: quando o alvo e um diretorio que contem suite.json, a suite
      passa a ser a fonte de verdade (exit/error/trap/opt/arch). Antes,
-     `--test tests` varria os .ex e tratava casos compile_error_* como testes
+     `--test tests` varria os .emx e tratava casos compile_error_* como testes
      de execucao.
    - Os artefactos temporarios (.exe, .exir e diretorio .emux) sao removidos
      depois de cada caso; o caminho do cache usa o nome sem extensao.
@@ -1632,17 +1632,17 @@ Validacao:
 
 === 2026-11-28: consolidacao da suite de testes por familia (decisoes) ===
 
-Pedido: reduzir o numero de ficheiros .ex mantendo a cobertura. A suite integrada
+Pedido: reduzir o numero de ficheiros .emx mantendo a cobertura. A suite integrada
 passou de 356 entradas em 289 ficheiros de caso para 69 entradas em 45 ficheiros.
 
 Decisao: consolidar por familia e por stage, com um unico entry point por ficheiro.
-- Execucao: 27 ficheiros exec_*.ex (25 familias + exec_buffer_o2 e exec_float_o2)
+- Execucao: 27 ficheiros exec_*.emx (25 familias + exec_buffer_o2 e exec_float_o2)
   agregam os 200 casos. Cada caso mantem a sua funcao/seccao original renomeada
   para [Case_<stem>], e o [Main] consolidado chama Case_<stem>::Start() e acumula
   acc = (acc * 131 + (static_cast<i32>(Case_<stem>::Start()) & 255)) % 251. O
   checksum reproduz os exit codes originais (todos <= 255); as variantes O1/O2
   continuam entradas separadas no suite.json, sobre o mesmo ficheiro.
-- Diagnostico: 8 ficheiros err_*.ex agrupam os 89 casos por stage (lexer,
+- Diagnostico: 8 ficheiros err_*.emx agrupam os 89 casos por stage (lexer,
   preprocessor, parser, entry, buffer, struct, enum e misc). O stage e o limite:
   um erro de lexer impede os stages seguintes, por isso nao se misturam.
 - Macros, enums e tipos com o mesmo nome entre casos sao prefixados com o stem
@@ -1651,9 +1651,9 @@ Decisao: consolidar por familia e por stage, com um unico entry point por fichei
 - O runner aceita "messages": [substrings] no suite.json, porque a maioria dos
   diagnosticos semanticos usa o codigo generico E0000. Assim cada caso
   consolidado continua a exigir a sua mensagem especifica, nao apenas "houve erro".
-- fold.ex, test_visibility_syntax.ex, os quatro traps e os test_*.ex do runner
+- fold.emx, test_visibility_syntax.emx, os quatro traps e os test_*.emx do runner
   ficam em ficheiros proprios (smoke de release, self-tests e traps de hardware).
-- Os .ex antigos foram apagados; o historico fica no Git.
+- Os .emx antigos foram apagados; o historico fica no Git.
 
 Contrato e versionamento: sem mudanca de linguagem, ABI, Exir ou layout do .emo;
 object_format mantem-se 18 e o compiler 0.7.3.
@@ -2271,12 +2271,12 @@ Validacao:
 
 === 2026-12-14: Runtime numérico em Exir integrado antes do otimizador (ideia 11) ===
 
-Objetivo: Substituir o runtime numérico em C (runtime/emux_rt.c compilado por gcc/libtcc) por uma versão escrita em Emux (runtime/runtime.ex) parseada para Exir IR e injetada no módulo do usuário antes do ExirOptimizer, eliminando a dependência de compilador C.
+Objetivo: Substituir o runtime numérico em C (runtime/emux_rt.c compilado por gcc/libtcc) por uma versão escrita em Emux (runtime/runtime.emx) parseada para Exir IR e injetada no módulo do usuário antes do ExirOptimizer, eliminando a dependência de compilador C.
 
 Fases implementadas:
 
-Fase 1 (commits 5899d4e, 4dcd53d): Injeção do runtime.ex como módulo Exir no pipeline.
-- Renomeado runtime/numeric_rt.ex para runtime/runtime.ex
+Fase 1 (commits 5899d4e, 4dcd53d): Injeção do runtime.emx como módulo Exir no pipeline.
+- Renomeado runtime/numeric_rt.emx para runtime/runtime.emx
 - Loader parseia o Emux e produz Exir IR, injetado antes do ExirOptimizer
 - Símbolos __emux_* exportados e visíveis para chamadas do código do usuário
 

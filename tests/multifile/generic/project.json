@@ -3,7 +3,7 @@
         "name": "multi_generic",
         "type": "executable",
         "include": ["."],
-        "sources": ["main.ex", "math.ex"]
+        "sources": ["main.emx", "math.emx"]
     },
     "build": {
         "arch": "64",

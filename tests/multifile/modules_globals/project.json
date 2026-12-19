@@ -3,7 +3,7 @@
         "name": "multi_modules_globals",
         "type": "executable",
         "include": ["."],
-        "sources": ["main.ex", "state.ex"]
+        "sources": ["main.emx", "state.emx"]
     },
     "build": {
         "arch": "64",

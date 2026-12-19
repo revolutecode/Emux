@@ -345,7 +345,7 @@ global Start() i32 {
 ### Diretivas do preprocessador
 As diretivas usam o prefixo `#` (como em C) e são processadas antes da análise sintática:
 
-- `#include "ficheiro.ex"`: inclui outro ficheiro. Procura primeiro na pasta do ficheiro que contém a diretiva e só depois nos caminhos de include do projeto.
+- `#include "ficheiro.emx"`: inclui outro ficheiro. Procura primeiro na pasta do ficheiro que contém a diretiva e só depois nos caminhos de include do projeto.
 - `#define NOME valor`: macro objeto. `#define NOME(a, b) corpo`: macro com parâmetros (semântica C: argumentos expandidos uma vez, sem `#`/`##`, recursão prevenida). O `(` colado ao nome define uma macro com parâmetros; com espaço (`#define X (1+2)`) continua a ser uma macro objeto.
 - `#undef NOME`: remove a macro (objeto ou com parâmetros).
 - `#if` / `#elif` / `#else` / `#endif`: compilação condicional. `#ifdef` / `#ifndef` / `#elifdef` / `#elifndef` testam definição; `defined(NOME)` está disponível nas condições.

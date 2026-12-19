@@ -78,14 +78,14 @@ add_custom_target(emux-std ALL
 add_dependencies(emux-std emux)
 
 # O runtime numerico Emux acompanha o executavel, tal como a STD: o driver
-# procura <dir do emux.exe>/runtime/runtime.ex antes de cair no diretorio
-# atual. Copiar so o runtime.ex evita distribuir o emux_rt.c antigo.
+# procura <dir do emux.exe>/runtime/runtime.emx antes de cair no diretorio
+# atual. Copiar so o runtime.emx evita distribuir o emux_rt.c antigo.
 add_custom_target(emux-runtime ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:emux>/runtime"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/runtime.ex"
-        "$<TARGET_FILE_DIR:emux>/runtime/runtime.ex"
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/runtime.emx"
+        "$<TARGET_FILE_DIR:emux>/runtime/runtime.emx"
     COMMENT "Copying numeric runtime next to emux.exe"
     VERBATIM
 )

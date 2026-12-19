@@ -1,11 +1,11 @@
 // IO de consola para Emux, por cima do kernel32.
-// Inclui "windows.ex"; o guard de inclusao evita declaracoes duplicadas
-// quando o programa inclui tambem "file.ex" ou "std.ex".
+// Inclui "windows.emx"; o guard de inclusao evita declaracoes duplicadas
+// quando o programa inclui tambem "file.emx" ou "std.emx".
 
 #ifndef EMUX_STD_IO
 #define EMUX_STD_IO
 
-#include "windows.ex"
+#include "windows.emx"
 
 [std]
 

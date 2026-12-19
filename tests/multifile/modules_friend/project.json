@@ -3,7 +3,7 @@
         "name": "multi_modules_friend",
         "type": "executable",
         "include": ["."],
-        "sources": ["owner.ex", "main.ex", "helper.ex"]
+        "sources": ["owner.emx", "main.emx", "helper.emx"]
     },
     "build": {
         "arch": "64",

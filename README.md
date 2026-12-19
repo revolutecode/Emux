@@ -36,34 +36,34 @@ e `sanitize` (ASan/UBSan, Linux). Os build presets fixam `jobs: 4`.
 
 ```bash
 # Compilar para x86_64 (padrão)
-./emux arquivo.ex -o output
+./emux arquivo.emx -o output
 
 # Compilar para x86 (32 bits)
-./emux arquivo.ex -a x86 -o output
+./emux arquivo.emx -a x86 -o output
 
 # Otimizar: -O1 (passes sobre a Exir) ou -O2 (idem + peephole de registos); padrão -O0
-./emux arquivo.ex -o output -O 2
+./emux arquivo.emx -o output -O 2
 
 # Inspecionar a AST e a Exir (antes e depois da otimização)
-./emux arquivo.ex -o output --dump-ast --dump-exir
+./emux arquivo.emx -o output --dump-ast --dump-exir
 
 # Escolher o subsistema PE (console ou windows)
-./emux arquivo.ex -o output -s windows
+./emux arquivo.emx -o output -s windows
 
 # Exigir ';' no fim de cada instrução (padrão: opcional)
-./emux arquivo.ex -o output --semicolons required
+./emux arquivo.emx -o output --semicolons required
 
 # Usar o linker TinyCC integrado (objetos ELF; padrão: gcc com objetos COFF)
-./emux arquivo.ex -o output --linker tcc
+./emux arquivo.emx -o output --linker tcc
 
 # Usar o linker próprio PE32+ com runtime embutido (sem gcc/nasm/tcc)
-./emux arquivo.ex -o output --linker builtin
+./emux arquivo.emx -o output --linker builtin
 
 # Cross-compile para um executável ELF64 x86_64 (linker próprio)
-./emux arquivo.ex -o output --linker builtin --target elf
+./emux arquivo.emx -o output --linker builtin --target elf
 
 # Usar o generator AsmJit (COFF x64 com gcc, ELF64 com tcc/ELF; padrão: NASM)
-./emux arquivo.ex -o output --generator asmjit
+./emux arquivo.emx -o output --generator asmjit
 ```
 
 O linker TinyCC lê os seus headers, import libs e `alloca.S` de `libs/tcc`,
@@ -90,7 +90,7 @@ linker: COFF x64 no caminho `gcc`, ELF64 no caminho `tcc` ou `--target elf`.
         "name": "app",
         "type": "executable",
         "include": ["."],
-        "sources": ["main.ex", "math.ex"]
+        "sources": ["main.emx", "math.emx"]
     },
     "build": {
         "arch": "64",

@@ -3,7 +3,7 @@
         "name": "multi_consts",
         "type": "executable",
         "include": ["."],
-        "sources": ["main.ex", "text.ex"]
+        "sources": ["main.emx", "text.emx"]
     },
     "build": {
         "arch": "64",

@@ -1,4 +1,4 @@
-#include "std.ex"
+#include "std.emx"
 
 // Inferencia implicita de largura (i(auto)/u(auto)) e ABI de escalares largos.
 // Cada caso devolve 42; o [Main] consolida o checksum usado pelo suite.json.

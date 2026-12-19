@@ -26,11 +26,11 @@ Reabrir `[Nome]` acumula declarações no mesmo módulo lógico,
 independentemente do ficheiro:
 
 ```emux
-// math_core.ex
+// math_core.emx
 [Math]
 global Soma(a : i32, b : i32) i32 { return a + b }
 
-// math_more.ex
+// math_more.emx
 [Math]
 global Dobro(v : i32) i32 { return Soma(v, v) }
 ```
@@ -187,7 +187,7 @@ Já implementado nesta fase:
 ## 9. Exemplo completo
 
 ```emux
-// math.ex
+// math.emx
 [Math]
 
 global struct Pair {
@@ -199,7 +199,7 @@ global Soma(a : i32, b : i32) i32 {
     return a + b
 }
 
-// main.ex
+// main.emx
 [Main]
 
 import Math
@@ -216,4 +216,4 @@ Compilar com:
 emux --config project.json
 ```
 
-com `sources: ["main.ex", "math.ex"]` (qualquer ordem).
+com `sources: ["main.emx", "math.emx"]` (qualquer ordem).

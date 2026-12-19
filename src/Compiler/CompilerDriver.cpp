@@ -911,7 +911,7 @@ bool CollectLinkObjects(
         }
         objects.push_back(entryObj);
 
-        // Runtime numerico agora e injetado como IR Emux (runtime.ex) antes do
+        // Runtime numerico agora e injetado como IR Emux (runtime.emx) antes do
         // otimizador. Nao ha necessidade de compilar/linkar emux_rt.c.
 
     } // !isStatic
@@ -1575,7 +1575,7 @@ bool CompilerDriver::RunLowering(
     return Lowering::LowerAll(modules, PointerBits(project.arch), jobs, diagnostics);
 }
 
-// Carrega runtime.ex do diretorio do executavel e passa-o pelo pipeline
+// Carrega runtime.emx do diretorio do executavel e passa-o pelo pipeline
 // completo (frontend, semantica e lowering). As rotinas saem com o nome base
 // (ex.: __emux_wadd); o sufixo privado de cada modulo so e acrescentado na
 // injecao.
@@ -1586,12 +1586,12 @@ bool CompilerDriver::LoadRuntime(
     Diagnostics& diagnostics
 )
 {
-    // Localiza runtime/ex/runtime.ex relativo ao executavel
-    fs::path rtPath = m_Options.executablePath.parent_path() / "runtime" / "runtime.ex";
+    // Localiza runtime/ex/runtime.emx relativo ao executavel
+    fs::path rtPath = m_Options.executablePath.parent_path() / "runtime" / "runtime.emx";
     if (!fs::exists(rtPath))
     {
         // Fallback: tenta no diretorio de trabalho
-        rtPath = fs::current_path() / "runtime" / "runtime.ex";
+        rtPath = fs::current_path() / "runtime" / "runtime.emx";
     }
     if (!fs::exists(rtPath))
     {

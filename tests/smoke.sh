@@ -41,7 +41,7 @@ echo "--- [1/3] Validando o Runner de Testes Integrado ---"
 
 # 1.1 Assercao de codigo de diagnostico (E0201) em comptime
 diag_log="$out/runner_diag.log"
-if "$emux" --test "$root/tests/cases/test_diag_undefined.ex" > "$diag_log" 2>&1; then
+if "$emux" --test "$root/tests/cases/test_diag_undefined.emx" > "$diag_log" 2>&1; then
     if grep -q "PASS" "$diag_log" && grep -q "E0201" "$diag_log"; then
         echo "ok   runner: assercao de codigo de diagnostico E0201"
     else
@@ -57,7 +57,7 @@ fi
 
 # 1.2 Assercao de codigo de retorno (exit 42)
 exit_log="$out/runner_exit.log"
-if "$emux" --test "$root/tests/cases/test_exit_code.ex" > "$exit_log" 2>&1; then
+if "$emux" --test "$root/tests/cases/test_exit_code.emx" > "$exit_log" 2>&1; then
     if grep -q "PASS" "$exit_log" && grep -q "42" "$exit_log"; then
         echo "ok   runner: assercao de exit code 42"
     else
@@ -73,7 +73,7 @@ fi
 
 # 1.3 Assercao de trap UD2 (STATUS_ILLEGAL_INSTRUCTION / exit 132)
 trap_ud2_log="$out/runner_trap_ud2.log"
-if "$emux" --test "$root/tests/cases/test_trap_ud2.ex" > "$trap_ud2_log" 2>&1; then
+if "$emux" --test "$root/tests/cases/test_trap_ud2.emx" > "$trap_ud2_log" 2>&1; then
     if grep -q "PASS" "$trap_ud2_log" && grep -q "UD2" "$trap_ud2_log"; then
         echo "ok   runner: assercao de trap UD2"
     else
@@ -89,7 +89,7 @@ fi
 
 # 1.4 Assercao de trap SIGSEGV (STATUS_ACCESS_VIOLATION / exit 139)
 trap_segv_log="$out/runner_trap_segv.log"
-if "$emux" --test "$root/tests/cases/test_trap_sigsegv.ex" > "$trap_segv_log" 2>&1; then
+if "$emux" --test "$root/tests/cases/test_trap_sigsegv.emx" > "$trap_segv_log" 2>&1; then
     if grep -q "PASS" "$trap_segv_log" && grep -q "SIGSEGV" "$trap_segv_log"; then
         echo "ok   runner: assercao de trap SIGSEGV"
     else
@@ -120,7 +120,7 @@ else
 fi
 
 # 1.6 Verificacao de que o runner reporta falha (exit code 1) quando um teste falha
-runner_fail_test="$out/_tmp_failing_test.ex"
+runner_fail_test="$out/_tmp_failing_test.emx"
 echo -e "// test: exit = 999\n[Main]\nglobal Start() i32 { return 0; }" > "$runner_fail_test"
 runner_fail_log="$out/runner_failing.log"
 if "$emux" --test "$runner_fail_test" > "$runner_fail_log" 2>&1; then
@@ -165,7 +165,7 @@ echo "--- [3/3] Verificacoes do Compilador e Ambiente ---"
 
 # Ficheiro inexistente
 missing_log="$out/missing_file.log"
-if "$emux" "$out/definitely_missing.ex" -o "$out/missing.exe" > "$missing_log" 2>&1; then
+if "$emux" "$out/definitely_missing.emx" -o "$out/missing.exe" > "$missing_log" 2>&1; then
     echo "FAIL missing_file: ficheiro inexistente deveria falhar"
     fail=1
 elif ! grep -qF "Input file not found" "$missing_log"; then
@@ -189,10 +189,10 @@ fi
 
 # Localizacao da STD
 emux_dir="$(cd "$(dirname "$emux")" && pwd)"
-if [ -f "$emux_dir/std/std.ex" ] && [ ! -e "$emux_dir/stl" ]; then
+if [ -f "$emux_dir/std/std.emx" ] && [ ! -e "$emux_dir/stl" ]; then
     echo "ok   std (junto ao emux.exe, sem pasta stl legada)"
 else
-    echo "FAIL std: $emux_dir/std/std.ex ausente ou pasta stl legada ainda presente"
+    echo "FAIL std: $emux_dir/std/std.emx ausente ou pasta stl legada ainda presente"
     fail=1
 fi
 

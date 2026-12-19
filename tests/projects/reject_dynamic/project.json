@@ -2,7 +2,7 @@
     "project": {
         "name": "reject_dynamic",
         "type": "dynamic",
-        "sources": ["../math_lib/math.ex"]
+        "sources": ["../math_lib/math.emx"]
     },
     "build": {
         "arch": "64",

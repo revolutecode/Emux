@@ -3,7 +3,7 @@
         "name": "multi_vars",
         "type": "executable",
         "include": ["."],
-        "sources": ["user.ex", "vars.ex"]
+        "sources": ["user.emx", "vars.emx"]
     },
     "build": {
         "arch": "64",

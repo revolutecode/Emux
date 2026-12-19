@@ -2,7 +2,7 @@
     "project": {
         "name": "app_with_dep",
         "type": "executable",
-        "sources": ["main.ex"],
+        "sources": ["main.emx"],
         "dependencies": [
             { "name": "math_lib", "path": "../math_lib" }
         ]

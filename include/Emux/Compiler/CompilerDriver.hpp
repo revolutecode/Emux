@@ -78,7 +78,7 @@ public:
     bool RunSemantic(std::vector<Module>& modules, const Config::Project& project, Diagnostics& diagnostics, SemanticContext& projectInterface);
     bool PrepareBuildLayout(const Config::Project& project, const SemanticContext& projectInterface, std::vector<Module>& modules, BuildLayout& layout, Diagnostics& diagnostics);
     bool RunLowering(std::vector<Module>& modules, const Config::Project& project, unsigned jobs, Diagnostics& diagnostics);
-    // Carrega runtime.ex do diretorio do executavel e passa-o pelo pipeline
+    // Carrega runtime.emx do diretorio do executavel e passa-o pelo pipeline
     // completo. As rotinas ficam com o nome base (ex.: __emux_wadd) e os nomes
     // base vao para 'available'; o sufixo privado de cada modulo e acrescentado
     // so na injecao.

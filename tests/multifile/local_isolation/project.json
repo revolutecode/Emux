@@ -3,7 +3,7 @@
         "name": "multi_local_isolation",
         "type": "executable",
         "include": ["."],
-        "sources": ["b.ex", "a.ex"]
+        "sources": ["b.emx", "a.emx"]
     },
     "build": {
         "arch": "64",

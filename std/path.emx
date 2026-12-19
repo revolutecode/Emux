@@ -5,7 +5,7 @@
 #ifndef EMUX_STD_PATH
 #define EMUX_STD_PATH
 
-#include "str.ex"
+#include "str.emx"
 
 [std]
 
@@ -112,7 +112,7 @@ global extension_idx(p : b(auto)) usize {
     return dot_idx
 }
 
-// Verifica se o ficheiro tem a extensao fornecida (ex: ".ex")
+// Verifica se o ficheiro tem a extensao fornecida (ex: ".emx")
 global has_extension(p : b(auto), ext : b(auto)) bool {
     local n : usize = bytesof(p)
     local e : usize = bytesof(ext)

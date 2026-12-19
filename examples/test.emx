@@ -1,0 +1,23 @@
+#include "io.emx"
+#include "math.emx"
+
+[Main]
+
+import std
+import windows
+
+global Start() u8 {
+  local text : B74
+
+  local i : usize
+  for (i = 0; i < bytesof(text); i++)
+  {
+    text[i] = static_cast<u8>('1' + i)
+  }
+  std::println(text)
+
+  local f : ^(B74) i32 = &std::println
+  f(text)
+
+  return 0
+}

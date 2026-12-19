@@ -1,4 +1,4 @@
-#include "std.ex"
+#include "std.emx"
 
 // case: std_edge (exit 42)
 [Case_std_edge]

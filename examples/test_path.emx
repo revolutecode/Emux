@@ -1,10 +1,10 @@
-#include "std.ex"
+#include "std.emx"
 
 [Main]
 
 global Start() i32 {
     local caminho : u8*
-    caminho = "C:/Emux/Projects/app.ex"
+    caminho = "C:/Emux/Projects/app.emx"
 
     local base : u8*
     base = std::basename(caminho)
@@ -13,10 +13,10 @@ global Start() i32 {
     ext = std::extension(caminho)
 
     local expected_base : u8*
-    expected_base = "app.ex"
+    expected_base = "app.emx"
 
     local expected_ext : u8*
-    expected_ext = ".ex"
+    expected_ext = ".emx"
 
     local ok1 : bool = std::str_equal(base, expected_base)
     local ok2 : bool = std::str_equal(ext, expected_ext)

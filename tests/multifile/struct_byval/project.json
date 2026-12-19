@@ -3,7 +3,7 @@
         "name": "multi_struct_byval",
         "type": "executable",
         "include": ["."],
-        "sources": ["main.ex", "types.ex"]
+        "sources": ["main.emx", "types.emx"]
     },
     "build": {
         "arch": "64",

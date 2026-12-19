@@ -2,7 +2,7 @@
     "project": {
         "name": "math_lib_alias",
         "type": "library",
-        "sources": ["../math_lib/math.ex"]
+        "sources": ["../math_lib/math.emx"]
     },
     "build": {
         "arch": "64",

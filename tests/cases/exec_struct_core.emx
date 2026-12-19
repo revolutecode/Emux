@@ -208,7 +208,7 @@ global Start() i32 {
 
 
 // case: struct_replacement_assign (exit 30)
-// struct_replacement_assign.ex
+// struct_replacement_assign.emx
 // Replacement (ideia 2): atribuicao de Derived para Base (slice copy).
 // Uma variavel Base recebe os primeiros SizeBytes de Derived -- semanticamente
 // identico a copiar o bloco inicial. Resultado esperado: 10 + 20 = 30
@@ -241,7 +241,7 @@ global Start() i32 {
 
 
 // case: struct_replacement_basic (exit 15)
-// struct_replacement_basic.ex
+// struct_replacement_basic.emx
 // Replacement (ideia 2): hierarquia sem vtable.
 // Derived herda todos os campos de Base nos mesmos offsets; os campos proprios
 // de Derived seguem logo a seguir. Zero Runtime Bloat: sem vtable, sem ponteiro
@@ -273,7 +273,7 @@ global Start() i32 {
 
 
 // case: struct_replacement_func (exit 15)
-// struct_replacement_func.ex
+// struct_replacement_func.emx
 // Replacement (ideia 2): funcao que aceita Base aceita tambem Derived por valor.
 // Funções de replacement nunca sao inline; a verificação e so comptime.
 // Resultado esperado: 7 + 8 = 15
@@ -306,7 +306,7 @@ global Start() i32 {
 
 
 // case: struct_replacement_ptr (exit 105)
-// struct_replacement_ptr.ex
+// struct_replacement_ptr.emx
 // Replacement (ideia 2): ponteiro Base* sobre regiao Derived.
 // Derived ocupa o mesmo endereco que Base; funcoes sobre Base* funcionam
 // diretamente sobre &Derived sem vtable ou runtime bloat.

@@ -3,7 +3,7 @@
         "name": "multi_modules_circular",
         "type": "executable",
         "include": ["."],
-        "sources": ["b.ex", "main.ex", "a.ex"]
+        "sources": ["b.emx", "main.emx", "a.emx"]
     },
     "build": {
         "arch": "64",

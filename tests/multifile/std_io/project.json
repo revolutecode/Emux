@@ -2,7 +2,7 @@
     "project": {
         "name": "multi_std_io",
         "type": "executable",
-        "sources": ["main.ex"]
+        "sources": ["main.emx"]
     },
     "build": {
         "arch": "64",

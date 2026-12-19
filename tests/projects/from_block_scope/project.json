@@ -2,7 +2,7 @@
     "project": {
         "name": "from_block_scope",
         "type": "executable",
-        "sources": ["main.ex"]
+        "sources": ["main.emx"]
     },
     "build": {
         "arch": "64",

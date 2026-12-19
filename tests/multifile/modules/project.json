@@ -3,7 +3,7 @@
         "name": "multi_modules",
         "type": "executable",
         "include": ["."],
-        "sources": ["math.ex", "main.ex"]
+        "sources": ["math.emx", "main.emx"]
     },
     "build": {
         "arch": "64",

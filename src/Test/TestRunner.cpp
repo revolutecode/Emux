@@ -490,8 +490,8 @@ std::vector<TestItem> TestRunner::DiscoverTests()
         return ExpandMatrix(std::move(items));
     }
 
-    // Se apontar para um unico arquivo .ex
-    if (fs::is_regular_file(target) && target.extension() == ".ex")
+    // Se apontar para um unico arquivo .emx
+    if (fs::is_regular_file(target) && target.extension() == ".emx")
     {
         auto dir = ParseDirectives(target);
         TestDirective directive = dir.value_or(TestDirective{});
@@ -499,12 +499,12 @@ std::vector<TestItem> TestRunner::DiscoverTests()
         return ExpandMatrix(std::move(items));
     }
 
-    // Se for um diretorio, escaneia arquivos .ex
+    // Se for um diretorio, escaneia arquivos .emx
     if (fs::is_directory(target))
     {
         for (const auto& entry : fs::recursive_directory_iterator(target))
         {
-            if (entry.is_regular_file() && entry.path().extension() == ".ex")
+            if (entry.is_regular_file() && entry.path().extension() == ".emx")
             {
                 std::string name = entry.path().stem().string();
 
@@ -1116,7 +1116,7 @@ TestResult TestRunner::RunSingleTest(const TestItem& item)
     if (item.directive.kind == ExpectationKind::Diagnostic)
     {
         // Erros de configuracao de projeto (project.json) sao validados pelo
-        // pipeline de build, nao pela analise de um ficheiro .ex isolado.
+        // pipeline de build, nao pela analise de um ficheiro .emx isolado.
         if (item.path.extension() == ".json")
         {
             return RunBuildTest(item, Emux::Architecture::X86_64, 0);

@@ -5,7 +5,7 @@
 #ifndef EMUX_STD_FILE
 #define EMUX_STD_FILE
 
-#include "windows.ex"
+#include "windows.emx"
 
 [std]
 

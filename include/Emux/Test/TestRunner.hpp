@@ -79,7 +79,7 @@ public:
     // Executa todos os testes descobertos. Devolve 0 em caso de sucesso geral, 1 se houver falhas.
     int Run();
 
-    // Analisa diretivas de teste embutidas nos comentarios do ficheiro .ex
+    // Analisa diretivas de teste embutidas nos comentarios do ficheiro .emx
     static std::optional<TestDirective> ParseDirectives(const std::filesystem::path& file);
 
 private:
