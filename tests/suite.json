@@ -580,7 +580,7 @@
         "Buffer slice is out of bounds: wanted 20 bytes, but only 13 bytes remain.",
         "Cast to 'u32' reads 4 bytes, but the buffer has only 2 bytes remaining.",
         "Buffer of 2 bytes is too small to convert to 'u32*'.",
-        "Invalid static_cast from 'u8*' to 'u32*'.",
+        "Buffer of 2 bytes is too small to convert to 'u32*'.",
         "Buffer 'Case_buffer_restrict_assign_error::text' is declared [[restrict]]; conversion to 'u8*' requires an explicit static_cast.",
         "Buffer argument is declared [[restrict]]; conversion to 'u8*' in function call 'Case_buffer_restrict_arg_error::First' requires an explicit static_cast.",
         "Buffer 'Case_buffer_restrict_return_error::text' is declared [[restrict]]; returning it as 'u8*' requires an explicit static_cast.",

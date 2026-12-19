@@ -146,7 +146,7 @@ global cursor : u8*
 
 global Start() i32 {
     text = "A"
-    cursor = &text
+    cursor = static_cast<u8*>(&text)
     return *cursor
 }
 

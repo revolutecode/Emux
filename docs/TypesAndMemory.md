@@ -47,7 +47,7 @@ global Start() i32 {
 1. **Sem Decaimento Implícito**:
    - Um bloco (`bN`/`BN`) é dono da memória e **não decai** para `u8*` em nenhum contexto.
    - Literais de string têm tipo `bN`, onde `N` é o número exato de bytes escritos (sem terminador NUL: `"io"` é `B2`). Quem precisa de uma C string termina-a em NUL explicitamente.
-   - `&bloco` obtém explicitamente um `u8*` apontando para o primeiro byte.
+   - `&bloco` obtém explicitamente um ponteiro de buffer `bN*` apontando para o primeiro byte.
    - `*bloco` foi removido e é erro de compilação: usa `bloco[0]` ou `(bloco + K)[0]` para views.
    - `bloco[i]` indexa o $i$-ésimo byte diretamente. Índices constantes que excedam a capacidade disparam erro de compilação.
 
@@ -70,7 +70,7 @@ global Start() i32 {
 
 3. **Atribuição, Passagem e Retorno entre Blocos**:
    - `destino = origem`: O compilador valida estaticamente que `origem` cabe no `destino`. Não há cópia parcial silenciosa.
-   - Buffers viajam por **cópia** em atribuições, argumentos e retornos: são donos da memória e nunca viajam como referência. Quem quiser modificar o original pede um ponteiro explícito (`u8*` ou `&bloco`).
+   - Buffers viajam por **cópia** em atribuições, argumentos e retornos: são donos da memória e nunca viajam como referência. Quem quiser modificar o original pede um ponteiro explícito (`u8*` ou `&bloco` que produz `bN*`).
    - Parâmetros `b(auto)` inferem o tamanho do buffer de cada argumento independentemente: `bytesof(p)`/`bitsof(p)` no corpo refletem o tipo concreto do parâmetro. Vários parâmetros `b(auto)` podem receber buffers de tamanhos diferentes na mesma chamada.
    - Na biblioteca padrão (`std`), funções que escrevem recebem `u8*` e funções que só leem recebem `b(auto)`.
 

@@ -3990,23 +3990,10 @@ Type SemanticAnalyzer::AnalyzeUnary(
 
             node.EvaluatedType = Type::MakePointer(operandType, m_PointerBits);
 
-            // O endereco de um bloco b e o endereco do primeiro byte, como
+            // O endereco de um bloco b e um ponteiro de buffer (bN*), nao
             // um u8*. O bloco em si NAO decai aqui: apenas `&` produz o
             // ponteiro. Os limites passam a viver so na view (`b + n`), nao
             // no ponteiro cru devolvido por `&`.
-            if (operand.GetType() == NodeType::VariableCall)
-            {
-                const auto& var = static_cast<VariableCallNode&>(operand);
-                const auto declared = m_Semantic.Variables.find(var.Name.Text);
-                if (declared != m_Semantic.Variables.end() &&
-                    declared->second.IsBuffer() &&
-                    !IsStructType(declared->second))
-                {
-                    node.EvaluatedType =
-                        Type::MakePointer(Type::MakeUnsigned(8), m_PointerBits);
-                }
-            }
-
             return node.EvaluatedType;
         }
 
@@ -4839,14 +4826,42 @@ Type SemanticAnalyzer::AnalyzeCast(
         }
         else if (target->IsPointer() && source.IsPointer() && sameBits)
         {
-            // Como em C++: static_cast entre ponteiros só é permitido quando
-            // um dos lados é void* ou quando o tipo é o mesmo.
-            auto targetPointee = target->Pointee();
             auto sourcePointee = source.Pointee();
-            valid =
-                (targetPointee && targetPointee->IsVoid()) ||
-                (sourcePointee && sourcePointee->IsVoid()) ||
-                (*target == source);
+            // static_cast<T*>(&buffer): o ponteiro aponta para um bloco bN;
+            // verifica se o buffer e grande o suficiente para T.
+            if (sourcePointee && sourcePointee->IsBuffer())
+            {
+                const std::shared_ptr<Type> targetPointee = target->Pointee();
+                const std::uint32_t required =
+                    (targetPointee && !targetPointee->IsVoid())
+                        ? targetPointee->GetByteSize()
+                        : 1;
+                const std::uint32_t bufferBytes =
+                    sourcePointee->GetByteSize();
+                if (bufferBytes >= required)
+                {
+                    valid = true;
+                }
+                else
+                {
+                    m_Diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        node.GetLocation(),
+                        "Buffer of " + std::to_string(bufferBytes) +
+                        " bytes is too small to convert to '" +
+                        target->DisplayName() + "'.");
+                    node.EvaluatedType = Type::MakeInvalid();
+                    return node.EvaluatedType;
+                }
+            }
+            else
+            {
+                auto targetPointee = target->Pointee();
+                valid =
+                    (targetPointee && targetPointee->IsVoid()) ||
+                    (sourcePointee && sourcePointee->IsVoid()) ||
+                    (*target == source);
+            }
         }
         else if (target->IsPointer() && source.IsBuffer())
         {

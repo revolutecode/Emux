@@ -96,7 +96,7 @@ Regra do projeto: registar sempre as decisoes aqui e um resumo no README.md.
 
 Semantica: `bN` e uma regiao estatica de N bits e `BN` de N bytes (GetByteSize arredonda bits/8 para cima). Um bloco e dono do armazenamento e nao-const: a variavel e a propria regiao, nao um endereco, e por isso so existe como global (nao ha locais em Emux). O gerador reserva-a em .bss com `resb <bytes>`, em vez de `resd`/`resq` de um escalar. O teto de dimensao e 8 MiB (8*1024*1024 bits), que evita .bss absurdo e overflow no calculo; inteiros continuam limitados a 64 bits.
 
-Decaimento: em contexto de valor (`return b`, `First(b)`, `b + 1`) o bloco decai para `u8*` para o primeiro byte, como um array em C++. `&b` devolve o mesmo `u8*` (nao `u8**`) e `*b` le/escreve o primeiro byte. Parametros e retornos declarados como bloco decaem tambem para `u8*`, pelo que atravessam a ABI como qualquer ponteiro. A decisao evita uma ABI nova para blocos e segue a convencao C++ para arrays.
+Decaimento: em contexto de valor (`return b`, `First(b)`, `b + 1`) o bloco decai para `u8*` para o primeiro byte, como um array em C++. `&b` devolve um ponteiro de buffer `bN*` (nao `u8*`, nao `u8**`) e `*b` e erro de compilacao: use `b[0]` ou `(b + K)[0]`. Parametros e retornos declarados como bloco decaem tambem para `u8*`, pelo que atravessam a ABI como qualquer ponteiro. A decisao evita uma ABI nova para blocos e segue a convencao C++ para arrays.
 
 Atribuicao: um bloco nao guarda um valor, copia bytes. O lado direito tem de ser um literal de string (copia com o NUL incluido) ou outro bloco (copia o tamanho do bloco de origem). Os tamanhos sao verificados em tempo de compilacao: um literal que nao cabe, ou um bloco maior que o destino, produz erro; qualquer outra expressao e rejeitada com "expected a string literal or another buffer". Nao ha copia parcial silenciosa.
 
@@ -238,7 +238,7 @@ Bloco b e memoria crua: um bloco nao tem tipo de elemento (arrays, quando existi
 
 Conversao contextual: o bloco deixou de decair sempre para u8*. A expressao mantem o tipo Buffer e a conversao acontece no local de uso (atribuicao, argumento, retorno, deref, endereco e indice), onde o tipo alvo e o tamanho da regiao sao conhecidos. Regra: Buffer converte para T* se sizeof(T) <= GetByteSize() do bloco; caso contrario e erro de compilacao ("Buffer of N bytes is too small to convert to 'T*'"). Em ponteiros para void o requisito e 1 byte. static_cast<T*>(&b) explicita a mesma conversao e continua sujeito ao limite de tamanho. Nao existe conversao implicita de buffer para inteiro: o endereco so sai como ponteiro (ou via cast explicito).
 
-&b, *b e b[i]: &b e o endereco do primeiro byte e, ao contrario de C, nao produz u8**; *b e o primeiro byte (b[0]); b[i] anda byte a byte e devolve u8. Indices constantes sao verificados em compilacao contra a capacidade do bloco; indices variaveis ficam sem verificacao (nao ha runtime de bounds).
+&b, *b e b[i]: &b e um ponteiro de buffer `bN*` e, ao contrario de C, nao produz `u8**` nem `u8*`; *b e  erro de compilacao (use `b[0]` ou `(b + K)[0]`); b[i] anda byte a byte e devolve u8. Indices constantes sao verificados em compilacao contra a capacidade do bloco; indices variaveis ficam sem verificacao (nao ha runtime de bounds).
 
 [[restrict]] num bloco: bloqueia apenas a conversao implicita para T*. O cast explicito continua permitido, tal como b[i], &b e *b. A verificacao atravessa modulos porque o SemanticContext ganhou RestrictedBuffers; como a identidade da variavel se perde nos parametros ja validados, FunctionCallSignature guarda por argumento um flag RestrictedBuffers. O atributo em variavel nao-buffer e erro.
 
@@ -403,7 +403,7 @@ DECISAO DE NOMES (fechada com o utilizador): atributo na VARIAVEL que vive na st
 
 (a) BUFFER — modelo de nao-decaimento
 - bN/BN NAO decaem ao sofrer `+`. `buffer + K` (K inteiro CONSTANTE conhecido em tempo de compilacao; o "4" do exemplo e qualquer n) preserva a categoria Buffer e produz um SUB-VIEW/slice com tamanho restante reduzido: bN + K -> b(N - K*8) (bits), BN + K -> B(N - K) (bytes). Ex: B32 + 4 -> B28.
-- `&buffer` = O endereco (ponteiro u8*): e o PONTO de decaimento. View e ponteiro sao parecidos mas DIFEREM: a view guarda tipo + limites (para bounds-checking); o ponteiro e so o endereco.
+- `&buffer` = ponteiro de buffer `bN*`: e o PONTO de obtencao do ponteiro. View e ponteiro sao parecidos mas DIFEREM: a view guarda tipo + limites (para bounds-checking); o ponteiro e so o endereco.
 - Decaimento implicito para u8* so como ULTIMO recurso (contexto que exige ponteiro: retorno, parametro, call-arg, valor onde se precisa de endereco). Ja existe em SemanticAnalyzer::DecayBuffer (557-567, chamado em 1473 e 1563) e em IRExpressionBuilder GetValue em contexto de valor (722-749, emite `addr` e devolve u8*). Mantem-se para esses pontos, mas `buffer + K` NAO pode passar por la: interceptar o Add no handler de binarios ANTES do LHS decair.
 - `static_cast<T>(buffer + K)`: reinterpretagao bounds-checked. Validar bytes_fisicos_de_leitura(T) <= TamanhoRestante(view). NOTA CRITICA (da minha revisao): usar a LARGURA FISICA DO CONTAINER de load, NAO o tamanho logico do tipo. q32.16 mapeia para container i64 (8 bytes), logo exige 8 bytes restantes ainda que o tipo logico seja 32/48 bits; senao um load de 8 bytes a partir de um sub-view com 6 restantes leria OOB mas passaria o guard logico.
 - Exir: precisa de `addr` com tipo e offset — assinatura NOVA `addr <tipoContainer> <base>, <offsetBytes>` (hoje `addr <nome>` e apenas address-of de simbolo; Exir.hpp Kind::Addr, ExirParser.cpp:309, geradores X64:1549-1566 / X86:1275-1292 assumem endereco de simbolo). Depois `load <container> <temp>`. Isto mexe na gramatica da Exir => bump de object_format quando commitado.
@@ -422,7 +422,7 @@ DECISAO DE NOMES (fechada com o utilizador): atributo na VARIAVEL que vive na st
 - Base ja existente: o ExirParser aceita %qualquercoisa como Dst (402-423, nao valida o prefixo 't') e o inline IR (NodeType::IR) passa texto verbatim (IRBuilder.cpp:1120-1132). Falta: gate por atributo, check SSA, e aceitar %tN/%uN como OPERANDO em primary_expr (nao so como Dst).
 
 ORDENS DE IMPLEMENTACAO (fatias independentes, cada uma com testes .ex + smoke + docs):
-1. Buffer: nao-decaimento + `&b`->u8* (corrigir leak) + `b + n` sub-view + `static_cast<T>(b+n)` bounds-checked via `addr <tipo> <base>, <off>` + `load <container>` (novo object_format).
+1. Buffer: nao-decaimento + `&b`->`bN*` (ponteiro de buffer) + `b + n` sub-view + `static_cast<T>(b+n)` bounds-checked via `addr <tipo> <base>, <off>` + `load <container>` (novo object_format).
 2. Frame/local: keyword `local` + `[[frame]]` + declaracoes no corpo + slots de stack + directive `local` na Exir.
 3. [[control]]: gate por atributo + SSA + temps nome-spaced (%uN) + aceitar temporario como operando.
 Consolidar os bumps de object_format entre fatias (todas mudam a gramatica da Exir: addr tipado, directive local, temporarios de utilizador). Regra do projeto: registar decisoes aqui e resumir no README quando cada funcionalidade existir.

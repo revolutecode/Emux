@@ -7,7 +7,7 @@ import std
 global Start() i32 {
     // itoa e abs com INT64_MIN.
     local text : B20
-    local n : usize = std::itoa(-9223372036854775807 - 1, &text, 20)
+    local n : usize = std::itoa(-9223372036854775807 - 1, static_cast<u8*>(&text), 20)
     if (n != 20) {
         return 1
     }
@@ -26,7 +26,7 @@ global Start() i32 {
     local path : B32
     local dir : B6 = "C:/dir"
     local file : B4 = "file"
-    local plen : usize = std::join(&path, 32, dir, file)
+    local plen : usize = std::join(static_cast<u8*>(&path), 32, dir, file)
     if (plen != 11) {
         return 5
     }
@@ -40,7 +40,7 @@ global Start() i32 {
     local b : B40 = ""
     local c : B40 = ""
 
-    std::copy(&b, &a, 20)
+    std::copy(static_cast<u8*>(&b), static_cast<u8*>(&a), 20)
     if (std::equal(a, b, 20) != 1) {
         return 7
     }
@@ -48,7 +48,7 @@ global Start() i32 {
         return 8
     }
 
-    std::set(&c, 65, 20)
+    std::set(static_cast<u8*>(&c), 65, 20)
     if (c[0] != 65) {
         return 9
     }

@@ -1010,15 +1010,38 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
 {
     Node& childNode = *node.Children[0];
 
-    // '&b' de um bloco e o endereco do primeiro byte: o decaimento resolve
-    // sem avaliar o bloco como valor.
+    // '&b' de um bloco e o endereco do primeiro byte como ponteiro de
+    // buffer (bN*), nao como u8*. Emite Addr com o tipo do buffer como
+    // pointee; o Exir ainda o representa como ponteiro para u8, mas o tipo
+    // do frontend mantem-se bN*.
     if (node.Operation == UnaryOperation::AddressOf &&
         childNode.GetType() == NodeType::VariableCall &&
         childNode.EvaluatedType.IsBuffer())
     {
-        return ExprResult{
-            DecayBuffer(static_cast<VariableCallNode&>(childNode), ctx), false
-        };
+        auto& varCall = static_cast<VariableCallNode&>(childNode);
+        const std::string name = varCall.Name.Text;
+        const Type ty = varCall.EvaluatedType;
+
+        Exir::Value target;
+        if (auto slotOpt = ctx.FindLocalSlot(name); slotOpt.has_value())
+        {
+            target = Exir::Value::MakeLocal(*slotOpt, ToExirType(ty));
+        }
+        else
+        {
+            target = ctx.MakeGlobalValue(
+                ctx.FindOrImportGlobal(name).value_or(0), ty);
+        }
+
+        const std::uint32_t addrId = ctx.NewTempId();
+        Exir::Instruction inst;
+        inst.Op = Exir::OpCode::Addr;
+        inst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+        inst.DstId = addrId;
+        inst.Operands[0] = target;
+        ctx.Emit(std::move(inst));
+
+        return ExprResult{ Exir::Value::MakeTemp(addrId, inst.ResultTy), false };
     }
 
     // '&funcao' devolve o endereco da funcao como ponteiro opaco (void*).
