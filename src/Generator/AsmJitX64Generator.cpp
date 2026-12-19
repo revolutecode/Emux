@@ -1384,7 +1384,7 @@ void EmitInstruction(
             EMUX_ASM(e.Asm->add(x86::rax, imm(15)));
             EMUX_ASM(e.Asm->and_(x86::rax, imm(-16)));
             EMUX_ASM(e.Asm->sub(x86::rsp, x86::rax));
-            EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(x86::rsp, 32)));
+            EMUX_ASM(e.Asm->mov(x86::rax, x86::rsp));
             StoreSlot(e, slots, inst.DstId, x86::rax);
             return;
         }
@@ -1761,11 +1761,12 @@ void EmitFunction(
             continue;
         }
 
-        // Argumentos empilhados: acima do endereco de retorno (8) e do
-        // push rbp (8, quando nao frameless).
-        const std::uint32_t stackOffset = frameless
-            ? 8 + 8 * (i - paramRegCount)
-            : 16 + 8 * (i - paramRegCount);
+        // Argumentos empilhados: acima do endereco de retorno (8), do
+        // push rbp (8, quando nao frameless) e do shadow space de 32 bytes
+        // exigido pelo Win64.
+        const std::uint32_t shadowArgBytes = isSysV ? 0u : 32u;
+        const std::uint32_t stackOffset = (frameless ? 8u : 16u) +
+            shadowArgBytes + 8u * static_cast<std::uint32_t>(i - paramRegCount);
         EMUX_ASM(e.Asm->mov(x86::rax,
             Sized(frameless
                 ? x86::ptr(x86::rsp, slots.FrameSize + stackOffset)

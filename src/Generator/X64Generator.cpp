@@ -617,11 +617,12 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
             continue;
         }
 
-        // Argumentos empilhados: acima do endereco de retorno (8) e do
-        // push rbp (8, quando nao frameless).
-        const std::uint32_t stackOffset = frameless
-            ? 8 + 8 * (i - paramRegCount)
-            : 16 + 8 * (i - paramRegCount);
+        // Argumentos empilhados: acima do endereco de retorno (8), do
+        // push rbp (8, quando nao frameless) e do shadow space de 32 bytes
+        // exigido pelo Win64.
+        const std::uint32_t shadowArgBytes = isSysV ? 0u : 32u;
+        const std::uint32_t stackOffset = (frameless ? 8u : 16u) +
+            shadowArgBytes + 8u * static_cast<std::uint32_t>(i - paramRegCount);
         const std::string baseReg = frameless ? "rsp" : "rbp";
         text << "    mov rax, [" << baseReg << " + " << stackOffset << "]\n";
         text << "    mov qword " << mem << ", rax\n";
@@ -692,7 +693,7 @@ void X64Generator::EmitInstruction(
             out << "    add rax, 15\n";
             out << "    and rax, -16\n";
             out << "    sub rsp, rax\n";
-            out << "    lea rax, [rsp + 32]\n";
+            out << "    mov rax, rsp\n";
             out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
             return;
         }
