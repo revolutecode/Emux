@@ -19,9 +19,9 @@ global alloc(bytes : usize) u8* {
 // Libera memoria alocada no heap
 global free(ptr : u8*) bool {
     if (ptr == null) {
-        return 1
+        return static_cast<bool>(1)
     }
-    return windows::HeapFree(windows::GetProcessHeap(), 0, ptr) != 0
+    return static_cast<bool>(windows::HeapFree(windows::GetProcessHeap(), 0, ptr) != 0)
 }
 
 // Copia 'count' bytes da origem para o destino.
@@ -90,7 +90,7 @@ global equal(a : b(auto), b : b(auto), count : usize) bool {
         local w : usize = 0
         while (w < words) {
             if (wa[w] != wb[w]) {
-                return 0
+                return static_cast<bool>(0)
             }
             w = w + 1
         }
@@ -99,11 +99,11 @@ global equal(a : b(auto), b : b(auto), count : usize) bool {
     local i : usize = words * 8
     while (i < count) {
         if (a[i] != b[i]) {
-            return 0
+            return static_cast<bool>(0)
         }
         i = i + 1
     }
-    return 1
+    return static_cast<bool>(1)
 }
 
 global mem_equal(a : b(auto), b : b(auto), count : usize) bool {

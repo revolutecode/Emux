@@ -38,7 +38,7 @@ global rt_is_zero(a : u8*, n : u32) u1 {
         acc = acc | a[i]
         i = i + 1
     }
-    return acc == 0
+    return static_cast<u1>(acc == 0)
 }
 
 global rt_cmp(a : u8*, b : u8*, n : u32) i32 {
@@ -61,7 +61,7 @@ global rt_add(dst : u8*, a : u8*, b : u8*, n : u32) u32 {
         // Casts explicitos: em Emux 'u8 + u8' fica em u8 e perderia o
         // transporte antes de chegar ao u32 de 'sum'.
         local sum : u32 = static_cast<u32>(a[i]) + static_cast<u32>(b[i]) + carry
-        dst[i] = sum & 0xFF
+        dst[i] = static_cast<u8>(sum & 0xFF)
         carry = sum >> 8
         i = i + 1
     }
@@ -73,7 +73,7 @@ global rt_sub(dst : u8*, a : u8*, b : u8*, n : u32) void {
     local borrow : i32 = 0
     while (i < n) {
         local diff : i32 = static_cast<i32>(a[i]) - static_cast<i32>(b[i]) - borrow
-        dst[i] = diff & 0xFF
+        dst[i] = static_cast<u8>(diff & 0xFF)
         borrow = diff < 0 ? 1 : 0
         i = i + 1
     }
@@ -84,14 +84,14 @@ global rt_neg(dst : u8*, a : u8*, n : u32) void {
     local carry : u32 = 1
     while (i < n) {
         local value : u32 = static_cast<u32>(~a[i]) + carry
-        dst[i] = value & 0xFF
+        dst[i] = static_cast<u8>(value & 0xFF)
         carry = value >> 8
         i = i + 1
     }
 }
 
 global rt_is_negative(a : u8*, n : u32) u1 {
-    return n != 0 && (a[n - 1] & 0x80) != 0
+    return static_cast<u1>(n != 0 && (a[n - 1] & 0x80) != 0)
 }
 
 global rt_bit_get(a : u8*, index : u32) u32 {
@@ -99,7 +99,7 @@ global rt_bit_get(a : u8*, index : u32) u32 {
 }
 
 global rt_bit_set(a : u8*, index : u32, value : u32) void {
-    local mask : u8 = 1 << (index & 7)
+    local mask : u8 = static_cast<u8>(1 << (index & 7))
     if (value != 0) {
         a[index >> 3] = a[index >> 3] | mask
     } else {
@@ -131,8 +131,8 @@ global rt_shl(dst : u8*, src : u8*, n : u32, count : u32) void {
         return
     }
 
-    local byte_shift : u32 = count >> 3
-    local bit_shift : u32 = count & 7
+    local byte_shift : u32 = static_cast<u32>(count >> 3)
+    local bit_shift : u32 = static_cast<u32>(count & 7)
 
     local i : i32 = static_cast<i32>(n) - 1
     while (i >= 0) {
@@ -144,7 +144,7 @@ global rt_shl(dst : u8*, src : u8*, n : u32, count : u32) void {
                 value = value | (src[j - 1] >> (8 - bit_shift))
             }
         }
-        dst[i] = value & 0xFF
+        dst[i] = static_cast<u8>(value & 0xFF)
         i = i - 1
     }
 }
@@ -157,8 +157,8 @@ global rt_shr_sticky(dst : u8*, dn : u32, src : u8*, sn : u32, count : u64) u32 
     if (count >= total) {
         sticky = rt_is_zero(src, sn) ? 0 : 1
     } else {
-        local byte_shift : u32 = count >> 3
-        local bit_shift : u32 = count & 7
+        local byte_shift : u32 = static_cast<u32>(count >> 3)
+        local bit_shift : u32 = static_cast<u32>(count & 7)
 
         local i : u32 = 0
         while (i < byte_shift && i < sn) {
@@ -176,8 +176,8 @@ global rt_shr_sticky(dst : u8*, dn : u32, src : u8*, sn : u32, count : u64) u32 
         return sticky != 0
     }
 
-    local byte_shift : u32 = count >> 3
-    local bit_shift : u32 = count & 7
+    local byte_shift : u32 = static_cast<u32>(count >> 3)
+    local bit_shift : u32 = static_cast<u32>(count & 7)
 
     local i : u32 = 0
     while (i < dn) {
@@ -186,7 +186,7 @@ global rt_shr_sticky(dst : u8*, dn : u32, src : u8*, sn : u32, count : u64) u32 
         if (bit_shift != 0 && j + 1 < sn) {
             value = value | (src[j + 1] << (8 - bit_shift))
         }
-        dst[i] = value & 0xFF
+        dst[i] = static_cast<u8>(value & 0xFF)
         i = i + 1
     }
 
@@ -205,7 +205,7 @@ global rt_mul_full(dst : u8*, a : u8*, b : u8*, n : u32) void {
         local j : u32 = 0
         while (j < n) {
             local value : u32 = dst[i + j] + ai * b[j] + carry
-            dst[i + j] = value & 0xFF
+            dst[i + j] = static_cast<u8>(value & 0xFF)
             carry = value >> 8
             j = j + 1
         }
@@ -213,7 +213,7 @@ global rt_mul_full(dst : u8*, a : u8*, b : u8*, n : u32) void {
         local k : u32 = i + n
         while (carry != 0 && k < 2 * n) {
             local value : u32 = dst[k] + carry
-            dst[k] = value & 0xFF
+            dst[k] = static_cast<u8>(value & 0xFF)
             carry = value >> 8
             k = k + 1
         }
@@ -237,7 +237,7 @@ global rt_divmod(q : u8*, rem : u8*, a : u8*, aBits : u32, b : u8*, bBytes : u32
             k = k - 1
         }
         rem[0] = rem[0] << 1
-        rem[0] = rem[0] | rt_bit_get(a, i)
+        rem[0] = static_cast<u8>(rem[0] | rt_bit_get(a, i))
 
         local ge : i32 = (rem[bBytes] != 0 || rt_cmp(rem, b, bBytes) >= 0) ? 1 : 0
 
@@ -247,7 +247,7 @@ global rt_divmod(q : u8*, rem : u8*, a : u8*, aBits : u32, b : u8*, bBytes : u32
             while (k2 < rem_bytes) {
                 local bk : i32 = k2 < bBytes ? b[k2] : 0
                 local diff : i32 = rem[k2] - bk - borrow
-                rem[k2] = diff & 0xFF
+                rem[k2] = static_cast<u8>(diff & 0xFF)
                 borrow = diff < 0 ? 1 : 0
                 k2 = k2 + 1
             }
@@ -264,7 +264,7 @@ global rt_add_at(x : u8*, bytes : u32, index : u32) void {
 
     while (byte_index < bytes) {
         local value : u32 = x[byte_index] + add
-        x[byte_index] = value & 0xFF
+        x[byte_index] = static_cast<u8>(value & 0xFF)
         if (value <= 0xFF) {
             return
         }
@@ -295,8 +295,8 @@ global rt_sar(dst : u8*, src : u8*, n : u32, count : u64) void {
         return
     }
 
-    local byte_shift : u32 = count >> 3
-    local bit_shift : u32 = count & 7
+    local byte_shift : u32 = static_cast<u32>(count >> 3)
+    local bit_shift : u32 = static_cast<u32>(count & 7)
 
     local i : u32 = 0
     while (i < n) {
@@ -311,7 +311,7 @@ global rt_sar(dst : u8*, src : u8*, n : u32, count : u64) void {
         } else {
             value = sign
         }
-        dst[i] = value & 0xFF
+        dst[i] = static_cast<u8>(value & 0xFF)
         i = i + 1
     }
 }
@@ -328,7 +328,7 @@ global rt_mul_trunc(dst : u8*, a : u8*, b : u8*, n : u32) void {
         local j : u32 = 0
         while (i + j < n) {
             local value : u32 = dst[i + j] + ai * b[j] + carry
-            dst[i + j] = value & 0xFF
+            dst[i + j] = static_cast<u8>(value & 0xFF)
             carry = value >> 8
             j = j + 1
         }
@@ -576,17 +576,17 @@ global __emux_wsrem(dst : u8*, a : u8*, b : u8*, n : u32) void {
 // We decode it inline
 
 global rt_make_fmt_exponent_bits(spec : u64) u32 {
-    return (spec >> 20) & 0x3F
+    return static_cast<u32>((spec >> 20) & 0x3F)
 }
 
 global rt_make_fmt_precision(spec : u64) u32 {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     return bits - exp_bits
 }
 
 global rt_make_fmt_bytes(spec : u64) u32 {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     return bits / 8
 }
 
@@ -602,7 +602,7 @@ global rt_make_fmt_exponent_max(spec : u64) u64 {
 
 // decode float - returns class (0=finite, 1=zero, 2=inf, 3=nan)
 global rt_f_decode(a : u8*, spec : u64, sign : u32*, exponent : i64*, significand : u8*, significand_bytes : u32) u32 {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
 
@@ -646,7 +646,7 @@ global rt_f_decode(a : u8*, spec : u64, sign : u32*, exponent : i64*, significan
 // Comparacao de floats (classificacao + sinal + expoente + mantissa).
 // Devolve -1, 0 ou +1; 127 quando algum operando e NaN.
 global rt_f_cmp(a : u8*, b : u8*, spec : u64) i32 {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
 
@@ -721,14 +721,14 @@ global rt_f_cmp(a : u8*, b : u8*, spec : u64) i32 {
 }
 
 global rt_f_write_zero(dst : u8*, spec : u64, sign : u32) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local bytes : u32 = bits / 8
     rt_zero(dst, bytes)
     rt_bit_set(dst, bits - 1, sign)
 }
 
 global rt_f_write_inf(dst : u8*, spec : u64, sign : u32) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local bytes : u32 = bits / 8
@@ -742,7 +742,7 @@ global rt_f_write_inf(dst : u8*, spec : u64, sign : u32) void {
 }
 
 global rt_f_write_nan(dst : u8*, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local bytes : u32 = bits / 8
@@ -757,7 +757,7 @@ global rt_f_write_nan(dst : u8*, spec : u64) void {
 
 // Finalize normalized float value
 global rt_f_finalize(dst : u8*, spec : u64, x : u8*, width : u32, base : i64, sticky : u32, tail : i32, sign : u32, scratch : u8*) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local target : u32 = precision + 3
@@ -842,7 +842,7 @@ global rt_f_finalize(dst : u8*, spec : u64, x : u8*, width : u32, base : i64, st
 
 // Float add/sub
 global rt_f_addsub(dst : u8*, a : u8*, b : u8*, spec : u64, subtract : i32) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -935,7 +935,7 @@ global rt_f_addsub(dst : u8*, a : u8*, b : u8*, spec : u64, subtract : i32) void
 
 // Float multiply
 global rt_f_mul(dst : u8*, a : u8*, b : u8*, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -994,7 +994,7 @@ global rt_f_mul(dst : u8*, a : u8*, b : u8*, spec : u64) void {
 
 // Float divide
 global rt_f_div(dst : u8*, a : u8*, b : u8*, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -1085,10 +1085,10 @@ global rt_f_div(dst : u8*, a : u8*, b : u8*, spec : u64) void {
 
 // Float convert
 global rt_f_convert(dst : u8*, src : u8*, dst_spec : u64, src_spec : u64) void {
-    local bits_dst : u32 = dst_spec & 0xFFFFF
+    local bits_dst : u32 = static_cast<u32>(dst_spec & 0xFFFFF)
     local exp_bits_dst : u32 = rt_make_fmt_exponent_bits(dst_spec)
     local precision_dst : u32 = bits_dst - exp_bits_dst
-    local bits_src : u32 = src_spec & 0xFFFFF
+    local bits_src : u32 = static_cast<u32>(src_spec & 0xFFFFF)
     local exp_bits_src : u32 = rt_make_fmt_exponent_bits(src_spec)
     local precision_src : u32 = bits_src - exp_bits_src
 
@@ -1145,7 +1145,7 @@ global rt_f_convert(dst : u8*, src : u8*, dst_spec : u64, src_spec : u64) void {
 
 // Float from int
 global rt_f_from_int(dst : u8*, src : u8*, src_bytes : u32, src_signed : u32, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -1187,7 +1187,7 @@ global rt_f_from_int(dst : u8*, src : u8*, src_bytes : u32, src_signed : u32, sp
 
 // Float to int
 global rt_f_to_int(dst : u8*, dst_bytes : u32, src : u8*, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -1237,7 +1237,7 @@ global rt_scaled_magnitude(dst : u8*, dst_bytes : u32, sig : u8*, sig_bytes : u3
 
 // Float from fixed
 global rt_f_from_fixed(dst : u8*, src : u8*, src_bytes : u32, scale : u32, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -1280,7 +1280,7 @@ global rt_f_from_fixed(dst : u8*, src : u8*, src_bytes : u32, scale : u32, spec 
 
 // Float to fixed
 global rt_f_to_fixed(dst : u8*, dst_bytes : u32, scale : u32, src : u8*, spec : u64) void {
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local exp_bits : u32 = rt_make_fmt_exponent_bits(spec)
     local precision : u32 = bits - exp_bits
     local width : u32 = (precision + 3 + 1 + 7) / 8
@@ -1311,9 +1311,9 @@ global rt_f_to_fixed(dst : u8*, dst_bytes : u32, scale : u32, src : u8*, spec : 
 // ============================================================================
 
 global __emux_q_rescale(dst : u8*, src : u8*, packed : u64, shift : i32) void {
-    local dst_bytes : u32 = packed & 0xFFFF
-    local src_bytes : u32 = (packed >> 16) & 0xFFFF
-    local src_signed : u32 = (packed >> 32) & 1
+    local dst_bytes : u32 = static_cast<u32>(packed & 0xFFFF)
+    local src_bytes : u32 = static_cast<u32>((packed >> 16) & 0xFFFF)
+    local src_signed : u32 = static_cast<u32>((packed >> 32) & 1)
 
     local negative : i32 = (src_signed != 0 && rt_is_negative(src, src_bytes) != 0) ? 1 : 0
     local extra : u32 = shift > 0 ? static_cast<u32>((shift + 7) / 8 + 1) : 0
@@ -1349,8 +1349,8 @@ global __emux_q_rescale(dst : u8*, src : u8*, packed : u64, shift : i32) void {
 }
 
 global __emux_q_mul(dst : u8*, a : u8*, b : u8*, packed : u64) void {
-    local bytes : u32 = packed & 0xFFFF
-    local scale : u32 = (packed >> 32) & 0xFFFF
+    local bytes : u32 = static_cast<u32>(packed & 0xFFFF)
+    local scale : u32 = static_cast<u32>((packed >> 32) & 0xFFFF)
 
     local sign_a : i32 = rt_is_negative(a, bytes) != 0 ? 1 : 0
     local sign_b : i32 = rt_is_negative(b, bytes) != 0 ? 1 : 0
@@ -1376,8 +1376,8 @@ global __emux_q_mul(dst : u8*, a : u8*, b : u8*, packed : u64) void {
 }
 
 global __emux_q_div(dst : u8*, a : u8*, b : u8*, packed : u64) void {
-    local bytes : u32 = packed & 0xFFFF
-    local scale : u32 = (packed >> 32) & 0xFFFF
+    local bytes : u32 = static_cast<u32>(packed & 0xFFFF)
+    local scale : u32 = static_cast<u32>((packed >> 32) & 0xFFFF)
 
     rt_zero(dst, bytes)
 
@@ -1456,7 +1456,7 @@ global __emux_f_neg(dst : u8*, a : u8*, spec : u64) void {
 
     rt_copy(dst, a, bytes)
 
-    local bits : u32 = spec & 0xFFFFF
+    local bits : u32 = static_cast<u32>(spec & 0xFFFFF)
     local top : u32 = bytes - 1
     local sign_bit : u32 = 1 << ((bits - 1) & 7)
     dst[top] = static_cast<u8>(static_cast<u32>(dst[top]) ^ sign_bit)

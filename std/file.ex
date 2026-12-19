@@ -142,7 +142,7 @@ global remove_directory(path : u8*) i32 {
 // Verifica se o ficheiro ou diretorio existe no disco
 global exists(path : u8*) bool {
     local attr : u32 = attributes(path)
-    return attr != 0xFFFFFFFF
+    return static_cast<bool>(attr != 0xFFFFFFFF)
 }
 
 global file_exists(path : u8*) bool {
@@ -153,9 +153,9 @@ global file_exists(path : u8*) bool {
 global is_directory(path : u8*) bool {
     local attr : u32 = attributes(path)
     if (attr == 0xFFFFFFFF) {
-        return 0
+        return static_cast<bool>(0)
     }
-    return (attr & 16) != 0
+    return static_cast<bool>((attr & 16) != 0)
 }
 
 // Retorna o tamanho em bytes de um ficheiro a partir do seu caminho
@@ -190,14 +190,14 @@ global read_all(path : u8*, buffer : u8*, max_bytes : u32) u32 {
 global write_all(path : u8*, data : u8*, bytes : u32) bool {
     local h : FILE = create(path)
     if (h == 0 || h == 0xFFFFFFFFFFFFFFFF) {
-        return 0
+        return static_cast<bool>(0)
     }
 
     local bytes_written : u32 = 0
     local success : i32 = windows::WriteFile(h, data, bytes, &bytes_written, 0)
     close(h)
 
-    return success != 0 && bytes_written == bytes
+    return static_cast<bool>(success != 0 && bytes_written == bytes)
 }
 
 #endif

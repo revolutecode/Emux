@@ -11,7 +11,7 @@
 
 // Retorna 1 se o caractere for barra direta ou invertida, 0 caso contrario
 global is_sep(c : u8) bool {
-    return c == 47 || c == 92 // '/' ou '\\'
+    return static_cast<bool>(c == 47 || c == 92) // '/' ou '\\'
 }
 
 // Retorna o indice do inicio do nome do ficheiro (apos a ultima barra)

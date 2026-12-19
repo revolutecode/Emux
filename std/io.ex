@@ -103,9 +103,9 @@ global print_hex(val : u64) void {
         while (n > 0 && count < 16) {
             local rem : u64 = n % 16
             if (rem < 10) {
-                temp[count] = 48 + rem
+                temp[count] = static_cast<u8>(48 + rem)
             } else {
-                temp[count] = 65 + (rem - 10) // 'A'..'F'
+                temp[count] = static_cast<u8>(65 + (rem - 10)) // 'A'..'F'
             }
             n = n / 16
             count = count + 1

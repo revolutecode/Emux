@@ -90,7 +90,7 @@ global str_copy(dst : u8*, src : b(auto), max_len : usize) usize {
 
 // Verifica se o caractere e digito decimal '0'-'9'
 global is_digit(c : u8) bool {
-    return c >= 48 && c <= 57
+    return static_cast<bool>(c >= 48 && c <= 57)
 }
 
 // Converte caractere para maiusculo
