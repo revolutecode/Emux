@@ -17,7 +17,7 @@ global copy : B8
 global Start() i32 {
     copy = text
     text = "CD"
-    return *copy
+    return copy[0]
 }
 
 
@@ -40,8 +40,8 @@ global Start() i32 {
 global text : B8 = "ABCD"
 
 global Start() i32 {
-    *(text + 3) = 90
-    return *(text + 3)
+    (text + 3)[0] = 90
+    return (text + 3)[0]
 }
 
 
@@ -51,7 +51,7 @@ global Start() i32 {
 [[const]] global text : B13 = "Hello, World"
 
 global Start() i32 {
-    return *(text + 7)
+    return (text + 7)[0]
 }
 
 

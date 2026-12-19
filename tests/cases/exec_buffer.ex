@@ -5,7 +5,7 @@ global text : B8
 
 global Start() i32 {
     text = "AB"
-    return *text
+    return text[0]
 }
 
 
@@ -35,7 +35,7 @@ global Start() i32 {
 [[const]] global text : B8 = "AB"
 
 global Start() i32 {
-    return *text
+    return text[0]
 }
 
 
@@ -45,7 +45,7 @@ global Start() i32 {
 [[const]] global text : B8
 
 global Start() i32 {
-    return *text
+    return text[0]
 }
 
 
@@ -71,7 +71,7 @@ global destination : B16
 global Start() i32 {
     source = "hello"
     destination = source
-    return *destination
+    return destination[0]
 }
 
 
@@ -84,7 +84,7 @@ global copy : B8
 global Start() i32 {
     copy = text
     text = "CD"
-    return *copy
+    return copy[0]
 }
 
 
@@ -95,8 +95,8 @@ global text : B4
 
 global Start() i32 {
     text = "A"
-    *text = 66
-    return *text
+    text[0] = 66
+    return text[0]
 }
 
 
@@ -171,7 +171,7 @@ global Start() i32 {
 
 global Start() i32 {
     text = "AB"
-    return text[1] + *text
+    return text[1] + text[0]
 }
 
 
@@ -186,7 +186,7 @@ global Get() B8 {
 
 global Start() i32 {
     text = "Q"
-    return *Get()
+    return Get()[0]
 }
 
 
@@ -196,7 +196,7 @@ global Start() i32 {
 [[const]] global text : B13 = "Hello, World"
 
 global Start() i32 {
-    return *(text + 7)
+    return (text + 7)[0]
 }
 
 
@@ -206,7 +206,7 @@ global Start() i32 {
 [[const]] global text : B13 = "Hello, World"
 
 global Start() i32 {
-    return *(text + 3 + 4)
+    return (text + 3 + 4)[0]
 }
 
 
@@ -216,8 +216,8 @@ global Start() i32 {
 global text : B8 = "ABCD"
 
 global Start() i32 {
-    *(text + 1) += 1
-    return *text + *(text + 1)
+    (text + 1)[0] += 1
+    return text[0] + (text + 1)[0]
 }
 
 
@@ -227,8 +227,8 @@ global Start() i32 {
 global text : B8 = "ABCD"
 
 global Start() i32 {
-    *(text + 3) = 90
-    return *(text + 3)
+    (text + 3)[0] = 90
+    return (text + 3)[0]
 }
 
 

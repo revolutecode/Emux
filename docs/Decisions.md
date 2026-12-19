@@ -2397,3 +2397,52 @@ rdi/rsi) e `sysv_mul(2, 3, 4, 5, 6, 7)` (6 args via rdi..r9), validando
 passagem de argumentos e valor de retorno.
 
 Suite: 116/116 verde (NASM x64).
+
+=== 2026-12-19: buffers sem decaimento C, literais sem NUL e b(auto) por parametro ===
+
+Pedido: remover a compatibilidade C dos buffers. Um buffer e dono da memoria:
+nao decai para `u8*`, deve ser copiado quando viaja como valor, e o acesso a
+bytes e sempre explicito (`b[i]`, `(b + K)[i]`, `&b`).
+
+Decisao:
+- Literais de string passam a ser do tipo `bN` com exatamente N bytes
+  (sem terminador NUL): `"io"` e `B2`, `"\r\n"` e `B2`. `std::Newline` passa
+  de `B3` para `B2`; `Lowering` copia `Text.size()` bytes em inicializacoes e
+  atribuicoes de literais.
+- Sem decay no frontend: `DecayBufferOrArray` e no-op. O tipo `bN` mantem-se
+  nas expressoes; a conversao para endereco (`u8*`) so acontece
+  explicitamente via `&b` ou internamente no lowering para indexacao/GEP
+  (`GetValue` de buffer chama `DecayBuffer`).
+- Buffers sao agregados por valor: `IsAggregateValue` inclui `IsBuffer`,
+  `AggregateUsesPointer` devolve true para buffers, logo argumentos e retornos
+  viajam por copia (byval/sret) e nunca como referencia ao buffer original.
+- `*buffer` deixa de existir e e erro semantico:
+  "Cannot dereference buffer '<Tipo>'; buffers own memory and are not
+  pointers. Use buffer[0] or an explicit pointer."
+  `&buffer` continua a produzir `u8*`. O parser aplica `ParsePostfix` a
+  expressoes parentesadas para permitir `(text + K)[0]`.
+- Parametros `b(auto)` inferem independentemente o tamanho do buffer de cada
+  argumento: `m_ParamTypeOverrides` em `SemanticAnalyzer` associa cada nome de
+  parametro ao tipo concreto durante a declaracao da instancia, e o mangling
+  inclui todos os tipos de buffer por parametro (`BuildImplicitMangleTypes`).
+  Assim `join` pode receber `B6` e `B4` na mesma chamada e `bytesof(p)` dentro
+  de funcoes genericas reflete o tipo concreto de `p`.
+- `bitsof`/`bytesof`/`typeof` devolvem o valor final e inferem em funcoes
+  genericas com base nos tipos concretos dos parametros.
+- STD: funcoes que escrevem recebem `u8*` (ex.: `dirname(out_buf : u8*,
+  buf_len : usize)`), funcoes que so leem recebem `b(auto)` (`print`,
+  `write_text`, `str_copy`, `join`, ...). Corrigidos `eprintln` (usa
+  `eprint(Newline)` em vez de escrever no stdout), `str_copy` (sem
+  `bytesof(dst)`), separador preservado e zero-fill em `path::join`/`dirname`.
+- Testes convertidos de `*buf`/`*(buf + K)`/`*Enum::Membro` para
+  `buf[0]`/`(buf + K)[0]`/`Enum::Membro[0]`; adicionado caso
+  `buffer_deref_error` em `err_buffer.ex`; expectativas de `err_enum` e
+  `suite.json` atualizadas para os novos tamanhos de literal.
+
+Validacao:
+- Suite completa: 105 passed, 11 failed de 116. As 11 falhas sao crashes
+  pre-existentes do baseline `fc9f20d` (wide/float/fixed/decimal/mod/
+  struct_large/implicit), confirmadas em worktree separado.
+- `exec_std`/`exec_std_O2` (exit 63), `err_buffer`, `err_enum`,
+  `exec_buffer`/`_O2`, `exec_enum`, `exec_expr_ops`/`_O2`, `project_consts`
+  verdes.

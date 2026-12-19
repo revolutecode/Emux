@@ -13,7 +13,7 @@ enum Msg : B16 {
 }
 
 global Start() u8 {
-  return Fail - Warn + *Msg::Hello - 103
+  return Fail - Warn + Msg::Hello[0] - 103
 }
 
 

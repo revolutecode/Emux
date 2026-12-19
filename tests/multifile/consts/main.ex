@@ -2,5 +2,5 @@
 import Text
 
 global Start() i32 {
-    return *Text::greeting
+    return Text::greeting[0]
 }

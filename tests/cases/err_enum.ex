@@ -72,7 +72,7 @@ enum Case_enum_buffer_error_Msg : B16 {
 }
 
 global Start() u8 {
-  return *Case_enum_buffer_error_Msg::Hello
+  return Case_enum_buffer_error_Msg::Hello[0]
 }
 
 // case: enum_buffer_fit_error
@@ -83,7 +83,7 @@ enum Case_enum_buffer_fit_error_Msg : B4 {
 }
 
 global Start() u8 {
-  return *Case_enum_buffer_fit_error_Msg::Hello
+  return Case_enum_buffer_fit_error_Msg::Hello[0]
 }
 
 // case: enum_type_error

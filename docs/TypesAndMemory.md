@@ -36,24 +36,26 @@ global text : B16
 global copy : B16
 
 global Start() i32 {
-    text = "Hello"      // Copia os bytes da string literal (com terminador NUL)
+    text = "Hello"      // Copia os bytes da string literal (sem NUL; resto do bloco fica zero)
     copy = text         // Copia o bloco completo de 16 bytes
-    return *copy        // Lê o primeiro byte: 72 ('H')
+    return copy[0]      // Lê o primeiro byte: 72 ('H')
 }
 ```
 
 ### Regras de Operação com Blocos:
 
-1. **Semelhança e Decaimento**:
-   - Em contexto de chamada ou atribuição a ponteiro, o bloco decai para `u8*` apontando para o primeiro byte.
-   - `&bloco` obtém o endereço do primeiro byte.
-   - `*bloco` acessa o primeiro byte (`bloco[0]`).
+1. **Sem Decaimento Implícito**:
+   - Um bloco (`bN`/`BN`) é dono da memória e **não decai** para `u8*` em nenhum contexto.
+   - Literais de string têm tipo `bN`, onde `N` é o número exato de bytes escritos (sem terminador NUL: `"io"` é `B2`). Quem precisa de uma C string termina-a em NUL explicitamente.
+   - `&bloco` obtém explicitamente um `u8*` apontando para o primeiro byte.
+   - `*bloco` foi removido e é erro de compilação: usa `bloco[0]` ou `(bloco + K)[0]` para views.
    - `bloco[i]` indexa o $i$-ésimo byte diretamente. Índices constantes que excedam a capacidade disparam erro de compilação.
 
 2. **Fatiamento e Truncamento de Janela (Slices)**:
    - **`bloco + K` (Avanço de Cabeça)**: Produz uma *view* deslocada $K$ bytes à frente. O tamanho restante passa a ser $(\text{capacidade} - K)$ bytes em tempo de compilação.
    - **`bloco - K` (Truncamento de Cauda)**: Encolhe a capacidade visível da cauda em $K$ bytes sem mexer no ponteiro base da memória (custo zero em runtime).
    - O offset $K$ deve ser uma constante inteira não-negativa. Se $K > \text{capacidade}$, o compilador bloqueia com erro de *out of bounds*.
+   - Uma view lê-se/escreve-se com indexação: `(bloco + K)[0]`, `(bloco + K)[i]`.
    - Exemplo combinado:
      ```emux
      // No escopo global:
@@ -61,13 +63,16 @@ global Start() i32 {
 
      global Processar() i32 {
          // Fatiamento estatico: avanca 8 bytes de cabecalho e le o primeiro byte do payload
-         local primeiro_byte : i32 = *(pacote + 8)
+         local primeiro_byte : i32 = (pacote + 8)[0]
          return primeiro_byte
      }
      ```
 
-3. **Atribuição entre Blocos**:
+3. **Atribuição, Passagem e Retorno entre Blocos**:
    - `destino = origem`: O compilador valida estaticamente que `origem` cabe no `destino`. Não há cópia parcial silenciosa.
+   - Buffers viajam por **cópia** em atribuições, argumentos e retornos: são donos da memória e nunca viajam como referência. Quem quiser modificar o original pede um ponteiro explícito (`u8*` ou `&bloco`).
+   - Parâmetros `b(auto)` inferem o tamanho do buffer de cada argumento independentemente: `bytesof(p)`/`bitsof(p)` no corpo refletem o tipo concreto do parâmetro. Vários parâmetros `b(auto)` podem receber buffers de tamanhos diferentes na mesma chamada.
+   - Na biblioteca padrão (`std`), funções que escrevem recebem `u8*` e funções que só leem recebem `b(auto)`.
 
 4. **Blocos Locais na Stack**:
    - Um bloco pode ser alocado na moldura de pilha de uma função:
@@ -77,6 +82,7 @@ global Start() i32 {
          // buf vive na stack desta função e é destruído no retorno
      }
      ```
+   - Um `local` sem inicializador é zero-ado; com literal, os bytes do literal são copiados e o resto da capacidade fica a zero.
 
 5. **Comparação de Blocos**:
    - Operadores `==`, `!=`, `<`, `>`, `<=`, `>=` comparam o conteúdo dos blocos lexicograficamente em tempo de execução quando ambos têm conteúdo compatível, após verificação inicial de capacidade.

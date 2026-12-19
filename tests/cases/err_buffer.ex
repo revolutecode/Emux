@@ -126,8 +126,17 @@ global Start() i32 {
 [[const]] global text : B8 = "AB"
 
 global Start() i32 {
-    *text = 67
+    text[0] = 67
     return 0
+}
+
+// case: buffer_deref_error
+[Case_buffer_deref_error]
+
+global text : B4 = "AB"
+
+global Start() i32 {
+    return *text
 }
 
 // case: buffer_const_init_error
@@ -145,7 +154,7 @@ global Start() i32 {
 global text : B8 = "ABCD"
 
 global Start() i32 {
-    return *(text + 8)
+    return (text + 8)[0]
 }
 
 // case: block_cmp_int_error

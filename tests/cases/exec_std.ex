@@ -6,12 +6,13 @@ import std
 
 global Start() i32 {
     // itoa e abs com INT64_MIN.
-    local text : B32
-    local n : usize = std::itoa(-9223372036854775807 - 1, &text, 32)
+    local text : B20
+    local n : usize = std::itoa(-9223372036854775807 - 1, &text, 20)
     if (n != 20) {
         return 1
     }
-    if (std::str_cmp(&text, "-9223372036854775808") != 0) {
+    local expected : B20 = "-9223372036854775808"
+    if (std::str_cmp(text, expected) != 0) {
         return 2
     }
     if (std::abs(-9223372036854775807 - 1) != -9223372036854775807 - 1) {
@@ -23,11 +24,14 @@ global Start() i32 {
 
     // join preserva o separador de p1.
     local path : B32
-    local plen : usize = std::join(&path, 32, "C:/dir", "file")
+    local dir : B6 = "C:/dir"
+    local file : B4 = "file"
+    local plen : usize = std::join(&path, 32, dir, file)
     if (plen != 11) {
         return 5
     }
-    if (std::str_cmp(&path, "C:/dir/file") != 0) {
+    local expected_path : B32 = "C:/dir/file"
+    if (std::str_cmp(path, expected_path) != 0) {
         return 6
     }
 
@@ -36,25 +40,25 @@ global Start() i32 {
     local b : B40 = ""
     local c : B40 = ""
 
-    std::copy(&b + 1, &a + 1, 20)
-    if (std::equal(&a + 1, &b + 1, 20) != 1) {
+    std::copy(&b, &a, 20)
+    if (std::equal(a, b, 20) != 1) {
         return 7
     }
-    if (b[0] != 0) {
+    if (b[20] != 0) {
         return 8
     }
 
-    std::set(&c + 1, 65, 20)
-    if (c[0] != 0) {
+    std::set(&c, 65, 20)
+    if (c[0] != 65) {
         return 9
     }
     if (c[1] != 65) {
         return 10
     }
-    if (c[20] != 65) {
+    if (c[20] != 0) {
         return 11
     }
-    if (std::equal(&a + 1, &c + 1, 20) != 0) {
+    if (std::equal(a, c, 20) != 0) {
         return 12
     }
 
@@ -80,11 +84,10 @@ global Start() i32 {
 // case: string_literal (exit 65)
 [Case_string_literal]
 
-global text : u8*
+global text : B2 = "AB"
 
 global Start() i32 {
-    text = "AB"
-    return *text
+    return text[0]
 }
 
 
@@ -96,20 +99,22 @@ global First(data : u8*) u8 {
 }
 
 global Start() i32 {
-    return First("\x2A")
+    local tmp : B1 = "\x2A"
+    return First(static_cast<u8*>(&tmp))
 }
 
 
 // case: string_shared (exit 104)
 [Case_string_shared]
 
-global first : u8*
-global second : u8*
+global first : B5 = "hello"
+global second : B5 = "hello"
 
 global Start() i32 {
-    first = "hello"
-    second = "hello"
-    return *first
+    if (second[0] != first[0]) {
+        return 1
+    }
+    return first[0]
 }
 
 

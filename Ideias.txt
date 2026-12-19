@@ -41,7 +41,7 @@ completa e a suite fica verde (regra 1).
    - b[0...u8] é o mesmo que b[0]: 8 bits a partir do bit 0.
    - b[0...u7] lê 7 bits a partir do bit 0 (b[0] truncado a u7).
    - b[1...u7] lê 7 bits a partir do bit 7, ou seja, o segundo elemento de 7
-     bits; ao nível do bit, é o equivalente a *(b + 7).
+     bits; ao nível do bit, é o equivalente a (b + 7)[0].
    - b[n...uM] = valor usa a mesma forma e grava M bits a partir do bit n*M.
    Regra: b[n...uM] lê ou escreve M bits a partir do bit n*M. Com M = 8 coincide
    com a indexação por bytes atual. O acesso pode atravessar a fronteira de

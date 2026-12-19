@@ -574,7 +574,7 @@
         "E0205"
       ],
       "messages": [
-        "String literal of 4 bytes does not fit in buffer 'Case_buffer_overflow_error::text' of 2 bytes.",
+        "String literal of 3 bytes does not fit in buffer 'Case_buffer_overflow_error::text' of 2 bytes.",
         "Cannot assign 'u8' to buffer 'Case_buffer_assign_error::text'; expected a string literal or another buffer.",
         "Index 5 is out of bounds for a buffer of 4 bytes.",
         "Buffer slice is out of bounds: wanted 20 bytes, but only 13 bytes remain.",
@@ -585,9 +585,10 @@
         "Buffer argument is declared [[restrict]]; conversion to 'u8*' in function call 'Case_buffer_restrict_arg_error::First' requires an explicit static_cast.",
         "Buffer 'Case_buffer_restrict_return_error::text' is declared [[restrict]]; returning it as 'u8*' requires an explicit static_cast.",
         "Cannot assign to immutable variable 'Case_buffer_const_error::text' declared [[const]].",
+        "Cannot dereference buffer 'b32'; buffers own memory and are not pointers. Use buffer[0] or an explicit pointer.",
         "Cannot write through 'Case_buffer_const_deref_error::text' because it is declared [[const]].",
         "Const buffer 'Case_buffer_const_init_error::text' must be initialized with a string literal.",
-        "Cannot read through an empty buffer view; the slice has no bytes left.",
+        "Index 0 is out of bounds for a buffer of 0 bytes.",
         "Comparison requires two integers, two pointers or two blocks, but got 'b32' and 'i32'."
       ]
     },
@@ -632,7 +633,7 @@
         "Value of enum element 'Red' is not exactly representable in 'Case_enum_overflow_error_Color'.",
         "Auto-incremented value of enum element 'Green' is not exactly representable in 'Case_enum_autoinc_error_Color'.",
         "Enum element 'Hello' of buffer type must be a string literal.",
-        "String literal of 13 bytes does not fit in enum element 'Hello' of 4 bytes.",
+        "String literal of 12 bytes does not fit in enum element 'Hello' of 4 bytes.",
         "Unknown or invalid type 'u4294967296' in enum.",
         "Type 'Case_enum_redefine_error::Case_enum_redefine_error_Color' already defined.",
         "[[step]] expects an integer or 'off', got 'two'.",
