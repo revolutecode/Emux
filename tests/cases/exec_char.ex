@@ -3,5 +3,6 @@
 [Main]
 
 global Start() i32 {
-    return 'A'
+    local c : u8 = 'A'
+    return c
 }

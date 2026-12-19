@@ -1588,6 +1588,14 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
         case NodeType::Literal:
         {
             auto& lit = static_cast<LiteralNode&>(node);
+            if (lit.Value.Type == TokenType::Char)
+            {
+                // Literal de caractere (ex: 'A') e um u8 com o valor ASCII.
+                return MakeNumericConstant(
+                    BigInt(static_cast<std::int64_t>(static_cast<unsigned char>(lit.Value.Text[0]))),
+                    lit.EvaluatedType, ctx);
+            }
+
             if (lit.Value.Type == TokenType::String)
             {
                 // Literais iguais partilham um bloco de dados: o internamento
