@@ -48,7 +48,7 @@ bool SignedLike(const Type& type)
 }
 
 // Formato do float empacotado: bits | (exponent_bits << 20). E o mesmo valor
-// que os helpers __emux_f_* descodificam em runtime.ex.
+// que os helpers __emux_f_* descodificam em runtime.emx.
 std::uint64_t FloatSpec(const Type& type)
 {
     return static_cast<std::uint64_t>(type.Bits) |
@@ -792,7 +792,7 @@ private:
         const std::uint32_t dstBytes = StorageBytes(dst);
         const std::uint32_t srcBytes = StorageBytes(src);
 
-        // Assinatura de cada helper, na ordem exata de runtime.ex:
+        // Assinatura de cada helper, na ordem exata de runtime.emx:
         // (dst, [middle], src, [trailing]).
         std::string helper;
         std::vector<Value> middle;

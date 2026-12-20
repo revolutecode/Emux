@@ -132,7 +132,7 @@ Quatro geradores (x64/x86 NASM, AsmJit x64/x86):
 
 ## Exemplo
 
-`examples/test.ex`:
+`examples/test.emx`:
 
 ```emux
 global println(text : b(auto), size : u32) i32

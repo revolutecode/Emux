@@ -293,7 +293,7 @@ Niveis: O0 devolve copia literal. O1 faz dead code elimination por funcao (buffe
 
 Chave de cache: o nivel altera o codigo gerado, logo faz parte da composicao da chave (compilerHasher.AddDelimited("opt:" + opt)). Pela politica de VERSIONING.md, mudar a composicao da chave obriga object_format 7 -> 8 (mesmo sem mudar a gramatica Exir nem o layout do .emo): um .emo do formato 7 nao pode ser reaproveitado por uma build -O1/-O2 e vice-versa. Compiler mantem-se 0.4.0 (o bump de minor e feito no chore de release, nao aqui).
 
-O front-end e preciso e quase nunca emite codigo morto nem casts identidade em programas bem formados (varrer todos os .exir existentes nao encontrou cast T v, T). O unico gerador natural de load morto encontrado foi um static_cast usado como statement com resultado descartado (ex: static_cast<i32>(g) numa linha a parte): o builder emite %t = load que nao e consumido por ninguem. Um statement de expressao aritmetica (g + 3) e FATAL "Node not solved", por isso o teste DCE usa apenas o cast-statement. Teste dce_dead_load.ex: -O0 tem 2 loads (1 morto), -O1/-O2 tem 1 load, exit 5 em todos. Alem disso, 13 casos de expressao (casts, float_cast, using_types, address_of_param, compound_assign, integer_increment, pointer, buffer_pointer, string_literal, decimal_fixed_assignment, decimal_cast, const_fold, mod_const) correm em -O2 e preservam os exit codes. Smoke completo: 222 verificacoes e 0 falhas.
+O front-end e preciso e quase nunca emite codigo morto nem casts identidade em programas bem formados (varrer todos os .exir existentes nao encontrou cast T v, T). O unico gerador natural de load morto encontrado foi um static_cast usado como statement com resultado descartado (ex: static_cast<i32>(g) numa linha a parte): o builder emite %t = load que nao e consumido por ninguem. Um statement de expressao aritmetica (g + 3) e FATAL "Node not solved", por isso o teste DCE usa apenas o cast-statement. Teste dce_dead_load.emx: -O0 tem 2 loads (1 morto), -O1/-O2 tem 1 load, exit 5 em todos. Alem disso, 13 casos de expressao (casts, float_cast, using_types, address_of_param, compound_assign, integer_increment, pointer, buffer_pointer, string_literal, decimal_fixed_assignment, decimal_cast, const_fold, mod_const) correm em -O2 e preservam os exit codes. Smoke completo: 222 verificacoes e 0 falhas.
 
 Ideias futuras (nao implementadas): [[control]] marca uma funcao que manipula registadores diretamente como variaveis, sem passar pela Exir; [[local]] e o oposto, uma funcao que pode usar variaveis locais (precisa de node proprio no AST e da keyword "local"). Hoje nao ha declaracoes locais dentro de funcao: todas as variaveis sao globais ([Main] var x : T) e os %temp sao so intermediarios de expressao. Alocacao de registadores continua ausente (cada param/temp ocupa um slot de 8 bytes na frame); a otimizacao atual e so ao nivel da Exir.
 
@@ -396,7 +396,7 @@ Estado apos Fase C: build verde e smoke 234/0 (225 + if_else/if_elseif/while_loo
 
 O utilizador colou uma "Especificacao Unificada de Arquitetura e Sintaxe" (6 seccoes) e decidiu FOCAR o trabalho em tres itens, ESCUCING/ADIANDO os restantes:
 
-- ADIADO (§1, §5, parte de §6): a convencao ortogonal minuscula=bits / maiuscula=bytes (U6=6 bytes, Q4.2=4+2 bytes). Blast radius maximo (lexer, TypeParser, Type::ToString, toda a STL, cada .ex/.emo) e redefine silenciosamente o sentido de qN.S (hoje o primeiro numero sao bits TOTAIS e Scale sao os bits fraccionarios; Type.hpp:224 e SemanticAnalyzer.cpp:304-305). Nao entra neste ciclo. A matriz de coercao q/Q (§5) tambem fica para depois.
+- ADIADO (§1, §5, parte de §6): a convencao ortogonal minuscula=bits / maiuscula=bytes (U6=6 bytes, Q4.2=4+2 bytes). Blast radius maximo (lexer, TypeParser, Type::ToString, toda a STL, cada .emx/.emo) e redefine silenciosamente o sentido de qN.S (hoje o primeiro numero sao bits TOTAIS e Scale sao os bits fraccionarios; Type.hpp:224 e SemanticAnalyzer.cpp:304-305). Nao entra neste ciclo. A matriz de coercao q/Q (§5) tambem fica para depois.
 - EM FOCO: (a) buffer nao-decaimento + view/slice + & + static_cast bounds-checked, (b) variaveis locais de frame (`local`/`[[frame]]`), (c) `[[control]]` com temporarios da IR.
 
 DECISAO DE NOMES (fechada com o utilizador): atributo na VARIAVEL que vive na stack = `[[frame]]`; keyword que marca que a FUNCAO emite um frame = `local`. Sem colisao. `[[control]]` mantem-se como atributo de funcao.
@@ -659,7 +659,7 @@ lowerings que existiam no builder textual. Os sintomas eram uma pilha de saltos 
    - Decisao: depois de emitir o terminator, o insert point passa para um bloco novo
      ("dead"). O backend emite sempre `Instructions` antes do `Terminator`, por isso
      qualquer statement atras de um salt incondicional seria reordenado para ANTES do salt.
-     Teste de regressao: `tests/cases/exec_control_loops.ex` (caso `break_dead_code`:
+     Teste de regressao: `tests/cases/exec_control_loops.emx` (caso `break_dead_code`:
      codigo morto atras de `continue`/`break` tem de nao correr).
 
 2. Atribuicao composta (`+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `++`, `--`).
@@ -1546,7 +1546,7 @@ Validacao:
      * W0001 - W0999: Avisos (Warnings)
      * I0001 - I0999: Informacoes e Notas (Notes)
    - Diagnostic agora armazena DiagnosticCode explicitamente e Diagnostics::Print imprime o formato
-     padronizado: file:line:col: level [CODE]: message (ex: tests/cases/foo.ex:10:5: error [E0201]: Variable 'bar' not defined).
+     padronizado: file:line:col: level [CODE]: message (ex: tests/cases/foo.emx:10:5: error [E0201]: Variable 'bar' not defined).
    - Adicionada API rica de consulta no Diagnostics: HasCode(DiagnosticCode), HasCode(string_view),
      GetCodes(), HasWarnings().
    - Mantida sobrecarga de compatibilidade Add(DiagnosticLevel, location, message) com fallback para E0000/W0000/I0000.
@@ -1564,7 +1564,7 @@ Validacao:
      de centenas de processos sequenciais no bash (smoke.sh):
      * Execucao multi-threaded concorrente nos nucleos de hardware via std::thread e atomic counters.
      * Analise in-memory ultra rapida (< 2 ms por caso) para testes de compilacao esperando codigos de diagnostico.
-     * Diretivas de teste declaradas em comentarios no proprio arquivo .ex:
+     * Diretivas de teste declaradas em comentarios no proprio arquivo .emx:
        `// test: exit = 42`
        `// test: error = E0201`
        `// test: trap = ud2`
@@ -2007,7 +2007,7 @@ Decisões:
 - **Obrigatoriedade de `import` (`E0231`)**: símbolos públicos de um módulo só são distribuídos aos módulos que o importam explicitamente; aceder a um símbolo público de outro módulo sem `import` produz `E0231` (`UnimportedModuleSymbol`).
 - **Amizade dirigida (`friend Nome`) e ligação externa**: aceder a um `local` de outro módulo sem ser amigo produz `E0221`. Quando há `friend`, os `local` necessários são promovidos para ligação externa no lowering (`Lowering::Lower`) para que a referência resolva no link entre objetos de módulos distintos.
 - **Ciclos de import permitidos**: removida a rejeição de ciclos (`E0407` no grafo); a resolução semântica opera sobre o projeto inteiro, permitindo `A` importar `B` e `B` importar `A` sem forward declarations.
-- **Migração**: `std/io.ex`, `std/file.ex`, `std/mem.ex`, todos os casos da suíte e `tests/multifile/stl*` → `std*` atualizados para `import` explícito; adicionados `modules_circular` e `modules_friend`.
+- **Migração**: `std/io.emx`, `std/file.emx`, `std/mem.emx`, todos os casos da suíte e `tests/multifile/stl*` → `std*` atualizados para `import` explícito; adicionados `modules_circular` e `modules_friend`.
 
 Validação:
 - `cmake --build --preset fast`
@@ -2078,7 +2078,7 @@ Validacao:
 - `cmake --build build/debug --parallel 4`.
 - `build/debug/emux.exe --test tests/suite.json`: 91/91 (inclui
   `exec_struct_large` em `-O0` e `-O2`, exit 237).
-- `exec_struct_large.ex` tambem validado com `--generator asmjit --linker
+- `exec_struct_large.emx` tambem validado com `--generator asmjit --linker
   builtin` (exit 237). O caminho x86 nao foi executado nesta maquina porque o
   linker tcc apenas suporta x86_64 e faltam as bibliotecas MinGW de 32 bits.
 
@@ -2110,7 +2110,7 @@ Decisoes:
   lista dos quatro tipos aceites.
 - O TestRunner passa a aceitar testes de diagnostico sobre `project.json`
   (erros de configuracao validados pelo pipeline de build, nao pela analise de
-  um `.ex` isolado).
+  um `.emx` isolado).
 
 Validacao:
 - `cmake --build build/debug --parallel 4`.
@@ -2248,7 +2248,7 @@ Validacao:
 - `__emux_wcmp` (NASM local e runtime C) passa a respeitar o parametro de
   sinal: se os bits de sinal diferem, o negativo e menor; caso contrario a
   ordem unsigned preserva a signed. Sem isto `i128 < 0` respondia ao contrario.
-- `std/math.ex` foi reescrito com metaprogramacao: `abs`, `min`, `max`,
+- `std/math.emx` foi reescrito com metaprogramacao: `abs`, `min`, `max`,
   `clamp`, `sign`, `pow`, `sqrt`, `gcd` (recursivo) e `lcm` usam
   `i(auto)`/`u(auto)` e herdam a largura do argumento. `abs` perde o caso
   especial de `INT64_MIN`: em complemento de dois `-INT_MIN == INT_MIN` em
@@ -2392,7 +2392,7 @@ Codegens afetados: X64Generator, AsmJitX64Generator (EmitFunction,
 EmitCall, EmitCallPtr), X86Generator, AsmJitX86Generator (EmitCall,
 EmitCallPtr - caller cleanup com `add esp`).
 
-Teste: `tests/cases/exec_abi_sysv.ex` chama `sysv_add(3, 4)` (2 args via
+Teste: `tests/cases/exec_abi_sysv.emx` chama `sysv_add(3, 4)` (2 args via
 rdi/rsi) e `sysv_mul(2, 3, 4, 5, 6, 7)` (6 args via rdi..r9), validando
 passagem de argumentos e valor de retorno.
 
@@ -2436,7 +2436,7 @@ Decisao:
   `bytesof(dst)`), separador preservado e zero-fill em `path::join`/`dirname`.
 - Testes convertidos de `*buf`/`*(buf + K)`/`*Enum::Membro` para
   `buf[0]`/`(buf + K)[0]`/`Enum::Membro[0]`; adicionado caso
-  `buffer_deref_error` em `err_buffer.ex`; expectativas de `err_enum` e
+  `buffer_deref_error` em `err_buffer.emx`; expectativas de `err_enum` e
   `suite.json` atualizadas para os novos tamanhos de literal.
 
 Validacao:

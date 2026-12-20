@@ -333,7 +333,7 @@ std::vector<TestItem> TestRunner::DiscoverTests()
     }
 
     // Um diretorio com suite.json descreve os testes (saida esperada, erros,
-    // otimizacoes) melhor do que a varredura dos .ex: os casos de erro de
+    // otimizacoes) melhor do que a varredura dos .emx: os casos de erro de
     // compilacao so podem ser distinguidos pela suite.
     if (fs::is_directory(target))
     {
