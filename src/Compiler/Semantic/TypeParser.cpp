@@ -291,7 +291,7 @@ std::optional<Type> TypeParser::Parse(
         );
         break;
     case TypeKind::Buffer:
-        if (bits > maxBufferBits || bits % 8 != 0)
+        if (bits > maxBufferBits)
         {
             result = std::nullopt;
         }

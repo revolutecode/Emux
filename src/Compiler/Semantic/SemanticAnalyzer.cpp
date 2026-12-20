@@ -4068,6 +4068,109 @@ Type SemanticAnalyzer::AnalyzeIndex(
         return node.EvaluatedType;
     }
 
+    // Indexacao por bit explicita: b[indice...tipo] le ou escreve a largura
+    // do tipo a partir do bit 'indice * largura'. O tipo define os bits do
+    // acesso; com sinal muda so a interpretacao (complemento para dois).
+    if (node.BitType.has_value())
+    {
+        auto bitTypeOpt = m_TypeAnalyzer.ResolveType(
+            node.BitType->Text,
+            m_CurrentScopePrefix,
+            node.BitType->Location,
+            [this](std::string_view exprText) -> std::optional<Type>
+            {
+                NodePtr expr = Parser::ParseStandaloneExpression(
+                    exprText, m_Diagnostics, m_CurrentScopePrefix);
+                if (!expr) return std::nullopt;
+                const Type type = AnalyzeExpression(*expr);
+                if (!type.IsValid()) return std::nullopt;
+                return type;
+            });
+
+        if (!bitTypeOpt.has_value() || !bitTypeOpt->IsValid())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.BitType->Location,
+                "Unknown or invalid type '" + node.BitType->Text +
+                "' in bit index."
+            );
+            node.EvaluatedType = Type::MakeInvalid();
+            return node.EvaluatedType;
+        }
+
+        const Type bitType = *bitTypeOpt;
+        if (!bitType.IsInteger())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.BitType->Location,
+                "Bit index type must be an integer, but got '" +
+                bitType.DisplayName() + "'."
+            );
+            node.EvaluatedType = Type::MakeInvalid();
+            return node.EvaluatedType;
+        }
+
+        if (!baseType.IsBuffer())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.GetLocation(),
+                "Bit indexing requires a buffer base, but got '" +
+                baseType.DisplayName() + "'."
+            );
+            node.EvaluatedType = Type::MakeInvalid();
+            return node.EvaluatedType;
+        }
+
+        const std::uint64_t width = bitType.Representation().Bits;
+        const std::uint64_t capacityBits = baseType.Representation().Bits;
+
+        if (width == 0 || width > capacityBits)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.GetLocation(),
+                "Bit width " + std::to_string(width) +
+                " does not fit in a buffer of " +
+                std::to_string(capacityBits) + " bits."
+            );
+            node.EvaluatedType = bitType;
+            return node.EvaluatedType;
+        }
+
+        // Verificacao estatica para indices conhecidos em comptime: o acesso
+        // tem de caber inteiro no buffer. Indices variaveis nao pagam nenhuma
+        // verificacao em runtime (Zero Runtime Bloat).
+        if (const auto index = EvaluateConstExpr(*node.Children[1]))
+        {
+            bool outOfBounds = index->IsNegative() || index->BitLength() > 63;
+
+            if (!outOfBounds)
+            {
+                const std::uint64_t value = index->ToUInt64();
+                const std::uint64_t maxIndex = capacityBits / width - 1;
+                outOfBounds = value > maxIndex;
+            }
+
+            if (outOfBounds)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Bit access at index " + index->ToString() +
+                    " with width " + std::to_string(width) +
+                    " is out of bounds for a buffer of " +
+                    std::to_string(capacityBits) + " bits."
+                );
+            }
+        }
+
+        node.EvaluatedType = bitType;
+        return node.EvaluatedType;
+    }
+
     // Num bloco b o indice e um offset de byte (resultado u8), a menos que
     // seja um array tipado T[N]: ai o indice conta elementos e o resultado e
     // o tipo do elemento.
