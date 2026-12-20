@@ -2202,6 +2202,35 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
         RewriteNonNativeOps(module.Ir, runtimeAvailable, usedHelpers[i]);
     }
 
+    // Regista chamadas diretas a helpers de runtime geradas pelo lowering de
+    // bits (nao via NonNativeLowering::AppendCall) para que sejam injetadas.
+    for (std::size_t i = 0; i < modules.size(); ++i)
+    {
+        Module& module = modules[i];
+        if (module.FromCache || !module.Frontend.AST) continue;
+
+        auto registerCall = [&](const Exir::Instruction& inst)
+        {
+            if (inst.Op == Exir::OpCode::Call && inst.Extra &&
+                !inst.Extra->Text.empty() &&
+                runtimeAvailable.contains(inst.Extra->Text))
+            {
+                usedHelpers[i].insert(inst.Extra->Text);
+            }
+        };
+
+        for (auto& func : module.Ir.Functions)
+        {
+            if (!func) continue;
+            for (auto& block : func->Blocks)
+            {
+                if (!block) continue;
+                for (auto& inst : block->Instructions) registerCall(inst);
+                registerCall(block->Terminator);
+            }
+        }
+    }
+
     // Injeta so as rotinas do runtime alcancaveis a partir dessas chamadas.
     InjectRuntime(modules, runtimeFunctions, runtimeAvailable, usedHelpers);
 
