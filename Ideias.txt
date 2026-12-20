@@ -34,33 +34,6 @@ completa e a suite fica verde (regra 1).
    - Adiada em 2026-12-03: as alterações parciais de [[semicolons]],
      [[nowarn]] e [[werror]] foram abandonadas. A ideia continua por
      implementar na íntegra, incluindo [[control]].
-
-6. Buffers com indexação por bit [criada: 2026-11-15 | estado: pendente]
-   A indexação aceita uma largura explícita: b[indice...tipo]. O indice conta
-   elementos dessa largura e o tipo define quantos bits são lidos ou escritos.
-   - b[0...u8] é o mesmo que b[0]: 8 bits a partir do bit 0.
-   - b[0...u7] lê 7 bits a partir do bit 0 (b[0] truncado a u7).
-   - b[1...u7] lê 7 bits a partir do bit 7, ou seja, o segundo elemento de 7
-     bits; ao nível do bit, é o equivalente a (b + 7)[0].
-   - b[n...uM] = valor usa a mesma forma e grava M bits a partir do bit n*M.
-   Regra: b[n...uM] lê ou escreve M bits a partir do bit n*M. Com M = 8 coincide
-   com a indexação por bytes atual. O acesso pode atravessar a fronteira de
-   bytes (b[1...u7] ocupa o bit 7 do primeiro byte e os bits 0..5 do segundo);
-   numa escrita, os bits vizinhos são preservados.
-   Tipos com sinal (iM) seguem as mesmas regras de layout, indexação e
-   verificação; só muda a interpretação do valor (complemento para dois).
-   Verificação estática: quando n é conhecido em comptime (literal ou expressão
-   dobrada), cada acesso exige n*M + M <= bits disponíveis no buffer (ou na
-   view restante); fora do limite é erro de compilação, tanto na leitura como
-   na escrita. Quando n é variável, verifica-se apenas M <= bits disponíveis (o
-   acesso tem de caber pelo menos uma vez), porque não há verificação de
-   limites em runtime.
-   Zero Runtime Bloat: o índice variável não paga nenhum custo de execução; a
-   segurança do intervalo fica a cargo do programador, como já acontece em b[i]
-   com índice variável.
-   Consequência: buffers deixam de precisar de tamanho múltiplo de 8, porque o
-   acesso deixa de ser só por bytes.
-
 7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: pendente]
    - Multithreading, mutex e operações atómicas como operações da linguagem.
    - As restantes lacunas da ideia original (escrita larga via static_cast,
