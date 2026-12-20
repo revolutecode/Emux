@@ -3,12 +3,12 @@
     {
       "name": "exec_buffer",
       "path": "cases/exec_buffer.emx",
-      "exit": 147
+      "exit": 172
     },
     {
       "name": "exec_buffer",
       "path": "cases/exec_buffer_o2.emx",
-      "exit": 36,
+      "exit": 172,
       "opt": [
         2
       ]
@@ -594,7 +594,8 @@
         "Cannot write through 'Case_buffer_const_deref_error::text' because it is declared [[const]].",
         "Const buffer 'Case_buffer_const_init_error::text' must be initialized with a string literal.",
         "Index 0 is out of bounds for a buffer of 0 bytes.",
-        "Comparison requires two integers, two pointers or two blocks, but got 'b32' and 'i32'."
+        "Comparison requires two integers, two pointers or two blocks, but got 'b32' and 'i32'.",
+        "Bit access at index 4 with width 7 is out of bounds for a buffer of 32 bits."
       ]
     },
     {

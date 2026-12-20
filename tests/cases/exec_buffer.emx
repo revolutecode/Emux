@@ -232,6 +232,81 @@ global Start() i32 {
 }
 
 
+// case: buffer_bit_read_u8 (exit 65)
+[Case_buffer_bit_read_u8]
+
+global text : B8 = "AB"
+
+global Start() i32 {
+    return text[0...u8]
+}
+
+
+// case: buffer_bit_read_u7 (exit 65)
+[Case_buffer_bit_read_u7]
+
+global text : B16 = "AB"
+
+global Start() i32 {
+    return text[0...u7]
+}
+
+
+// case: buffer_bit_read_u7_cross (exit 4)
+[Case_buffer_bit_read_u7_cross]
+
+global text : B16 = "AB"
+
+global Start() i32 {
+    return text[1...u7]
+}
+
+
+// case: buffer_bit_write_u7 (exit 193)
+[Case_buffer_bit_write_u7]
+
+global text : B16
+
+global Start() i32 {
+    text = "AB"
+    text[1...u7] = 5
+    return text[0]
+}
+
+
+// case: buffer_bit_write_u8_equiv (exit 66)
+[Case_buffer_bit_write_u8_equiv]
+
+global text : B4
+
+global Start() i32 {
+    text = "A"
+    text[0...u8] = 66
+    return text[0]
+}
+
+
+// case: buffer_bit_i7 (exit 255)
+[Case_buffer_bit_i7]
+
+global text : B8
+
+global Start() i32 {
+    text[0] = 127
+    return text[0...i7]
+}
+
+
+// case: buffer_bit_nonmultiple8 (exit 65)
+[Case_buffer_bit_nonmultiple8]
+
+global text : B5 = "ABCDE"
+
+global Start() i32 {
+    return text[0...u7]
+}
+
+
 [Main]
 import Case_buffer_block
 import Case_buffer_cast_read
@@ -253,6 +328,13 @@ import Case_buffer_slice
 import Case_buffer_slice_chain
 import Case_buffer_slice_compound
 import Case_buffer_slice_write
+import Case_buffer_bit_read_u8
+import Case_buffer_bit_read_u7
+import Case_buffer_bit_read_u7_cross
+import Case_buffer_bit_write_u7
+import Case_buffer_bit_write_u8_equiv
+import Case_buffer_bit_i7
+import Case_buffer_bit_nonmultiple8
 
 global Start() i32 {
     local acc : i32 = 0
@@ -276,5 +358,12 @@ global Start() i32 {
     acc = (acc * 131 + (static_cast<i32>(Case_buffer_slice_chain::Start()) & 255)) % 251
     acc = (acc * 131 + (static_cast<i32>(Case_buffer_slice_compound::Start()) & 255)) % 251
     acc = (acc * 131 + (static_cast<i32>(Case_buffer_slice_write::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_read_u8::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_read_u7::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_read_u7_cross::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_write_u7::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_write_u8_equiv::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_i7::Start()) & 255)) % 251
+    acc = (acc * 131 + (static_cast<i32>(Case_buffer_bit_nonmultiple8::Start()) & 255)) % 251
     return acc
 }

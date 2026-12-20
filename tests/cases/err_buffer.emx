@@ -172,6 +172,15 @@ global Start() i32 {
     return 0
 }
 
+// case: buffer_bit_oob_static
+[Case_buffer_bit_oob_static]
+
+global text : B4
+
+global Start() i32 {
+    return text[4...u7]
+}
+
 [Main]
 
 global Start() i32 {
