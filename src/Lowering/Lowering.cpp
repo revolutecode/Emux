@@ -1014,6 +1014,156 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
     {
         auto& indexNode = static_cast<IndexNode&>(*node.Target);
 
+        // Indexacao por bit explicita: b[indice...tipo] = valor escreve M bits
+        // a partir do bit indice * M, preservando os bits vizinhos.
+        if (indexNode.BitType.has_value())
+        {
+            ExpressionLowering::ExprResult baseVal =
+                ExpressionLowering::GetValue(*indexNode.Children[0], *m_Context);
+            auto idxVal = ExpressionLowering::GetValue(*indexNode.Children[1], *m_Context);
+            idxVal = ExpressionLowering::Coerce(idxVal, addrType, *m_Context);
+
+            Type bitType = indexNode.EvaluatedType;
+            if (!bitType.IsValid()) bitType = Type::MakeUnsigned(8);
+            const std::uint32_t width = bitType.Representation().Bits;
+            const bool isSigned = bitType.IsSigned();
+
+            // bitOffset = indice * largura (em u64).
+            const std::uint32_t bitOffsetId = m_Context->NewTempId();
+            Exir::Instruction bitOffsetInst;
+            bitOffsetInst.Op = Exir::OpCode::Mul;
+            bitOffsetInst.ResultTy = ToExirType(addrType);
+            bitOffsetInst.DstId = bitOffsetId;
+            bitOffsetInst.Operands[0] = idxVal.Val;
+            bitOffsetInst.Operands[1] = Exir::Value::MakeConstant(
+                static_cast<std::uint64_t>(width), ToExirType(addrType));
+            m_Context->Emit(std::move(bitOffsetInst));
+            ExpressionLowering::ExprResult bitOffset{
+                Exir::Value::MakeTemp(bitOffsetId, ToExirType(addrType)), false };
+
+            // Valor a escrever: coerce para o tipo alvo (mascara implicitamente).
+            ExpressionLowering::ExprResult val =
+                ExpressionLowering::GetValue(*node.Children[0], *m_Context);
+            val = ExpressionLowering::Coerce(val, bitType, *m_Context);
+
+            if (node.CompoundOp)
+            {
+                // Ler valor atual, aplicar composto, escrever de volta.
+                ExpressionLowering::ExprResult current;
+                if (width <= 64)
+                {
+                    const std::uint32_t loadId = m_Context->NewTempId();
+                    Exir::Instruction callInst;
+                    callInst.Op = Exir::OpCode::Call;
+                    callInst.ResultTy = Exir::Type::MakeUnsigned(64);
+                    callInst.DstId = loadId;
+                    callInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                    callInst.Extra->Text = "rt_bits_load64";
+                    {
+                        std::vector<Exir::Value> args;
+                        args.push_back(baseVal.Val);
+                        args.push_back(bitOffset.Val);
+                        args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
+                        callInst.Extra->Arguments = std::move(args);
+                    }
+                    m_Context->Emit(std::move(callInst));
+                    current = ExpressionLowering::ExprResult{
+                        Exir::Value::MakeTemp(loadId, Exir::Type::MakeUnsigned(64)), false };
+                    current = ExpressionLowering::Coerce(current, bitType, *m_Context);
+                }
+                else
+                {
+                    const std::uint32_t scratchBytes = (width + 7) / 8;
+                    const std::uint32_t slotId =
+                        m_Context->NewRegionLocal(scratchBytes);
+                    ExpressionLowering::ExprResult scratchAddr =
+                        ExpressionLowering::AddressOfLocal(*m_Context, slotId, bitType);
+
+                    Exir::Instruction readInst;
+                    readInst.Op = Exir::OpCode::Call;
+                    readInst.ResultTy = Exir::Type::MakeVoid();
+                    readInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                    readInst.Extra->Text = "rt_bits_read";
+                    {
+                        std::vector<Exir::Value> args;
+                        args.push_back(scratchAddr.Val);
+                        args.push_back(Exir::Value::MakeConstant(scratchBytes, Exir::Type::MakeUnsigned(32)));
+                        args.push_back(baseVal.Val);
+                        args.push_back(bitOffset.Val);
+                        args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
+                        args.push_back(Exir::Value::MakeConstant(isSigned ? 1u : 0u, Exir::Type::MakeUnsigned(32)));
+                        readInst.Extra->Arguments = std::move(args);
+                    }
+                    m_Context->Emit(std::move(readInst));
+
+                    const std::uint32_t valId = m_Context->NewTempId();
+                    Exir::Instruction loadInst;
+                    loadInst.Op = Exir::OpCode::Load;
+                    loadInst.ResultTy = ToExirType(bitType);
+                    loadInst.DstId = valId;
+                    loadInst.Operands[0] = scratchAddr.Val;
+                    m_Context->Emit(std::move(loadInst));
+                    current = ExpressionLowering::ExprResult{
+                        Exir::Value::MakeTemp(valId, ToExirType(bitType)), false };
+                }
+
+                val = ApplyCompound(
+                    current, val, *node.CompoundOp, bitType, *m_Context);
+            }
+
+            if (width <= 64)
+            {
+                // rt_bits_store64(base, bitOffset, width, value)
+                Exir::Instruction callInst;
+                callInst.Op = Exir::OpCode::Call;
+                callInst.ResultTy = Exir::Type::MakeVoid();
+                callInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                callInst.Extra->Text = "rt_bits_store64";
+                {
+                    std::vector<Exir::Value> args;
+                    args.push_back(baseVal.Val);
+                    args.push_back(bitOffset.Val);
+                    args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
+                    args.push_back(val.Val);
+                    callInst.Extra->Arguments = std::move(args);
+                }
+                m_Context->Emit(std::move(callInst));
+            }
+            else
+            {
+                // Escreve o valor na regiao de scratch e copia para o buffer bit a bit.
+                const std::uint32_t scratchBytes = (width + 7) / 8;
+                const std::uint32_t slotId =
+                    m_Context->NewRegionLocal(scratchBytes);
+                ExpressionLowering::ExprResult scratchAddr =
+                    ExpressionLowering::AddressOfLocal(*m_Context, slotId, bitType);
+
+                Exir::Instruction storeInst;
+                storeInst.Op = Exir::OpCode::Store;
+                storeInst.ResultTy = ToExirType(bitType);
+                storeInst.Operands[0] = val.Val;
+                storeInst.Operands[1] = scratchAddr.Val;
+                m_Context->Emit(std::move(storeInst));
+
+                Exir::Instruction writeInst;
+                writeInst.Op = Exir::OpCode::Call;
+                writeInst.ResultTy = Exir::Type::MakeVoid();
+                writeInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                writeInst.Extra->Text = "rt_bits_write";
+                {
+                    std::vector<Exir::Value> args;
+                    args.push_back(baseVal.Val);
+                    args.push_back(bitOffset.Val);
+                    args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
+                    args.push_back(scratchAddr.Val);
+                    writeInst.Extra->Arguments = std::move(args);
+                }
+                m_Context->Emit(std::move(writeInst));
+            }
+
+            return;
+        }
+
         // Um bloco ja decai para o endereco do primeiro byte em contexto de
         // valor; um ponteiro T* e lido e o indice escala por sizeof(T).
         ExpressionLowering::ExprResult baseVal =

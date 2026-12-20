@@ -1814,6 +1814,97 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
         {
             auto& indexNode = static_cast<IndexNode&>(node);
 
+            // Indexacao por bit explicita: b[indice...tipo] le M bits a partir
+            // do bit indice * M. Com M = 8 coincide com a indexacao por bytes.
+            if (indexNode.BitType.has_value())
+            {
+                // O buffer decai para o endereco do primeiro byte (u8*).
+                ExprResult baseVal = GetValue(*indexNode.Children[0], ctx);
+                auto idxVal = GetValue(*indexNode.Children[1], ctx);
+                const Type addrType = Type::MakeUnsigned(ctx.pointerBits);
+                idxVal = Coerce(idxVal, addrType, ctx);
+
+                Type bitType = indexNode.EvaluatedType;
+                if (!bitType.IsValid()) bitType = Type::MakeUnsigned(8);
+                const std::uint32_t width = bitType.Representation().Bits;
+                const bool isSigned = bitType.IsSigned();
+
+                // bitOffset = indice * largura (em u64).
+                const std::uint32_t bitOffsetId = ctx.NewTempId();
+                Exir::Instruction bitOffsetInst;
+                bitOffsetInst.Op = Exir::OpCode::Mul;
+                bitOffsetInst.ResultTy = ToExirType(addrType);
+                bitOffsetInst.DstId = bitOffsetId;
+                bitOffsetInst.Operands[0] = idxVal.Val;
+                bitOffsetInst.Operands[1] = Exir::Value::MakeConstant(
+                    static_cast<std::uint64_t>(width), ToExirType(addrType));
+                ctx.Emit(std::move(bitOffsetInst));
+                ExprResult bitOffset{
+                    Exir::Value::MakeTemp(bitOffsetId, ToExirType(addrType)), false };
+
+                if (width <= 64)
+                {
+                    // rt_bits_load64(base, bitOffset, width) -> u64
+                    const std::uint32_t loadId = ctx.NewTempId();
+                    Exir::Instruction callInst;
+                    callInst.Op = Exir::OpCode::Call;
+                    callInst.ResultTy = Exir::Type::MakeUnsigned(64);
+                    callInst.DstId = loadId;
+                    callInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                    callInst.Extra->Text = "rt_bits_load64";
+                    {
+                        std::vector<Exir::Value> args;
+                        args.push_back(baseVal.Val);
+                        args.push_back(bitOffset.Val);
+                        args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
+                        callInst.Extra->Arguments = std::move(args);
+                    }
+                    ctx.Emit(std::move(callInst));
+                    ExprResult loaded{
+                        Exir::Value::MakeTemp(loadId, Exir::Type::MakeUnsigned(64)), false };
+
+                    // Coerce trunca para a largura alvo; o backend estende o
+                    // sinal para tipos assinados (EmitIsolate usa sar).
+                    return Coerce(loaded, bitType, ctx);
+                }
+
+                // Largura acima de 64 bits: regiao de scratch + leitura
+                // generica byte a byte.
+                const std::uint32_t scratchBytes = (width + 7) / 8;
+                const std::uint32_t slotId = ctx.NewRegionLocal(scratchBytes);
+                ExprResult scratchAddr =
+                    AddressOfLocal(ctx, slotId, bitType);
+
+                // rt_bits_read(scratch, scratchBytes, base, bitOffset, width, sign)
+                Exir::Instruction readInst;
+                readInst.Op = Exir::OpCode::Call;
+                readInst.ResultTy = Exir::Type::MakeVoid();
+                readInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                readInst.Extra->Text = "rt_bits_read";
+                readInst.Extra->Arguments = {
+                    scratchAddr.Val,
+                    Exir::Value::MakeConstant(
+                        scratchBytes, Exir::Type::MakeUnsigned(32)),
+                    baseVal.Val,
+                    bitOffset.Val,
+                    Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)),
+                    Exir::Value::MakeConstant(
+                        isSigned ? 1u : 0u, Exir::Type::MakeUnsigned(32))
+                };
+                ctx.Emit(std::move(readInst));
+
+                // Carrega a regiao como o tipo alvo.
+                const std::uint32_t valId = ctx.NewTempId();
+                Exir::Instruction loadInst;
+                loadInst.Op = Exir::OpCode::Load;
+                loadInst.ResultTy = ToExirType(bitType);
+                loadInst.DstId = valId;
+                loadInst.Operands[0] = scratchAddr.Val;
+                ctx.Emit(std::move(loadInst));
+                return ExprResult{
+                    Exir::Value::MakeTemp(valId, ToExirType(bitType)), true };
+            }
+
             // Um bloco ja decai para o endereco do primeiro byte em contexto
             // de valor; um ponteiro T* e lido e o indice escala por sizeof(T).
             ExprResult baseVal = GetValue(*indexNode.Children[0], ctx);
