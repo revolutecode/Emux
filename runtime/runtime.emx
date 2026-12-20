@@ -107,6 +107,101 @@ global rt_bit_set(a : u8*, index : u32, value : u32) void {
     }
 }
 
+global rt_bits_load64(src : u8*, bitOffset : u32, bitCount : u32) u64 {
+    local base : u32 = bitOffset >> 3
+    local shift : u32 = bitOffset & 7
+    local totalBits : u32 = shift + bitCount
+    local bytes : u32 = (totalBits + 7) / 8
+    local acc : u64 = 0
+    local i : u32 = 0
+    while (i < bytes && i < 8) {
+        local idx : u32 = base + i
+        local byteVal : u64 = static_cast<u64>(src[idx])
+        acc = acc | (byteVal << static_cast<u32>(i * 8))
+        i = i + 1
+    }
+    local result : u64 = acc >> shift
+    if (bytes > 8 && shift != 0) {
+        local extra : u64 = static_cast<u64>(src[base + 8])
+        result = result | (extra << static_cast<u32>(64 - shift))
+    }
+    if (bitCount < 64) {
+        local mask : u64 = static_cast<u64>((static_cast<u64>(1) << bitCount) - 1)
+        result = result & mask
+    }
+    return result
+}
+
+global rt_bits_store64(dst : u8*, bitOffset : u32, bitCount : u32, value : u64) void {
+    local base : u32 = bitOffset >> 3
+    local shift : u32 = bitOffset & 7
+    local k : u32 = 0
+    while (k < bitCount) {
+        local bitValue : u32 = static_cast<u32>((value >> k) & 1)
+        local targetBit : u32 = k + shift
+        local byteIndex : u32 = base + static_cast<u32>(targetBit >> 3)
+        local mask : u8 = static_cast<u8>(1 << (targetBit & 7))
+        if (bitValue != 0) {
+            dst[byteIndex] = dst[byteIndex] | mask
+        } else {
+            dst[byteIndex] = dst[byteIndex] & ~mask
+        }
+        k = k + 1
+    }
+}
+
+global rt_bits_read(dst : u8*, dstBytes : u32, src : u8*, bitOffset : u32, bitCount : u32, sign : u32) void {
+    local i : u32 = 0
+    while (i < dstBytes) {
+        dst[i] = 0
+        i = i + 1
+    }
+
+    local base : u32 = bitOffset >> 3
+    local shift : u32 = bitOffset & 7
+    local k : u32 = 0
+    while (k < bitCount) {
+        local srcBit : u32 = k + shift
+        local srcIndex : u32 = base + static_cast<u32>(srcBit >> 3)
+        local bitValue : u32 = static_cast<u32>((static_cast<u32>(src[srcIndex]) >> (srcBit & 7)) & 1)
+        if (bitValue != 0) {
+            local outByte : u32 = k >> 3
+            local outMask : u8 = static_cast<u8>(1 << (k & 7))
+            dst[outByte] = dst[outByte] | outMask
+        }
+        k = k + 1
+    }
+
+    local top : u32 = bitCount & 7
+    if (top != 0 && dstBytes != 0) {
+        local last : u32 = dstBytes - 1
+        local mask : u32 = (1 << top) - 1
+        if (sign != 0 && (static_cast<u32>(dst[last]) & (1 << (top - 1))) != 0) {
+            dst[last] = static_cast<u8>(
+                static_cast<u32>(dst[last]) | (0xFF ^ mask)
+            )
+        }
+    }
+}
+
+global rt_bits_write(dst : u8*, bitOffset : u32, bitCount : u32, src : u8*) void {
+    local base : u32 = bitOffset >> 3
+    local shift : u32 = bitOffset & 7
+    local k : u32 = 0
+    while (k < bitCount) {
+        local bitValue : u32 = static_cast<u32>((static_cast<u32>(src[k >> 3]) >> (k & 7)) & 1)
+        local targetBit : u32 = k + shift
+        local byteIndex : u32 = base + static_cast<u32>(targetBit >> 3)
+        local mask : u8 = static_cast<u8>(1 << (targetBit & 7))
+        if (bitValue != 0) {
+            dst[byteIndex] = dst[byteIndex] | mask
+        } else {
+            dst[byteIndex] = dst[byteIndex] & ~mask
+        }
+        k = k + 1
+    }
+}
+
 global rt_bit_len(a : u8*, n : u32) u32 {
     local i : i32 = static_cast<i32>(n) - 1
     while (i >= 0) {
