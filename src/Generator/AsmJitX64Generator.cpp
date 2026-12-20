@@ -158,9 +158,15 @@ struct Emitter
     const ModuleNames* Names = nullptr;
     const Exir::Ir* Module = nullptr;
     Abi currentAbi = Abi::Cdecl;
+    bool defaultSysV = false;
     std::unordered_map<std::string, Label> Externals;
     const std::unordered_map<std::uint32_t, Label>* BlockLabels = nullptr;
 };
+
+inline bool IsSysVAbi(const Emitter& e, Abi abi)
+{
+    return abi == Abi::SysV || (abi == Abi::Cdecl && e.defaultSysV);
+}
 
 // Resolve o nome real de uma funcao do runtime injetado: o runtime e copiado
 // para cada modulo com o sufixo _<ModuleName>, pelo que o nome base usado pelo
@@ -1095,7 +1101,8 @@ void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const bool isSysV = e.currentAbi == Abi::SysV;
+    const bool isSysV = IsSysVAbi(e, inst.Extra ? inst.Extra->CallConv : Abi::Cdecl);
+    const bool callerIsSysV = IsSysVAbi(e, e.currentAbi);
     static const x86::Gp sysvArgRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
     static const x86::Gp win64ArgRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
     const x86::Gp* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
@@ -1118,7 +1125,8 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     const std::uint32_t reserved =
         (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
-    if (stackCount > 0)
+    const bool needStackAlloc = stackCount > 0 || (callerIsSysV && !isSysV);
+    if (needStackAlloc)
     {
         EMUX_ASM(e.Asm->sub(x86::rsp, imm(reserved)));
     }
@@ -1150,7 +1158,7 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
     EMUX_ASM(e.Asm->call(GetExternal(e, inst.Extra->Text)));
 
-    if (stackCount > 0)
+    if (needStackAlloc)
     {
         EMUX_ASM(e.Asm->add(x86::rsp, imm(reserved)));
     }
@@ -1170,7 +1178,8 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    const bool isSysV = e.currentAbi == Abi::SysV;
+    const bool isSysV = IsSysVAbi(e, inst.Extra ? inst.Extra->CallConv : Abi::Cdecl);
+    const bool callerIsSysV = IsSysVAbi(e, e.currentAbi);
     static const x86::Gp sysvArgRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
     static const x86::Gp win64ArgRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
     const x86::Gp* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
@@ -1193,7 +1202,8 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     const std::uint32_t reserved =
         (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
-    if (stackCount > 0)
+    const bool needStackAlloc = stackCount > 0 || (callerIsSysV && !isSysV);
+    if (needStackAlloc)
     {
         EMUX_ASM(e.Asm->sub(x86::rsp, imm(reserved)));
     }
@@ -1228,7 +1238,7 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     EmitPointer(e, inst.Operands[0], x86::r11, slots);
     EMUX_ASM(e.Asm->call(x86::r11));
 
-    if (stackCount > 0)
+    if (needStackAlloc)
     {
         EMUX_ASM(e.Asm->add(x86::rsp, imm(reserved)));
     }
@@ -1248,11 +1258,6 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
 void EmitMemcpyOrMemset(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("asmjit x64: non-literal size in memcpy/memset.");
-    }
-
     EMUX_ASM(e.Asm->push(x86::rsi));
     EMUX_ASM(e.Asm->push(x86::rdi));
     EmitPointer(e, inst.Operands[0], x86::rdi, slots);
@@ -1261,12 +1266,30 @@ void EmitMemcpyOrMemset(Emitter& e, const Exir::Instruction& inst, StackSlots& s
     {
         EmitPointer(e, inst.Operands[1], x86::rsi, slots);
     }
-    else
+    else if (inst.Operands[1].Kind == Exir::ValueKind::Constant)
     {
         EMUX_ASM(e.Asm->mov(x86::al, imm(static_cast<int>(inst.Operands[1].Imm & 0xFF))));
     }
+    else
+    {
+        const Exir::Type valTy = inst.Operands[1].Ty.IsValid()
+            ? inst.Operands[1].Ty
+            : Exir::Type::MakeUnsigned(8);
+        EmitOperand(e, inst.Operands[1], valTy, x86::rax, slots);
+    }
 
-    EmitImmediate(e, inst.Operands[2].Imm, x86::rcx);
+    if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
+    {
+        EmitImmediate(e, inst.Operands[2].Imm, x86::rcx);
+    }
+    else
+    {
+        const Exir::Type sizeTy = inst.Operands[2].Ty.IsValid()
+            ? inst.Operands[2].Ty
+            : Exir::Type::MakeUnsigned(64);
+        EmitOperand(e, inst.Operands[2], sizeTy, x86::rcx, slots);
+    }
+
     if (inst.Op == Exir::OpCode::Memcpy)
     {
         EMUX_ASM(e.Asm->rep().movsb());
@@ -1281,11 +1304,6 @@ void EmitMemcpyOrMemset(Emitter& e, const Exir::Instruction& inst, StackSlots& s
 
 void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
-    if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("asmjit x64: non-literal size in memcmp.");
-    }
-
     const Label equal = e.Asm->new_label();
     const Label done = e.Asm->new_label();
 
@@ -1293,7 +1311,19 @@ void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     EMUX_ASM(e.Asm->push(x86::rdi));
     EmitPointer(e, inst.Operands[0], x86::rsi, slots);
     EmitPointer(e, inst.Operands[1], x86::rdi, slots);
-    EMUX_ASM(e.Asm->mov(x86::ecx, imm(static_cast<int>(inst.Operands[2].Imm))));
+    if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
+    {
+        EmitImmediate(e, inst.Operands[2].Imm, x86::rcx);
+    }
+    else
+    {
+        const Exir::Type sizeTy = inst.Operands[2].Ty.IsValid()
+            ? inst.Operands[2].Ty
+            : Exir::Type::MakeUnsigned(64);
+        EmitOperand(e, inst.Operands[2], sizeTy, x86::rcx, slots);
+    }
+    EMUX_ASM(e.Asm->test(x86::rcx, x86::rcx));
+    EMUX_ASM(e.Asm->je(equal));
     EMUX_ASM(e.Asm->repe().cmpsb());
     EMUX_ASM(e.Asm->je(equal));
     EMUX_ASM(e.Asm->mov(x86::eax, imm(1)));
@@ -1312,16 +1342,24 @@ void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 void EmitSelect(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
     const Exir::Type& type = inst.ResultTy;
-
-    if (IsRegion(type))
-    {
-        throw std::runtime_error(
-            "asmjit x64: select on '" + type.ToString() + "' is not implemented yet.");
-    }
-
     const Exir::Type condType = inst.Operands[0].Ty.IsValid()
         ? inst.Operands[0].Ty
         : Exir::Type::MakeUnsigned(8);
+
+    if (IsRegion(type))
+    {
+        const Label useFalse = e.Asm->new_label();
+        const Label done = e.Asm->new_label();
+        EmitOperand(e, inst.Operands[0], condType, x86::rdx, slots);
+        EMUX_ASM(e.Asm->test(x86::rdx, x86::rdx));
+        EMUX_ASM(e.Asm->je(useFalse));
+        EmitWideCopy(e, inst.Operands[1], inst.DstId, StorageBytes(type), slots, false);
+        EMUX_ASM(e.Asm->jmp(done));
+        EMUX_ASM(e.Asm->bind(useFalse));
+        EmitWideCopy(e, inst.Operands[2], inst.DstId, StorageBytes(type), slots, false);
+        EMUX_ASM(e.Asm->bind(done));
+        return;
+    }
 
     EmitOperand(e, inst.Operands[0], condType, x86::rdx, slots);
     EmitOperand(e, inst.Operands[1], type, x86::rax, slots);
@@ -1380,11 +1418,25 @@ void EmitInstruction(
 
         case Exir::OpCode::Alloca:
         {
+            const bool isSysV = IsSysVAbi(e, e.currentAbi);
             EmitOperand(e, inst.Operands[0], inst.Operands[0].Ty, x86::rax, slots);
             EMUX_ASM(e.Asm->add(x86::rax, imm(15)));
             EMUX_ASM(e.Asm->and_(x86::rax, imm(-16)));
+            if (!isSysV)
+            {
+                // Reserva 32 bytes de shadow space abaixo da VLA para que calls
+                // subsequentes em Win64 nao sobrescrevam o inicio do buffer.
+                EMUX_ASM(e.Asm->add(x86::rax, imm(32)));
+            }
             EMUX_ASM(e.Asm->sub(x86::rsp, x86::rax));
-            EMUX_ASM(e.Asm->mov(x86::rax, x86::rsp));
+            if (isSysV)
+            {
+                EMUX_ASM(e.Asm->mov(x86::rax, x86::rsp));
+            }
+            else
+            {
+                EMUX_ASM(e.Asm->lea(x86::rax, x86::ptr(x86::rsp, 32)));
+            }
             StoreSlot(e, slots, inst.DstId, x86::rax);
             return;
         }
@@ -1394,15 +1446,21 @@ void EmitInstruction(
             EmitPointer(e, inst.Operands[0], x86::rax, slots);
             EmitOperand(e, inst.Operands[1], inst.Operands[1].Ty, x86::rcx, slots);
 
-            if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
+            if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
             {
-                throw std::runtime_error("asmjit x64: non-literal 'gep' scale.");
+                const std::uint64_t scale = inst.Operands[2].Imm;
+                if (scale != 1)
+                {
+                    EMUX_ASM(e.Asm->imul(x86::rcx, x86::rcx, imm(static_cast<std::int64_t>(scale))));
+                }
             }
-
-            const std::uint64_t scale = inst.Operands[2].Imm;
-            if (scale != 1)
+            else
             {
-                EMUX_ASM(e.Asm->imul(x86::rcx, x86::rcx, imm(static_cast<std::int64_t>(scale))));
+                const Exir::Type scaleTy = inst.Operands[2].Ty.IsValid()
+                    ? inst.Operands[2].Ty
+                    : Exir::Type::MakeUnsigned(64);
+                EmitOperand(e, inst.Operands[2], scaleTy, x86::rdx, slots);
+                EMUX_ASM(e.Asm->imul(x86::rcx, x86::rdx));
             }
 
             EMUX_ASM(e.Asm->add(x86::rax, x86::rcx));
@@ -1559,6 +1617,10 @@ void EmitInstruction(
             EmitCallPtr(e, inst, slots);
             return;
 
+        case Exir::OpCode::Fence:
+            EMUX_ASM(e.Asm->mfence());
+            return;
+
         case Exir::OpCode::Trap:
             EMUX_ASM(e.Asm->ud2());
             return;
@@ -1623,6 +1685,32 @@ void EmitTerminator(
             return;
         }
 
+        case Exir::OpCode::Switch:
+        {
+            const Exir::Value& val = inst.Operands[0];
+            const Exir::Type valTy = val.Ty.IsValid() ? val.Ty : Exir::Type::MakeUnsigned(64);
+            EmitOperand(e, val, valTy, x86::rax, slots);
+            if (inst.Extra)
+            {
+                const auto& args = inst.Extra->Arguments;
+                for (std::size_t i = 0; i + 1 < args.size(); i += 2)
+                {
+                    if (args[i].Kind == Exir::ValueKind::Constant)
+                    {
+                        EmitImmediate(e, args[i].Imm, x86::rcx);
+                    }
+                    else
+                    {
+                        EmitOperand(e, args[i], valTy, x86::rcx, slots);
+                    }
+                    EMUX_ASM(e.Asm->cmp(x86::rax, x86::rcx));
+                    EMUX_ASM(e.Asm->je(blockLabel(args[i + 1].Id)));
+                }
+            }
+            EMUX_ASM(e.Asm->jmp(blockLabel(inst.Operands[1].Id)));
+            return;
+        }
+
         case Exir::OpCode::Ret:
         {
             const Exir::Value& value = inst.Operands[0];
@@ -1674,20 +1762,16 @@ void EmitFunction(
         ScratchMem(slots, i);
     }
 
-    for (const auto& block : function.Blocks)
-    {
-        if (!block) continue;
-        for (const Exir::Instruction& inst : block->Instructions)
-        {
-            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid() &&
-                inst.Op != Exir::OpCode::Store &&
-                inst.Op != Exir::OpCode::Memcpy &&
-                inst.Op != Exir::OpCode::Memset)
-            {
-                slots.AllocateTemp(inst.DstId, static_cast<int>(SlotBytes(inst.ResultTy)));
-            }
-        }
-    }
+    PreAllocateTempsWithReuse(
+        slots,
+        function,
+        [](const Exir::Instruction& inst) {
+            return inst.Op != Exir::OpCode::Store &&
+                   inst.Op != Exir::OpCode::Memcpy &&
+                   inst.Op != Exir::OpCode::Memset;
+        },
+        [](const Exir::Type& ty) { return SlotBytes(ty); }
+    );
 
     std::unordered_map<std::uint32_t, Label> blockLabels;
     for (const auto& block : function.Blocks)
@@ -1706,13 +1790,13 @@ void EmitFunction(
 
     // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
     // empilhados (6+ no SysV, 5+ no Win64).
-    const bool isSysV = function.Convention == Abi::SysV;
+    const bool isSysV = IsSysVAbi(e, function.Convention);
     const int sysvParamRegCount = 6;
     const int win64ParamRegCount = 4;
     const int maxParamRegs = isSysV ? sysvParamRegCount : win64ParamRegCount;
     const bool frameless = function.IsNoFrame &&
         !function.HasDynamicAlloca &&
-        function.Parameters.size() <= maxParamRegs;
+        function.Parameters.size() <= static_cast<std::size_t>(maxParamRegs);
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
     // Tamanho total da frame: locais + shadow space (32) apenas para Win64.
@@ -1980,6 +2064,7 @@ int AsmJitX64Generator::GenerateModule(
         emitter.Text = text;
         emitter.Data = data;
         emitter.RData = rdata;
+        emitter.defaultSysV = (m_ObjectFormat == ObjectFormat::Elf);
         emitter.Bss = bss;
         emitter.Names = &names;
         emitter.Module = &module;

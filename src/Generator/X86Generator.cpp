@@ -925,15 +925,18 @@ void X86Generator::EmitGep(std::ostringstream& out, const Exir::Instruction& ins
     LoadPointerInto("eax", inst.Operands[0], out, slots);
     LoadScalar(inst.Operands[1], "ecx", out, slots);
 
-    if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
+    if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
     {
-        throw std::runtime_error("Backend x86: escala de 'gep' nao literal.");
+        const std::uint64_t scale = inst.Operands[2].Imm;
+        if (scale != 1)
+        {
+            out << "    imul ecx, ecx, " << scale << '\n';
+        }
     }
-
-    const std::uint64_t scale = inst.Operands[2].Imm;
-    if (scale != 1)
+    else
     {
-        out << "    imul ecx, ecx, " << scale << '\n';
+        LoadScalar(inst.Operands[2], "edx", out, slots);
+        out << "    imul ecx, edx\n";
     }
     out << "    add eax, ecx\n";
     StoreScalarAt(Memory(ScratchAddress(inst.DstId, slots)), 4, "eax", out);
@@ -1023,11 +1026,6 @@ void X86Generator::EmitBlockOperation(std::ostringstream& out, const Exir::Instr
 {
     const Exir::Value& count = inst.Operands[2];
 
-    if (count.Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("tamanho de bloco nao literal em memcpy/memset.");
-    }
-
     if (inst.Op == Exir::OpCode::Memcpy)
     {
         // esi e edi sao callee-saved no cdecl/win32, mas a sequencia rep e
@@ -1036,7 +1034,14 @@ void X86Generator::EmitBlockOperation(std::ostringstream& out, const Exir::Instr
         out << "    push edi\n";
         LoadPointerInto("edi", inst.Operands[0], out, slots);
         LoadPointerInto("esi", inst.Operands[1], out, slots);
-        out << "    mov ecx, " << count.Imm << '\n';
+        if (count.Kind == Exir::ValueKind::Constant)
+        {
+            out << "    mov ecx, " << count.Imm << '\n';
+        }
+        else
+        {
+            LoadScalar(count, "ecx", out, slots);
+        }
         out << "    rep movsb\n";
         out << "    pop edi\n";
         out << "    pop esi\n";
@@ -1047,7 +1052,14 @@ void X86Generator::EmitBlockOperation(std::ostringstream& out, const Exir::Instr
     out << "    push edi\n";
     LoadPointerInto("edi", inst.Operands[0], out, slots);
     LoadScalar(inst.Operands[1], "eax", out, slots);
-    out << "    mov ecx, " << count.Imm << '\n';
+    if (count.Kind == Exir::ValueKind::Constant)
+    {
+        out << "    mov ecx, " << count.Imm << '\n';
+    }
+    else
+    {
+        LoadScalar(count, "ecx", out, slots);
+    }
     out << "    rep stosb\n";
     out << "    pop edi\n";
 }
@@ -1056,11 +1068,6 @@ void X86Generator::EmitMemcmp(std::ostringstream& out, const Exir::Instruction& 
                               StackSlots& slots)
 {
     const Exir::Value& count = inst.Operands[2];
-
-    if (count.Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("tamanho de bloco nao literal em memcmp.");
-    }
 
     const std::string equal = NewLabel("cmpmem_eq");
     const std::string end = NewLabel("cmpmem_end");
@@ -1072,7 +1079,16 @@ void X86Generator::EmitMemcmp(std::ostringstream& out, const Exir::Instruction& 
     out << "    push edi\n";
     LoadPointerInto("esi", inst.Operands[0], out, slots);
     LoadPointerInto("edi", inst.Operands[1], out, slots);
-    out << "    mov ecx, " << count.Imm << '\n';
+    if (count.Kind == Exir::ValueKind::Constant)
+    {
+        out << "    mov ecx, " << count.Imm << '\n';
+    }
+    else
+    {
+        LoadScalar(count, "ecx", out, slots);
+    }
+    out << "    test ecx, ecx\n";
+    out << "    je " << equal << '\n';
     out << "    repe cmpsb\n";
     out << "    je " << equal << '\n';
     out << "    mov eax, 1\n";
@@ -2093,6 +2109,10 @@ void X86Generator::EmitInstruction(std::ostringstream& out, const Exir::Instruct
 
     switch (inst.Op)
     {
+        case Exir::OpCode::Fence:
+            out << "    mfence\n";
+            return;
+
         case Exir::OpCode::Trap: out << "    ud2\n"; return;
         case Exir::OpCode::Addr: EmitAddress(out, inst, slots); return;
         case Exir::OpCode::Alloca:

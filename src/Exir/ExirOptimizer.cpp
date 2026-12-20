@@ -687,14 +687,6 @@ std::unordered_map<std::uint32_t, std::size_t> CountTempUses(const Function& fn)
     return uses;
 }
 
-// Alloca produz um ponteiro na pilha. Mesmo tendo efeitos colaterais (ajusta rsp),
-// e seguro eliminar quando o ponteiro alocado nunca e usado: espaco de pilha morto
-// nao e observavel.
-[[maybe_unused]] bool IsDeadAlloca(const Instruction& inst, const std::unordered_set<std::uint32_t>& uses)
-{
-    return inst.Op == OpCode::Alloca && !uses.contains(inst.DstId);
-}
-
 bool EliminateDeadInstructions(Function& fn)
 {
     bool anyChanged = false;
@@ -1220,23 +1212,63 @@ bool OptimizeAllocaBySize(Function& fn)
                     // Caso 1: Alloca(0) - substitui por ponteiro nulo
                     if (size == 0)
                     {
-                        // Cria ponteiro nulo do mesmo tipo usando BitCast(0 -> ptr)
+                        // Cria ponteiro nulo do mesmo tipo usando BitCast(0 -> ptr).
+                        // Copia DstId e ResultTy antes de insert(), que invalida
+                        // 'it' e 'inst' caso o vector realoque.
+                        const std::uint32_t oldDstId = inst.DstId;
                         const Exir::Type ptrTy = inst.ResultTy;
                         const std::uint32_t nullId = nextTemp++;
-                        
+                        const std::uint32_t ptrBits =
+                            (ptrTy.IsValid() && ptrTy.Bits == 32) ? 32u : 64u;
+
                         Instruction nullInst;
                         nullInst.Op = OpCode::BitCast;
                         nullInst.ResultTy = ptrTy;
                         nullInst.DstId = nullId;
-                        nullInst.Operands[0] = Value::MakeConstant(0, Type::MakeUnsigned(64)); // ponteiro nulo
-                        
-                        block->Instructions.insert(it, std::move(nullInst));
-                        
-                        // Substitui todas as referencias a este Alloca pelo ponteiro nulo
-                        ReplaceTempUses(inst.DstId, nullId, fn);
-                        
+                        nullInst.Operands[0] = Value::MakeConstant(0, Type::MakeUnsigned(ptrBits));
+
+                        it = block->Instructions.insert(it, std::move(nullInst));
+                        ++it; // Aponta agora para a instrucao Alloca original.
                         it = block->Instructions.erase(it);
+
+                        // Substitui todas as referencias a este Alloca pelo ponteiro nulo.
+                        ReplaceTempUses(oldDstId, nullId, fn);
+
                         changed = true;
+                        continue;
+                    }
+
+                    // Caso 2: Alloca(N) com N constante positivo razoavel ->
+                    // promove para um LocalSlot fixo na frame. Elimina sub rsp
+                    // dinamico, permite manter [[frame(off)]] e evita leak em loops.
+                    constexpr std::uint64_t kMaxPromotedAllocaBytes = 65536;
+                    if (size <= kMaxPromotedAllocaBytes)
+                    {
+                        std::uint32_t nextLocalId = 0;
+                        for (const LocalSlot& loc : fn.Locals)
+                        {
+                            if (loc.Id >= nextLocalId) nextLocalId = loc.Id + 1;
+                        }
+
+                        const Type bufTy = Type::MakeUnsigned(8);
+                        LocalSlot slot;
+                        slot.Id = nextLocalId;
+                        slot.Name = "__alloca_" + std::to_string(nextLocalId);
+                        slot.Ty = bufTy;
+                        slot.ByteSize = static_cast<std::uint32_t>(size);
+                        fn.Locals.push_back(std::move(slot));
+
+                        Instruction addrInst;
+                        addrInst.Op = OpCode::Addr;
+                        addrInst.ResultTy = inst.ResultTy;
+                        addrInst.DstId = inst.DstId;
+                        addrInst.SourceLine = inst.SourceLine;
+                        addrInst.SourceCol = inst.SourceCol;
+                        addrInst.Operands[0] = Value::MakeLocal(nextLocalId, bufTy);
+                        inst = std::move(addrInst);
+
+                        changed = true;
+                        ++it;
                         continue;
                     }
                 }
@@ -1244,7 +1276,32 @@ bool OptimizeAllocaBySize(Function& fn)
             ++it;
         }
     }
-    
+
+    // Recalcula HasDynamicAlloca caso todas as Alloca tenham sido eliminadas
+    // ou promovidas a slots fixos.
+    if (fn.HasDynamicAlloca)
+    {
+        bool stillDynamic = false;
+        for (const auto& block : fn.Blocks)
+        {
+            if (!block) continue;
+            for (const Instruction& inst : block->Instructions)
+            {
+                if (inst.Op == OpCode::Alloca)
+                {
+                    stillDynamic = true;
+                    break;
+                }
+            }
+            if (stillDynamic) break;
+        }
+        if (!stillDynamic)
+        {
+            fn.HasDynamicAlloca = false;
+            changed = true;
+        }
+    }
+
     return changed;
 }
 
@@ -1369,6 +1426,17 @@ void PruneDeadFunctions(Ir& ir)
         }
     }
 
+    std::unordered_map<std::uint32_t, std::string> globalNames;
+    for (const Global& g : ir.Globals) globalNames[g.Id] = g.Name;
+    std::unordered_map<std::uint32_t, std::string> extGlobalNames;
+    for (const Global& g : ir.ExternalGlobals) extGlobalNames[g.Id] = g.Name;
+
+    auto markName = [&](const std::string& name)
+    {
+        auto it = funcsByName.find(name);
+        if (it != funcsByName.end() && live.insert(it->second).second) work.push(it->second);
+    };
+
     while (!work.empty())
     {
         Function* cur = work.front();
@@ -1377,9 +1445,28 @@ void PruneDeadFunctions(Ir& ir)
         {
             for (const Instruction& inst : block->Instructions)
             {
-                if (inst.Op != OpCode::Call || !inst.Extra) continue;
-                auto it = funcsByName.find(inst.Extra->Text);
-                if (it != funcsByName.end() && live.insert(it->second).second) work.push(it->second);
+                if (inst.Op == OpCode::Call && inst.Extra)
+                {
+                    markName(inst.Extra->Text);
+                }
+                else if (inst.Op == OpCode::Addr)
+                {
+                    if (inst.Extra && !inst.Extra->Text.empty())
+                    {
+                        markName(inst.Extra->Text);
+                    }
+                    const Value& base = inst.Operands[0];
+                    if (base.Kind == ValueKind::GlobalRef)
+                    {
+                        if (auto git = globalNames.find(base.Id); git != globalNames.end())
+                            markName(git->second);
+                    }
+                    else if (base.Kind == ValueKind::External)
+                    {
+                        if (auto eit = extGlobalNames.find(base.Id); eit != extGlobalNames.end())
+                            markName(eit->second);
+                    }
+                }
             }
         }
     }
@@ -1393,6 +1480,11 @@ void PruneDeadFunctions(Ir& ir)
 
 void PruneUnusedImportsAndExterns(Ir& ir)
 {
+    std::unordered_map<std::uint32_t, std::string> globalNames;
+    for (const Global& g : ir.Globals) globalNames[g.Id] = g.Name;
+    std::unordered_map<std::uint32_t, std::string> extGlobalNames;
+    for (const Global& g : ir.ExternalGlobals) extGlobalNames[g.Id] = g.Name;
+
     std::unordered_set<std::string> called;
     for (const auto& fn : ir.Functions)
     {
@@ -1404,8 +1496,22 @@ void PruneUnusedImportsAndExterns(Ir& ir)
                 if (inst.Op == OpCode::Call && inst.Extra)
                     called.insert(inst.Extra->Text);
                 // Endereco de funcao (@simbolo) tambem mantem o simbolo vivo.
-                if (inst.Op == OpCode::Addr && inst.Extra && !inst.Extra->Text.empty())
-                    called.insert(inst.Extra->Text);
+                if (inst.Op == OpCode::Addr)
+                {
+                    if (inst.Extra && !inst.Extra->Text.empty())
+                        called.insert(inst.Extra->Text);
+                    const Value& base = inst.Operands[0];
+                    if (base.Kind == ValueKind::GlobalRef)
+                    {
+                        if (auto git = globalNames.find(base.Id); git != globalNames.end())
+                            called.insert(git->second);
+                    }
+                    else if (base.Kind == ValueKind::External)
+                    {
+                        if (auto eit = extGlobalNames.find(base.Id); eit != extGlobalNames.end())
+                            called.insert(eit->second);
+                    }
+                }
             }
         }
     }

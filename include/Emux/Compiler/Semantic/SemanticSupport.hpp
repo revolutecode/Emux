@@ -110,7 +110,6 @@ Type DecayBufferOrArray(const Type& type, std::uint32_t pointerBits);
 
 // Atributos de ABI ([[stdcall]]/[[fastcall]]/[[cdecl]]) e a sua contagem.
 Abi AttributeAbi(const AttrList& attrs);
-int AttributeAbiCount(const AttrList& attrs);
 
 // Texto do operador de atribuicao composta ('+=', '<<=', ...), para diagnosticos.
 const char* CompoundOperatorText(BinaryOperation op);

@@ -232,7 +232,7 @@ Abi AttributeAbi(const AttrList& attrs)
                 case 0: return Abi::Cdecl;
                 case 1: return Abi::Stdcall;
                 case 2: return Abi::Fastcall;
-                case 3: return Abi::Stdcall; // sysv tratado como stdcall no x64
+                case 3: return Abi::SysV;
                 default: return Abi::Cdecl;
             }
         }
@@ -246,11 +246,6 @@ Abi AttributeAbi(const AttrList& attrs)
     }
 
     return Abi::Cdecl;
-}
-
-int AttributeAbiCount(const AttrList& attrs)
-{
-    return attrs.Has(AttrId::Abi) ? 1 : 0;
 }
 
 bool IsValidLibraryName(std::string_view name)
@@ -503,6 +498,7 @@ bool AllSignatureWidthsBound(const FunctionNode& function,
 // memoria com o seu proprio tipo. Quem precisa do endereco usa '&' explicitamente.
 Type DecayBufferOrArray(const Type& type, std::uint32_t pointerBits)
 {
+    (void)pointerBits;
     return type;
 }
 

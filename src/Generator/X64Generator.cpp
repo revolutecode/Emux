@@ -498,18 +498,14 @@ static bool IsTerminator(Exir::OpCode op)
 
 static void PreAllocateTemps(StackSlots& slots, const Exir::Function& function)
 {
-    for (const std::unique_ptr<Exir::BasicBlock>& block : function.Blocks)
-    {
-        if (!block) continue;
-        for (const Exir::Instruction& inst : block->Instructions)
-        {
-            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid()
-                && IsResultProducer(inst.Op) && !IsTerminator(inst.Op))
-            {
-                slots.AllocateTemp(inst.DstId, static_cast<int>(SlotBytes(inst.ResultTy)));
-            }
-        }
-    }
+    PreAllocateTempsWithReuse(
+        slots,
+        function,
+        [](const Exir::Instruction& inst) {
+            return IsResultProducer(inst.Op) && !IsTerminator(inst.Op);
+        },
+        [](const Exir::Type& ty) { return SlotBytes(ty); }
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -545,13 +541,14 @@ void X64Generator::EmitFunction(std::ostringstream& text, const Exir::Function& 
     // empilhados (6+ no SysV, 5+ no Win64): paramentros 6+ sao lidos acima do
     // endereco de retorno, o que exige saber o rsp do chamador - nao suportado
     // sem salvar rsp num registrador. Nesses casos usamos frame pointer.
-    const bool isSysV = function.Convention == Abi::SysV;
+    const bool isSysV = function.Convention == Abi::SysV ||
+        (function.Convention == Abi::Cdecl && m_ObjectFormat == ObjectFormat::Elf);
     const int sysvParamRegCount = 6;
     const int win64ParamRegCount = 4;
     const int maxParamRegs = isSysV ? sysvParamRegCount : win64ParamRegCount;
     const bool frameless = function.IsNoFrame &&
         !function.HasDynamicAlloca &&
-        function.Parameters.size() <= maxParamRegs;
+        function.Parameters.size() <= static_cast<std::size_t>(maxParamRegs);
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
     // Tamanho total da frame: locais + shadow space (32) apenas para Win64.
@@ -689,11 +686,28 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::Alloca:
         {
+            const bool isSysV = m_CurrentFunction &&
+                (m_CurrentFunction->Convention == Abi::SysV ||
+                 (m_CurrentFunction->Convention == Abi::Cdecl &&
+                  m_ObjectFormat == ObjectFormat::Elf));
             EmitOperand(out, inst.Operands[0], inst.Operands[0].Ty, "rax", slots);
             out << "    add rax, 15\n";
             out << "    and rax, -16\n";
+            if (!isSysV)
+            {
+                // Reserva 32 bytes de shadow space abaixo da VLA para que calls
+                // subsequentes em Win64 nao sobrescrevam o inicio do buffer.
+                out << "    add rax, 32\n";
+            }
             out << "    sub rsp, rax\n";
-            out << "    mov rax, rsp\n";
+            if (isSysV)
+            {
+                out << "    mov rax, rsp\n";
+            }
+            else
+            {
+                out << "    lea rax, [rsp + 32]\n";
+            }
             out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
             return;
         }
@@ -705,15 +719,21 @@ void X64Generator::EmitInstruction(
             EmitPointer(out, inst.Operands[0], "rax", slots);
             EmitOperand(out, inst.Operands[1], inst.Operands[1].Ty, "rcx", slots);
 
-            if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
+            if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
             {
-                throw std::runtime_error("Backend x64: escala de 'gep' nao literal.");
+                const std::uint64_t scale = inst.Operands[2].Imm;
+                if (scale != 1)
+                {
+                    out << "    imul rcx, rcx, " << scale << "\n";
+                }
             }
-
-            const std::uint64_t scale = inst.Operands[2].Imm;
-            if (scale != 1)
+            else
             {
-                out << "    imul rcx, rcx, " << scale << "\n";
+                const Exir::Type scaleTy = inst.Operands[2].Ty.IsValid()
+                    ? inst.Operands[2].Ty
+                    : Exir::Type::MakeUnsigned(64);
+                EmitOperand(out, inst.Operands[2], scaleTy, "rdx", slots);
+                out << "    imul rcx, rdx\n";
             }
             out << "    add rax, rcx\n";
             out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
@@ -853,7 +873,9 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::Call:
         {
-            const bool isSysV = inst.Extra && inst.Extra->CallConv == Abi::SysV;
+            const bool isSysV = (inst.Extra && inst.Extra->CallConv == Abi::SysV) ||
+                ((!inst.Extra || inst.Extra->CallConv == Abi::Cdecl) &&
+                 m_ObjectFormat == ObjectFormat::Elf);
             static const char* const sysvArgRegs[6] = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
             static const char* const win64ArgRegs[4] = { "rcx", "rdx", "r8", "r9" };
             const char* const* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
@@ -880,7 +902,12 @@ void X64Generator::EmitInstruction(
             const std::uint32_t reserved =
                 (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
-            if (stackCount > 0)
+            const bool callerIsSysV = m_CurrentFunction &&
+                (m_CurrentFunction->Convention == Abi::SysV ||
+                 (m_CurrentFunction->Convention == Abi::Cdecl &&
+                  m_ObjectFormat == ObjectFormat::Elf));
+            const bool needStackAlloc = stackCount > 0 || (callerIsSysV && !isSysV);
+            if (needStackAlloc)
             {
                 out << "    sub rsp, " << reserved << "\n";
             }
@@ -914,7 +941,7 @@ void X64Generator::EmitInstruction(
 
             out << "    call " << inst.Extra->Text << "\n";
 
-            if (stackCount > 0)
+            if (needStackAlloc)
             {
                 out << "    add rsp, " << reserved << "\n";
             }
@@ -937,7 +964,9 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::CallPtr:
         {
-            const bool isSysV = inst.Extra && inst.Extra->CallConv == Abi::SysV;
+            const bool isSysV = (inst.Extra && inst.Extra->CallConv == Abi::SysV) ||
+                ((!inst.Extra || inst.Extra->CallConv == Abi::Cdecl) &&
+                 m_ObjectFormat == ObjectFormat::Elf);
             static const char* const sysvArgRegs[6] = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
             static const char* const win64ArgRegs[4] = { "rcx", "rdx", "r8", "r9" };
             const char* const* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
@@ -961,7 +990,12 @@ void X64Generator::EmitInstruction(
             const std::uint32_t reserved =
                 (shadowBytes + static_cast<std::uint32_t>(stackCount) * 8 + 15) & ~15u;
 
-            if (stackCount > 0)
+            const bool callerIsSysV = m_CurrentFunction &&
+                (m_CurrentFunction->Convention == Abi::SysV ||
+                 (m_CurrentFunction->Convention == Abi::Cdecl &&
+                  m_ObjectFormat == ObjectFormat::Elf));
+            const bool needStackAlloc = stackCount > 0 || (callerIsSysV && !isSysV);
+            if (needStackAlloc)
             {
                 out << "    sub rsp, " << reserved << "\n";
             }
@@ -997,7 +1031,7 @@ void X64Generator::EmitInstruction(
             EmitPointer(out, inst.Operands[0], "r11", slots);
             out << "    call r11\n";
 
-            if (stackCount > 0)
+            if (needStackAlloc)
             {
                 out << "    add rsp, " << reserved << "\n";
             }
@@ -1021,11 +1055,6 @@ void X64Generator::EmitInstruction(
         case Exir::OpCode::Memcpy:
         case Exir::OpCode::Memset:
         {
-            if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
-            {
-                throw std::runtime_error("Backend x64: tamanho nao literal em memcpy/memset.");
-            }
-
             // rep movsb/stosb usa rsi e rdi, callee-saved no Win64.
             out << "    push rsi\n";
             out << "    push rdi\n";
@@ -1035,12 +1064,29 @@ void X64Generator::EmitInstruction(
             {
                 EmitPointer(out, inst.Operands[1], "rsi", slots);
             }
-            else
+            else if (inst.Operands[1].Kind == Exir::ValueKind::Constant)
             {
                 out << "    mov al, " << (inst.Operands[1].Imm & 0xFF) << "\n";
             }
+            else
+            {
+                const Exir::Type valTy = inst.Operands[1].Ty.IsValid()
+                    ? inst.Operands[1].Ty
+                    : Exir::Type::MakeUnsigned(8);
+                EmitOperand(out, inst.Operands[1], valTy, "rax", slots);
+            }
 
-            out << "    mov rcx, " << inst.Operands[2].Imm << "\n";
+            if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
+            {
+                out << "    mov rcx, " << inst.Operands[2].Imm << "\n";
+            }
+            else
+            {
+                const Exir::Type sizeTy = inst.Operands[2].Ty.IsValid()
+                    ? inst.Operands[2].Ty
+                    : Exir::Type::MakeUnsigned(64);
+                EmitOperand(out, inst.Operands[2], sizeTy, "rcx", slots);
+            }
             out << "    rep " << (inst.Op == Exir::OpCode::Memcpy ? "movsb" : "stosb") << "\n";
             out << "    pop rdi\n";
             out << "    pop rsi\n";
@@ -1049,11 +1095,6 @@ void X64Generator::EmitInstruction(
 
         case Exir::OpCode::Memcmp:
         {
-            if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
-            {
-                throw std::runtime_error("Backend x64: tamanho nao literal em memcmp.");
-            }
-
             const std::string eq = NewLabel("cmpmem_eq");
             const std::string end = NewLabel("cmpmem_end");
 
@@ -1061,7 +1102,19 @@ void X64Generator::EmitInstruction(
             out << "    push rdi\n";
             EmitPointer(out, inst.Operands[0], "rsi", slots);
             EmitPointer(out, inst.Operands[1], "rdi", slots);
-            out << "    mov ecx, " << inst.Operands[2].Imm << "\n";
+            if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
+            {
+                out << "    mov rcx, " << inst.Operands[2].Imm << "\n";
+            }
+            else
+            {
+                const Exir::Type sizeTy = inst.Operands[2].Ty.IsValid()
+                    ? inst.Operands[2].Ty
+                    : Exir::Type::MakeUnsigned(64);
+                EmitOperand(out, inst.Operands[2], sizeTy, "rcx", slots);
+            }
+            out << "    test rcx, rcx\n";
+            out << "    je " << eq << "\n";
             out << "    repe cmpsb\n";
             out << "    je " << eq << "\n";
             // repe para no primeiro par de bytes diferentes: CF diz se o
@@ -1077,6 +1130,40 @@ void X64Generator::EmitInstruction(
             out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
             out << "    pop rdi\n";
             out << "    pop rsi\n";
+            return;
+        }
+
+        case Exir::OpCode::Fence:
+            out << "    mfence\n";
+            return;
+
+        case Exir::OpCode::Select:
+        {
+            const Exir::Type& type = inst.ResultTy;
+            const Exir::Type condType = inst.Operands[0].Ty.IsValid()
+                ? inst.Operands[0].Ty
+                : Exir::Type::MakeUnsigned(8);
+            if (IsRegion(type))
+            {
+                const std::string useFalse = NewLabel("sel_false");
+                const std::string done = NewLabel("sel_done");
+                EmitOperand(out, inst.Operands[0], condType, "rdx", slots);
+                out << "    test rdx, rdx\n";
+                out << "    je " << useFalse << "\n";
+                EmitWideCopy(out, inst.Operands[1], inst.DstId, StorageBytes(type), slots, false);
+                out << "    jmp " << done << "\n";
+                out << useFalse << ":\n";
+                EmitWideCopy(out, inst.Operands[2], inst.DstId, StorageBytes(type), slots, false);
+                out << done << ":\n";
+                return;
+            }
+            EmitOperand(out, inst.Operands[0], condType, "rdx", slots);
+            EmitOperand(out, inst.Operands[1], type, "rax", slots);
+            EmitOperand(out, inst.Operands[2], type, "rcx", slots);
+            out << "    test rdx, rdx\n";
+            out << "    cmovne rax, rcx\n";
+            out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+            EmitNormalizeSlot(out, inst.DstId, type, slots);
             return;
         }
 
@@ -1604,6 +1691,32 @@ void X64Generator::EmitTerminator(
             out << "    test eax, eax\n";
             out << "    jnz .bb_" << inst.Operands[1].Id << "\n";
             out << "    jmp .bb_" << inst.Operands[2].Id << "\n";
+            return;
+        }
+
+        case Exir::OpCode::Switch:
+        {
+            const Exir::Value& val = inst.Operands[0];
+            const Exir::Type valTy = val.Ty.IsValid() ? val.Ty : Exir::Type::MakeUnsigned(64);
+            EmitOperand(out, val, valTy, "rax", slots);
+            if (inst.Extra)
+            {
+                const auto& args = inst.Extra->Arguments;
+                for (std::size_t i = 0; i + 1 < args.size(); i += 2)
+                {
+                    if (args[i].Kind == Exir::ValueKind::Constant)
+                    {
+                        out << "    mov rcx, " << args[i].Imm << "\n";
+                    }
+                    else
+                    {
+                        EmitOperand(out, args[i], valTy, "rcx", slots);
+                    }
+                    out << "    cmp rax, rcx\n";
+                    out << "    je .bb_" << args[i + 1].Id << "\n";
+                }
+            }
+            out << "    jmp .bb_" << inst.Operands[1].Id << "\n";
             return;
         }
 

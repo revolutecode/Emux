@@ -1018,18 +1018,21 @@ void EmitAddr(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 
 void EmitGep(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
-    if (inst.Operands[2].Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("non-constant scale in gep in asmjit x86.");
-    }
-
     LoadPointerInto(e, x86::eax, inst.Operands[0], state);
     LoadScalar(e, inst.Operands[1], x86::ecx, state);
 
-    const std::uint32_t scale = static_cast<std::uint32_t>(inst.Operands[2].Imm);
-    if (scale != 1)
+    if (inst.Operands[2].Kind == Exir::ValueKind::Constant)
     {
-        EMUX_ASM(e.Asm->imul(x86::ecx, x86::ecx, static_cast<std::int32_t>(scale)));
+        const std::uint32_t scale = static_cast<std::uint32_t>(inst.Operands[2].Imm);
+        if (scale != 1)
+        {
+            EMUX_ASM(e.Asm->imul(x86::ecx, x86::ecx, static_cast<std::int32_t>(scale)));
+        }
+    }
+    else
+    {
+        LoadScalar(e, inst.Operands[2], x86::edx, state);
+        EMUX_ASM(e.Asm->imul(x86::ecx, x86::edx));
     }
     EMUX_ASM(e.Asm->add(x86::eax, x86::ecx));
     StoreScalarAt(e, x86::ptr(x86::ebp, state.Slots.Temp(inst.DstId, 8)), 4, x86::eax);
@@ -1119,10 +1122,6 @@ void EmitStore(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 void EmitBlockOperation(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
     const Exir::Value& count = inst.Operands[2];
-    if (count.Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("non-constant block size in memcpy/memset.");
-    }
 
     if (inst.Op == Exir::OpCode::Memcpy)
     {
@@ -1130,7 +1129,14 @@ void EmitBlockOperation(Emitter& e, const Exir::Instruction& inst, FunctionState
         EMUX_ASM(e.Asm->push(x86::edi));
         LoadPointerInto(e, x86::edi, inst.Operands[0], state);
         LoadPointerInto(e, x86::esi, inst.Operands[1], state);
-        EMUX_ASM(e.Asm->mov(x86::ecx, static_cast<std::uint32_t>(count.Imm)));
+        if (count.Kind == Exir::ValueKind::Constant)
+        {
+            EMUX_ASM(e.Asm->mov(x86::ecx, static_cast<std::uint32_t>(count.Imm)));
+        }
+        else
+        {
+            LoadScalar(e, count, x86::ecx, state);
+        }
         EMUX_ASM(e.Asm->rep().movsb());
         EMUX_ASM(e.Asm->pop(x86::edi));
         EMUX_ASM(e.Asm->pop(x86::esi));
@@ -1140,7 +1146,14 @@ void EmitBlockOperation(Emitter& e, const Exir::Instruction& inst, FunctionState
     EMUX_ASM(e.Asm->push(x86::edi));
     LoadPointerInto(e, x86::edi, inst.Operands[0], state);
     LoadScalar(e, inst.Operands[1], x86::eax, state);
-    EMUX_ASM(e.Asm->mov(x86::ecx, static_cast<std::uint32_t>(count.Imm)));
+    if (count.Kind == Exir::ValueKind::Constant)
+    {
+        EMUX_ASM(e.Asm->mov(x86::ecx, static_cast<std::uint32_t>(count.Imm)));
+    }
+    else
+    {
+        LoadScalar(e, count, x86::ecx, state);
+    }
     EMUX_ASM(e.Asm->rep().stosb());
     EMUX_ASM(e.Asm->pop(x86::edi));
 }
@@ -1148,10 +1161,6 @@ void EmitBlockOperation(Emitter& e, const Exir::Instruction& inst, FunctionState
 void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
     const Exir::Value& count = inst.Operands[2];
-    if (count.Kind != Exir::ValueKind::Constant)
-    {
-        throw std::runtime_error("non-constant block size in memcmp.");
-    }
 
     Label equal = e.Asm->new_label();
     Label end = e.Asm->new_label();
@@ -1160,7 +1169,16 @@ void EmitMemcmp(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     EMUX_ASM(e.Asm->push(x86::edi));
     LoadPointerInto(e, x86::esi, inst.Operands[0], state);
     LoadPointerInto(e, x86::edi, inst.Operands[1], state);
-    EMUX_ASM(e.Asm->mov(x86::ecx, static_cast<std::uint32_t>(count.Imm)));
+    if (count.Kind == Exir::ValueKind::Constant)
+    {
+        EMUX_ASM(e.Asm->mov(x86::ecx, static_cast<std::uint32_t>(count.Imm)));
+    }
+    else
+    {
+        LoadScalar(e, count, x86::ecx, state);
+    }
+    EMUX_ASM(e.Asm->test(x86::ecx, x86::ecx));
+    EMUX_ASM(e.Asm->je(equal));
     EMUX_ASM(e.Asm->repe().cmpsb());
     EMUX_ASM(e.Asm->je(equal));
     EMUX_ASM(e.Asm->mov(x86::eax, 1));
@@ -2008,6 +2026,10 @@ void EmitInstruction(Emitter& e, const Exir::Instruction& inst, FunctionState& s
 
         case Exir::OpCode::Call:     EmitCall(e, inst, state); break;
         case Exir::OpCode::CallPtr:  EmitCallPtr(e, inst, state); break;
+        case Exir::OpCode::Fence:
+            EMUX_ASM(e.Asm->mfence());
+            break;
+
         case Exir::OpCode::Trap:     EMUX_ASM(e.Asm->ud2()); break;
 
         default:

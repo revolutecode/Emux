@@ -1876,17 +1876,6 @@ void SemanticAnalyzer::DeclareFunction(
 
     function.EvaluatedType = funcRetType;
 
-    const int abiCount = AttributeAbiCount(function.Attrs);
-    if (abiCount > 1)
-    {
-        m_Diagnostics.Add(
-            DiagnosticCode::E0202_RedeclaredSymbol,
-            DiagnosticLevel::Error,
-            function.Name.Location,
-            "Function '" + name + "' has more than one calling convention attribute."
-        );
-    }
-
     FunctionSignature signature{
         .ReturnType = funcRetType,
         .ParameterTypes = {},

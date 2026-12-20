@@ -4790,6 +4790,7 @@ std::string Parser::ResolveTypeReferenceName(
     const SourceLocation& location
 )
 {
+    (void)location;
     if (parts.empty()) return std::string();
 
     // Nome simples: pode ser um alias ativo (renomeado).
