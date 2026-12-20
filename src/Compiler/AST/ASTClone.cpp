@@ -159,7 +159,9 @@ std::unique_ptr<Node> CloneNode(const Node& node)
 
         case NodeType::Index:
         {
+            const auto& index = static_cast<const IndexNode&>(node);
             auto clone = std::make_unique<IndexNode>(nullptr, nullptr, location);
+            clone->BitType = index.BitType;
             return CloneWithCommon(node, std::move(clone));
         }
 

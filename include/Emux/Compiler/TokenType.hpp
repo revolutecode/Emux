@@ -61,6 +61,7 @@ enum class TokenType
     Question, // ?
     Comma, // ,
     Dot, // . (acesso a campo: base.campo)
+    Ellipsis, // ... (largura explicita na indexacao por bit: b[i...u7])
     Pointer, // ->
 
     Plus, // +

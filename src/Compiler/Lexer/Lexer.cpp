@@ -633,6 +633,19 @@ Token Lexer::ScanToken()
             };
 
         case '.':
+            if (Peek() == '.' && PeekNext() == '.') {
+                Advance();
+                Advance();
+                Advance();
+
+                return
+                {
+                    TokenType::Ellipsis,
+                    "...",
+                    location
+                };
+            }
+
             Advance();
 
             return

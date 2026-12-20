@@ -2537,17 +2537,36 @@ std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
             break;
         }
 
+        // Largura explicita: b[indice...tipo] indexa o buffer por bits.
+        std::optional<Token> bitType;
+        if (Check(TokenType::Ellipsis))
+        {
+            Advance(); // Consome '...'
+
+            auto parsedType = ParseTypeToken(
+                "Expected bit width type after '...' in index."
+            );
+            if (!parsedType.has_value())
+            {
+                Synchronize();
+                break;
+            }
+            bitType = *parsedType;
+        }
+
         if (!Consume(TokenType::RightBracket, "Expected ']' after index expression."))
         {
             Synchronize();
             break;
         }
 
-        base = std::make_unique<IndexNode>(
+        auto indexNode = std::make_unique<IndexNode>(
             std::move(base),
             std::move(index),
             location
         );
+        indexNode->BitType = bitType;
+        base = std::move(indexNode);
     }
 
     // Incremento é uma forma de atribuição; dentro de uma expressão de valor
@@ -2733,6 +2752,23 @@ void Parser::ParseIndexAssignment(Node& node)
         return;
     }
 
+    // Largura explicita: b[indice...tipo] indexa o buffer por bits.
+    std::optional<Token> bitType;
+    if (Check(TokenType::Ellipsis))
+    {
+        Advance(); // Consome '...'
+
+        auto parsedType = ParseTypeToken(
+            "Expected bit width type after '...' in index."
+        );
+        if (!parsedType.has_value())
+        {
+            Synchronize();
+            return;
+        }
+        bitType = *parsedType;
+    }
+
     if (!Consume(TokenType::RightBracket, "Expected ']' after index expression."))
     {
         Synchronize();
@@ -2744,6 +2780,7 @@ void Parser::ParseIndexAssignment(Node& node)
         std::move(index),
         location
     );
+    indexNode->BitType = bitType;
 
     auto assignNode = std::make_unique<AssignmentNode>(scopedToken, location);
     assignNode->Target = std::move(indexNode);

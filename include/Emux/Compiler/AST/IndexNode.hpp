@@ -3,6 +3,7 @@
 #include <Emux/Compiler/AST/Node.hpp>
 #include <Emux/Compiler/SourceLocation.hpp>
 #include <memory>
+#include <optional>
 
 namespace Emux
 {
@@ -24,6 +25,11 @@ public:
         Children.push_back(std::move(base));
         Children.push_back(std::move(index));
     }
+
+    // Largura explicita da indexacao por bit ('b[indice...u7]'): quando
+    // presente, o indice conta elementos dessa largura a partir do bit 0 do
+    // buffer e o acesso le ou escreve Bits bits.
+    std::optional<Token> BitType;
 };
 
 }
