@@ -2446,3 +2446,44 @@ Validacao:
 - `exec_std`/`exec_std_O2` (exit 63), `err_buffer`, `err_enum`,
   `exec_buffer`/`_O2`, `exec_enum`, `exec_expr_ops`/`_O2`, `project_consts`
   verdes.
+
+=== 2026-12-20: Ideia 6 - indexacao de buffers por bit b[indice...tipo] ===
+
+Implementada a indexacao de buffers por bit com sintaxe `b[indice...tipo]`.
+O indice conta elementos da largura dada; o tipo define quantos bits sao
+lidos ou escritos a partir do bit `indice * largura`.
+
+Especificacao:
+- `b[0...u8]` equivale a `b[0]`: 8 bits a partir do bit 0.
+- `b[0...u7]` le 7 bits a partir do bit 0.
+- `b[1...u7]` le 7 bits a partir do bit 7 (atravessa fronteira de bytes).
+- `b[n...uM] = valor` grava M bits a partir do bit `n * M`, preservando bits vizinhos.
+- Tipos com sinal `iM` usam o mesmo layout/indexacao; muda apenas a interpretacao
+  (complemento para dois).
+- Verificacao estatica: indice conhecido em comptime exige
+  `n*M + M <= bits disponiveis` (erro de compilacao, leitura e escrita).
+  Indice variavel exige apenas `M <= bits disponiveis` (Zero Runtime Bloat).
+- Buffers deixam de precisar de tamanho multiplo de 8.
+
+Mudancas:
+- Lexer: novo token `Ellipsis` (`...`).
+- AST: `IndexNode` passa a ter campo opcional `BitType`.
+- Parser: `b[indice...tipo]` reconhecido em `ParsePostfix` e `ParseIndexAssignment`.
+- Semantica: `AnalyzeIndex` resolve o tipo de largura, valida base Buffer e
+  verifica bounds estaticos. `TypeParser` permite `bN` com `N % 8 != 0`.
+- Lowering: `rt_bits_load64`/`rt_bits_store64` (M<=64) e
+  `rt_bits_read`/`rt_bits_write` (M>64, regiao de scratch) para leitura e
+  escrita por bit, incluindo `CompoundOp`.
+- Runtime: `rt_bits_load64`, `rt_bits_store64`, `rt_bits_read`, `rt_bits_write`
+  em `runtime/runtime.emx`.
+- CompilerDriver: scan de chamadas diretas a helpers de runtime para registar
+  em `usedHelpers` (injecao seletiva via `InjectRuntime`).
+
+Testes:
+- `tests/cases/exec_buffer.emx` e `exec_buffer_o2.emx`: novos casos de bit
+  (leitura u8/u7 com cruzamento de bytes, escrita u7/u8, i7, buffer B5 nao
+  multiplo de 8).
+- `tests/cases/err_buffer.emx`: caso `buffer_bit_oob_static` (bounds estatico).
+- `tests/suite.json`: exit codes atualizados (172) e nova mensagem de erro.
+
+Validacao: suite completa 117 passed, 0 failed.
