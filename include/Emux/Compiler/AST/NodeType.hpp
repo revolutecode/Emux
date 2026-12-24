@@ -42,7 +42,10 @@ enum class NodeType
     // Operador ternario: cond ? a : b
     Ternary,
     // trap: instrucao de trap explicita (ud2 em x86).
-    Trap
+    Trap,
+    // lock mtx { bloco } / unlock mtx / thread f(args) / yield:
+    // construcoes de concorrencia unificadas em um unico no ConcurrencyNode.
+    Concurrency
 };
 
 }

@@ -49,6 +49,17 @@ inline Exir::Type ToExirType(const Type& type)
                 : Exir::Type::MakeInvalid();
         case TypeKind::Deferred:
             return Exir::Type::MakeInvalid();
+        case TypeKind::Atomic:
+            // atomic<T> representa-se no IR como o tipo subjacente T: a
+            // atomicidade e uma propriedade de acesso, nao de armazenamento.
+            return type.SubType && type.SubType->IsValid()
+                ? ToExirType(*type.SubType)
+                : Exir::Type::MakeInvalid();
+        case TypeKind::Future:
+            // future<T> representa-se no IR como ponteiro (handle) para estado.
+            return type.SubType && type.SubType->IsValid()
+                ? Exir::Type::MakePointer(ToExirType(*type.SubType), type.Bits ? type.Bits : 64)
+                : Exir::Type::MakePointer(Exir::Type::MakeVoid(), type.Bits ? type.Bits : 64);
     }
 
     return Exir::Type::MakeInvalid();
@@ -89,6 +100,8 @@ inline Type FromExirType(const Exir::Type& type)
         }
     }
 
+    // Note: Exir TypeKind does not have Future (future<T> is represented as pointer in IR)
+    // The frontend TypeKind::Future is mapped to pointer in ToExirType.
     return Type::MakeInvalid();
 }
 

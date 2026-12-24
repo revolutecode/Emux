@@ -28,6 +28,7 @@
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
 #include <Emux/Compiler/AST/AggregateNode.hpp>
 #include <Emux/Compiler/AST/ControlFlowNodes.hpp>
+#include <Emux/Compiler/AST/ConcurrencyNode.hpp>
 #include <Emux/Utilities/BigInt.hpp>
 #include <Emux/Utilities/NumericLiteral.hpp>
 #include <optional>
@@ -145,6 +146,51 @@ OptionalToken Parser::Consume(
 
     m_Context.Diagnostics.Add(
     	DiagnosticLevel::Error,
+        Current().Location,
+        message
+    );
+
+    return std::nullopt;
+}
+
+bool Parser::CheckTypeArgumentEnd() const
+{
+    return Check(TokenType::Greater) || Check(TokenType::RightShift);
+}
+
+std::optional<Token> Parser::ConsumeTypeArgumentEnd(std::string_view message)
+{
+    if (Check(TokenType::Greater))
+    {
+        const Token consumed = Current();
+        Advance();
+        return consumed;
+    }
+
+    if (Check(TokenType::RightShift))
+    {
+        const Token original = Current();
+
+        Token consumed = original;
+        consumed.Type = TokenType::Greater;
+        consumed.Text = ">";
+        consumed.Location.Length = 1;
+
+        Token remaining = original;
+        remaining.Type = TokenType::Greater;
+        remaining.Text = ">";
+        remaining.Location.Offset += 1;
+        remaining.Location.Column += 1;
+        remaining.Location.Length = 1;
+
+        // Consome o primeiro '>' e deixa o segundo no token atual para o
+        // nivel exterior de um generico aninhado.
+        m_Context.Tokens[m_Position] = remaining;
+        return consumed;
+    }
+
+    m_Context.Diagnostics.Add(
+        DiagnosticLevel::Error,
         Current().Location,
         message
     );
@@ -338,14 +384,30 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
     }
     else
     {
-        auto base = Consume(TokenType::Identifier, message);
+        // Aceita identificadores comuns, as palavras-chave 'atomic'/'future'
+        // e tipos primitivos reconhecidos pelo lexer (u8, i32, f64, q32.16, etc.).
+        std::optional<Token> base;
+        if (Check(TokenType::Atomic) || Check(TokenType::Future))
+        {
+            base = Consume(Current().Type, message);
+        }
+        else if (Check(TokenType::UIntType) || Check(TokenType::IntType) ||
+                 Check(TokenType::BufType) || Check(TokenType::FloatType) ||
+                 Check(TokenType::FixedType))
+        {
+            base = Consume(Current().Type, message);
+        }
+        else
+        {
+            base = Consume(TokenType::Identifier, message);
+        }
 
         if (!base.has_value())
         {
             return std::nullopt;
         }
 
-        type = base->get();
+        type = *base;
     }
 
     // typeof(expr): o texto da expressao e guardado tal como escrito entre
@@ -455,7 +517,14 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
     {
         Advance();
 
-        auto part = Consume(TokenType::Identifier, message);
+        OptionalToken part = Consume(TokenType::Identifier, message);
+        if (!part.has_value() &&
+            (Check(TokenType::UIntType) || Check(TokenType::IntType) ||
+             Check(TokenType::BufType) || Check(TokenType::FloatType) ||
+             Check(TokenType::FixedType)))
+        {
+            part = Consume(Current().Type, message);
+        }
         if (!part.has_value())
         {
             return std::nullopt;
@@ -474,6 +543,57 @@ std::optional<Token> Parser::ParseTypeToken(std::string_view message)
     type.Text = translateName
         ? ResolveTypeReferenceName(typeParts, type.Location)
         : JoinNameParts(typeParts);
+
+    // Parametros de tipo generico: Tipo<Arg1, Arg2, ...>
+    // Ex: atomic<i32>, future<T>. Vem antes dos sufixos de ponteiro/array para
+    // aceitar atomic<i32>*, future<atomic<i32>>[2], etc.
+    if (Check(TokenType::Less))
+    {
+        Advance(); // '<'
+        std::string argsText;
+        bool firstArg = true;
+
+        while (!CheckTypeArgumentEnd() && !IsAtEnd())
+        {
+            if (!firstArg)
+            {
+                if (!Consume(TokenType::Comma, "Expected ',' between type arguments."))
+                {
+                    return std::nullopt;
+                }
+                SkipNewLines();
+            }
+
+            auto argType = ParseTypeToken("Expected type argument.");
+            if (!argType.has_value())
+            {
+                return std::nullopt;
+            }
+            if (!firstArg)
+            {
+                argsText += ", ";
+            }
+            argsText += argType->Text;
+            firstArg = false;
+
+            if (!CheckTypeArgumentEnd() && !Check(TokenType::Comma))
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected ',' or '>' in type argument list."
+                );
+                return std::nullopt;
+            }
+        }
+
+        if (!ConsumeTypeArgumentEnd("Expected '>' after type arguments."))
+        {
+            return std::nullopt;
+        }
+
+        type.Text += '<' + argsText + '>';
+    }
 
     while (Check(TokenType::Mul))
     {
@@ -658,72 +778,155 @@ bool Parser::IsTemplateCallStart() const
     }
 
     std::size_t i = 1;
-    bool expectType = true;
+    // Um token '>>' fecha dois genericos aninhados: pendingGreater representa
+    // o segundo '>' que fica disponivel no mesmo indice.
+    int pendingGreater = 0;
 
-    while (true)
+    auto atGreater = [&]() -> bool
     {
-        const Token& token = Peek(i);
+        if (pendingGreater > 0)
+        {
+            return true;
+        }
+        const TokenType type = Peek(i).Type;
+        return type == TokenType::Greater || type == TokenType::RightShift;
+    };
 
-        if (token.Type == TokenType::EndOfFile)
+    auto consumeGreater = [&]() -> bool
+    {
+        if (pendingGreater > 0)
+        {
+            pendingGreater = 0;
+            ++i;
+            return true;
+        }
+
+        const TokenType type = Peek(i).Type;
+        if (type == TokenType::Greater)
+        {
+            ++i;
+            return true;
+        }
+        if (type == TokenType::RightShift)
+        {
+            pendingGreater = 1;
+            return true;
+        }
+        return false;
+    };
+
+    std::function<bool()> parseType = [&]() -> bool
+    {
+        if (pendingGreater > 0)
         {
             return false;
         }
 
-        if (expectType)
-        {
-            if (token.Type != TokenType::Identifier)
-            {
-                return false;
-            }
+        const TokenType base = Peek(i).Type;
+        const bool typeStart =
+            base == TokenType::Identifier ||
+            base == TokenType::Atomic ||
+            base == TokenType::Future ||
+            base == TokenType::UIntType ||
+            base == TokenType::IntType ||
+            base == TokenType::BufType ||
+            base == TokenType::FloatType ||
+            base == TokenType::FixedType;
 
-            expectType = false;
-            ++i;
-            continue;
+        if (!typeStart)
+        {
+            return false;
         }
 
-        if (token.Type == TokenType::DoubleColon)
-        {
-            if (Peek(i + 1).Type != TokenType::Identifier)
-            {
-                return false;
-            }
+        ++i;
 
+        while (Peek(i).Type == TokenType::DoubleColon &&
+               Peek(i + 1).Type == TokenType::Identifier)
+        {
             i += 2;
-            continue;
         }
 
-        if (token.Type == TokenType::Mul)
+        if (Peek(i).Type == TokenType::Less)
         {
-            ++i;
-            continue;
-        }
-
-        if (token.Type == TokenType::LeftBracket)
-        {
-            if (Peek(i + 1).Type != TokenType::Number ||
-                Peek(i + 2).Type != TokenType::RightBracket)
+            ++i; // '<'
+            if (atGreater())
             {
                 return false;
             }
 
-            i += 3;
-            continue;
+            while (true)
+            {
+                if (!parseType())
+                {
+                    return false;
+                }
+
+                if (pendingGreater == 0 && Peek(i).Type == TokenType::Comma)
+                {
+                    ++i;
+                    continue;
+                }
+                break;
+            }
+
+            if (!atGreater() || !consumeGreater())
+            {
+                return false;
+            }
         }
 
-        if (token.Type == TokenType::Comma)
+        while (true)
         {
-            expectType = true;
-            ++i;
-            continue;
+            if (pendingGreater == 0 && Peek(i).Type == TokenType::Mul)
+            {
+                ++i;
+                continue;
+            }
+            if (pendingGreater == 0 &&
+                Peek(i).Type == TokenType::LeftBracket &&
+                Peek(i + 1).Type == TokenType::Number &&
+                Peek(i + 2).Type == TokenType::RightBracket)
+            {
+                i += 3;
+                continue;
+            }
+            break;
         }
 
-        if (token.Type == TokenType::Greater)
-        {
-            return Peek(i + 1).Type == TokenType::LeftParen;
-        }
+        return true;
+    };
 
+    if (atGreater())
+    {
         return false;
     }
+
+    while (true)
+    {
+        if (!parseType())
+        {
+            return false;
+        }
+
+        if (pendingGreater == 0 && Peek(i).Type == TokenType::EndOfFile)
+        {
+            return false;
+        }
+
+        if (pendingGreater == 0 && Peek(i).Type == TokenType::Comma)
+        {
+            ++i;
+            continue;
+        }
+        break;
+    }
+
+    if (!atGreater() || !consumeGreater())
+    {
+        return false;
+    }
+
+    return pendingGreater == 0 && Peek(i).Type == TokenType::LeftParen;
 }
 
 bool Parser::IsAssignmentStart() const
@@ -1478,14 +1681,23 @@ void Parser::ParseStruct(
     {
         SkipNewLines();
         // Aceita 'Base' ou 'Escopo::Base' (duas leituras de Identifier com '::')
-        const OptionalToken baseFirst = Consume(TokenType::Identifier,
+        // Tipos primitivos (u8, i32, etc.) tambem sao aceitos como base.
+        OptionalToken baseTok = Consume(TokenType::Identifier,
             "Expected base struct name after 'replace' or ':'.");
-        if (!baseFirst)
+        if (!baseTok &&
+            (Check(TokenType::UIntType) || Check(TokenType::IntType) ||
+             Check(TokenType::BufType) || Check(TokenType::FloatType) ||
+             Check(TokenType::FixedType)))
+        {
+            baseTok = Consume(Current().Type,
+                "Expected base struct name after 'replace' or ':'.");
+        }
+        if (!baseTok)
         {
             Synchronize();
             return;
         }
-        Token baseToken = baseFirst->get();
+        Token baseToken = baseTok->get();
         // Se vier '::Ident' e um qualificador de modulo ('Escopo::Nome'),
         // consume os dois ':' e o sufixo (mesmo mecanismo de ParseTypeToken).
         if (Check(TokenType::DoubleColon))
@@ -2348,6 +2560,60 @@ std::unique_ptr<Node> Parser::ParsePrimary()
         return ParseSize();
     }
 
+    // 3c. thread f(args): spawn de thread em contexto de expressao, retorna future<T>.
+    // A chamada e lida sem consumir operadores binarios nem postfixos; esses
+    // aplicam-se ao no ThreadSpawn resultante: (thread f(args)).join().
+    if (Check(TokenType::Thread))
+    {
+        const SourceLocation loc = Current().Location;
+        Advance(); // consome 'thread'
+
+        auto tempContainer = std::make_unique<Node>(NodeType::Program, Token{}, Current().Location);
+        if (IsCallStart())
+        {
+            ParseFunctionCall(*tempContainer);
+        }
+        else
+        {
+            ParseVariableCall(*tempContainer);
+        }
+
+        if (tempContainer->Children.empty())
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected function call after 'thread'."
+            );
+            return nullptr;
+        }
+
+        auto calleeExpr = std::move(tempContainer->Children.back());
+        tempContainer->Children.pop_back();
+
+        if (calleeExpr &&
+            calleeExpr->GetType() == NodeType::VariableCall &&
+            Check(TokenType::Less) &&
+            IsTemplateCallStart())
+        {
+            calleeExpr = ParseTemplateCall(std::move(calleeExpr));
+        }
+
+        if (!calleeExpr || calleeExpr->GetType() != NodeType::FunctionCall)
+        {
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                Current().Location,
+                "Expected function call after 'thread'."
+            );
+            return nullptr;
+        }
+
+        auto concurrencyNode = std::make_unique<ConcurrencyNode>(ConcurrencyKind::ThreadSpawn, loc);
+        concurrencyNode->Children.push_back(std::move(calleeExpr));
+        return ParsePostfix(std::move(concurrencyNode));
+    }
+
     // 4. Identificadores (Variáveis e Chamadas de Função)
     if (Check(TokenType::Identifier))
     {
@@ -2597,7 +2863,7 @@ std::unique_ptr<Node> Parser::ParseTemplateCall(std::unique_ptr<Node> base)
 
     // Recolhe os tipos de template como tipos completos (i32, T*, A::B[4]).
     std::vector<Token> typeArgs;
-    while (!Check(TokenType::Greater) && !IsAtEnd())
+    while (!CheckTypeArgumentEnd() && !IsAtEnd())
     {
         auto typeArg = ParseTypeToken("Expected type argument in template call.");
         if (!typeArg.has_value())
@@ -2617,7 +2883,7 @@ std::unique_ptr<Node> Parser::ParseTemplateCall(std::unique_ptr<Node> base)
         break;
     }
 
-    if (!Consume(TokenType::Greater, "Expected '>' after template type arguments."))
+    if (!ConsumeTypeArgumentEnd("Expected '>' after template type arguments."))
     {
         Synchronize();
         return nullptr;
@@ -3427,46 +3693,27 @@ std::unique_ptr<Node> Parser::ParseCast()
 
     SkipNewLines();
 
-    std::string typeText;
-
-    while (!Check(TokenType::Greater) && !IsAtEnd() && !Check(TokenType::NewLine))
+    const std::optional<Token> castType = ParseTypeToken("Expected a type in cast.");
+    if (!castType.has_value() || castType->Text.empty())
     {
-        const Token& token = Current();
-
-        if (token.Type == TokenType::Identifier || token.Type == TokenType::Mul ||
-            token.Type == TokenType::Number ||
-            token.Type == TokenType::Dot)
+        if (castType.has_value())
         {
-            typeText += token.Text;
-            Advance();
-            continue;
+            m_Context.Diagnostics.Add(
+                DiagnosticLevel::Error,
+                name.Location,
+                "Cast without type."
+            );
         }
-
-        m_Context.Diagnostics.Add(
-            DiagnosticLevel::Error,
-            token.Location,
-            "Expected a type in cast."
-        );
         Synchronize();
         return nullptr;
     }
 
-    if (typeText.empty())
-    {
-        m_Context.Diagnostics.Add(
-            DiagnosticLevel::Error,
-            name.Location,
-            "Cast without type."
-        );
-        Synchronize();
-        return nullptr;
-    }
+    // ParseTypeToken ja aplica renomeacoes ativas ao nome base e aos argumentos
+    // genericos, incluindo atomic<T>/future<T> e sufixos.
+    std::string typeText = castType->Text;
 
-    // Aplica renomeacoes de 'from ... to ...' ao nome do tipo no cast,
-    // preservando ponteiros, arrays e sufixos.
-    typeText = TranslateTypeText(typeText, name.Location);
-
-    if (!Consume(TokenType::Greater, "Expected '>' after cast type."))
+    SkipNewLines();
+    if (!ConsumeTypeArgumentEnd("Expected '>' after cast type."))
     {
         Synchronize();
         return nullptr;
@@ -3532,7 +3779,19 @@ std::unique_ptr<Node> Parser::ParseSize()
     // acesso a campo e portanto a expressao e reparsada desde o inicio.
     const std::size_t start = m_Position;
     std::string typeText;
-    bool typeShaped = Check(TokenType::Identifier);
+    auto isTypeWord = [](TokenType type)
+    {
+        return type == TokenType::Identifier ||
+               type == TokenType::Atomic ||
+               type == TokenType::Future ||
+               type == TokenType::UIntType ||
+               type == TokenType::IntType ||
+               type == TokenType::BufType ||
+               type == TokenType::FloatType ||
+               type == TokenType::FixedType;
+    };
+    bool typeShaped = isTypeWord(Current().Type);
+    int angleDepth = 0;
 
     if (typeShaped)
     {
@@ -3545,13 +3804,75 @@ std::unique_ptr<Node> Parser::ParseSize()
             {
                 return std::isdigit(c) != 0;
             });
+        bool justClosedGeneric = false;
 
         while (!IsAtEnd())
         {
-            if (Check(TokenType::Identifier) || Check(TokenType::Mul) ||
-                Check(TokenType::Number) || Check(TokenType::Colon))
+            const Token& token = Current();
+
+            if (angleDepth > 0)
             {
-                typeText += Current().Text;
+                if (token.Type == TokenType::Less)
+                {
+                    typeText += '<';
+                    ++angleDepth;
+                    justClosedGeneric = false;
+                    Advance();
+                    continue;
+                }
+                if (token.Type == TokenType::Greater)
+                {
+                    typeText += '>';
+                    --angleDepth;
+                    justClosedGeneric = angleDepth == 0;
+                    Advance();
+                    continue;
+                }
+                if (token.Type == TokenType::RightShift && angleDepth >= 2)
+                {
+                    typeText += ">>";
+                    angleDepth -= 2;
+                    justClosedGeneric = angleDepth == 0;
+                    Advance();
+                    continue;
+                }
+                if (isTypeWord(token.Type) || token.Type == TokenType::Mul ||
+                    token.Type == TokenType::Number || token.Type == TokenType::Colon ||
+                    token.Type == TokenType::DoubleColon || token.Type == TokenType::Comma ||
+                    token.Type == TokenType::Dot)
+                {
+                    typeText += token.Text;
+                    Advance();
+                    continue;
+                }
+                break;
+            }
+
+            if (token.Type == TokenType::Less)
+            {
+                typeText += '<';
+                ++angleDepth;
+                justClosedGeneric = false;
+                Advance();
+                continue;
+            }
+
+            if (justClosedGeneric)
+            {
+                if (token.Type == TokenType::Mul)
+                {
+                    typeText += '*';
+                    Advance();
+                    continue;
+                }
+                break;
+            }
+
+            if (isTypeWord(token.Type) || token.Type == TokenType::Mul ||
+                token.Type == TokenType::Number || token.Type == TokenType::Colon ||
+                token.Type == TokenType::DoubleColon)
+            {
+                typeText += token.Text;
                 Advance();
                 continue;
             }
@@ -3571,7 +3892,7 @@ std::unique_ptr<Node> Parser::ParseSize()
         }
     }
 
-    if (typeShaped && Check(TokenType::RightParen))
+    if (typeShaped && angleDepth == 0 && Check(TokenType::RightParen))
     {
         // Um identificador isolado entre parenteses pode ser um tipo
         // (sizeof(u8), sizeof(usize)) ou uma variavel (sizeof(x)). Deixamos a
@@ -3679,6 +4000,61 @@ void Parser::ParseIR(Node& node)
     node.Children.push_back(std::move(irNode));
 }
 
+void Parser::ParseAsm(Node& node)
+{
+    auto asmTk = Consume(TokenType::Asm, "Expected 'asm'.");
+    if (!asmTk)
+    {
+        return;
+    }
+
+    // 'asm { codigo_assembly }': captura o texto Assembly entre chaves.
+    if (!Consume(TokenType::LeftBrace, "Expected '{' after 'asm'"))
+    {
+        Synchronize();
+        return;
+    }
+
+    Token code(TokenType::Identifier, {}, Current().Location);
+    auto& content = m_Context.Sources[Current().Location.File].GetContent();
+    size_t offset = code.Location.Offset;
+
+    char lastChar{};
+    while (lastChar != '}')
+    {
+        if (offset >= content.size()) break;
+        lastChar = content[offset++];
+        if (lastChar == '}') break;
+        code.Text += lastChar;
+    }
+
+    while (!Check(TokenType::RightBrace) && !IsAtEnd())
+    {
+        Advance();
+    }
+
+    if (Check(TokenType::RightBrace))
+    {
+        Advance(); // Consome }
+    }
+    else
+    {
+        m_Context.Diagnostics.Add(
+            DiagnosticLevel::Error,
+            Current().Location,
+            "Expected '}' after 'asm' block."
+        );
+    }
+
+    auto asmNode = std::make_unique<IRNode>(
+        code,
+        code.Location
+    );
+    StampAttrs(*asmNode);
+
+    node.Children.push_back(std::move(asmNode));
+}
+
 void Parser::ParseReturn(Node& node)
 {
     if (!Check(TokenType::Return))
@@ -3752,6 +4128,10 @@ void Parser::ParseStatement(Node& node)
             ParseIR(node);
             return;
 
+        case TokenType::Asm:
+            ParseAsm(node);
+            return;
+
         case TokenType::LeftBrace:
             // Bloco solto '{ ... }': abre um escopo lexical para locais.
             {
@@ -3809,6 +4189,92 @@ void Parser::ParseStatement(Node& node)
             return;
         }
 
+        case TokenType::Lock:
+        {
+            const SourceLocation loc = Current().Location;
+            Advance(); // consome 'lock'
+
+            // lock mtx { bloco }
+            auto mutexExpr = ParseExpression(0);
+            if (!mutexExpr)
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected mutex expression after 'lock'."
+                );
+                Synchronize();
+                return;
+            }
+
+            SkipNewLines();
+            if (!Check(TokenType::LeftBrace))
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected '{' after lock mutex."
+                );
+                Synchronize();
+                return;
+            }
+
+            // ParseBlock consome o '{' e o '}' do corpo do lock.
+            auto body = std::make_unique<BlockNode>(Current().Location);
+            if (!ParseBlock(*body))
+            {
+                Synchronize();
+                return;
+            }
+
+            auto concurrencyNode = std::make_unique<ConcurrencyNode>(ConcurrencyKind::Lock, loc);
+            concurrencyNode->Children.push_back(std::move(mutexExpr));
+            concurrencyNode->Children.push_back(std::move(body));
+            node.Children.push_back(std::move(concurrencyNode));
+            EndStatement();
+            return;
+        }
+
+        case TokenType::Unlock:
+        {
+            const SourceLocation loc = Current().Location;
+            Advance(); // consome 'unlock'
+
+            // unlock mtx
+            auto mutexExpr = ParseExpression(0);
+            if (!mutexExpr)
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected mutex expression after 'unlock'."
+                );
+                Synchronize();
+                return;
+            }
+
+            auto concurrencyNode = std::make_unique<ConcurrencyNode>(ConcurrencyKind::Unlock, loc);
+            concurrencyNode->Children.push_back(std::move(mutexExpr));
+            node.Children.push_back(std::move(concurrencyNode));
+            EndStatement();
+            return;
+        }
+
+        case TokenType::Thread:
+            // 'thread f(args)' e uma expressao (future<T>) e aceita postfixos
+            // como '.join()'; cai no ParseExpression normal no fim do switch.
+            break;
+
+        case TokenType::Yield:
+        {
+            const SourceLocation loc = Current().Location;
+            Advance(); // consome 'yield'
+            auto concurrencyNode = std::make_unique<ConcurrencyNode>(ConcurrencyKind::Yield, loc);
+            node.Children.push_back(std::move(concurrencyNode));
+            EndStatement();
+            return;
+        }
+
         case TokenType::Identifier:
             // 'from' e uma diretiva de renomeacao com escopo de bloco.
             if (Current().Text == "from")
@@ -3817,6 +4283,15 @@ void Parser::ParseStatement(Node& node)
                 ParseFromDirective(RenameScope::Block);
                 EndStatement();
                 return;
+            }
+            // Palavras-chave de concorrencia que o lexer pode devolver como
+            // Identifier se a tabela de palavras-chave nao estiver carregada.
+            if (Current().Text == "lock" || Current().Text == "unlock" ||
+                Current().Text == "thread" || Current().Text == "yield")
+            {
+                // Tratamento feito pelos cases dedicados acima; se caímos aqui,
+                // o lexer nao mapeou a palavra-chave. Avança como identificador
+                // e deixa a expressao falhar com um erro claro.
             }
             // 'func' e 'var' foram removidos: continuam a ser diagnosticados
             // com uma mensagem clara em vez de caírem numa mensagem de expressao

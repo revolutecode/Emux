@@ -279,6 +279,45 @@ bool IsWide(const Exir::Type& type)
     return WidthOf(type) > 32;
 }
 
+// Larguras suportadas por operacoes atomicas no i386. 1/2/4 usam LOCK
+// CMPXCHG; 8 usa o par EDX:EAX+ECX:EBX do CMPXCHG8B.
+std::uint32_t AtomicBytes(const Exir::Type& type)
+{
+    if (!type.IsValid())
+    {
+        throw std::runtime_error("Backend x86: tipo invalido para operacao atomica.");
+    }
+
+    const std::uint32_t bytes = BytesOf(type);
+    if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8)
+    {
+        throw std::runtime_error(
+            "Backend x86: largura atomica de " + std::to_string(bytes) +
+            " bytes nao e suportada (use 1, 2, 4 ou 8)."
+        );
+    }
+
+    return bytes;
+}
+
+Exir::Type AtomicValueType(const Exir::Instruction& inst)
+{
+    if (inst.Operands[1].Ty.IsValid())
+    {
+        return inst.Operands[1].Ty;
+    }
+    if (inst.Operands[2].Ty.IsValid())
+    {
+        return inst.Operands[2].Ty;
+    }
+    if (const std::shared_ptr<Exir::Type> pointee = inst.Operands[0].Ty.Pointee())
+    {
+        return *pointee;
+    }
+
+    throw std::runtime_error("Backend x86: tipo do valor atomico desconhecido.");
+}
+
 std::uint64_t LowMask(std::uint32_t bits)
 {
     if (bits == 0 || bits >= 64)
@@ -497,6 +536,7 @@ const char* OpName(Exir::OpCode op)
         case Exir::OpCode::Trap: return "trap";
         case Exir::OpCode::AtomicLoad: return "atomicload";
         case Exir::OpCode::AtomicStore: return "atomicstore";
+        case Exir::OpCode::AtomicExchange: return "atomicexchange";
         case Exir::OpCode::AtomicCas: return "atomiccas";
         case Exir::OpCode::Fence: return "fence";
         default: return "opcode";
@@ -894,7 +934,22 @@ void X86Generator::EmitAddress(std::ostringstream& out, const Exir::Instruction&
     {
         std::string symbol =
             LoweringContext::ReplaceDoublePoints(inst.Extra->Text);
-        out << "    lea eax, [" << GlobalSymbol(symbol) << "]\n";
+        // Funcoes definidas no modulo usam o mesmo simbolo decorado da
+        // definicao (ex.: stdcall @N ou nomes que comecam por '_'), pelo que
+        // o endereco tem de o consultar pela assinatura da funcao.
+        if (const Exir::Function* function = FindFunction(inst.Extra->Text))
+        {
+            symbol = FunctionSymbol(*function);
+        }
+        else if (const Exir::Function* alt = FindFunction(symbol))
+        {
+            symbol = FunctionSymbol(*alt);
+        }
+        else
+        {
+            symbol = GlobalSymbol(symbol);
+        }
+        out << "    lea eax, [" << symbol << "]\n";
         StoreScalarAt(Memory(ScratchAddress(inst.DstId, slots)), 4, "eax", out);
         return;
     }
@@ -1019,6 +1074,170 @@ void X86Generator::EmitStore(std::ostringstream& out, const Exir::Instruction& i
     }
 
     StoreScalarAt(target, BytesOf(type), "eax", out);
+}
+
+void X86Generator::EmitAtomicLoad(std::ostringstream& out, const Exir::Instruction& inst,
+                                  StackSlots& slots)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+    const Exir::Value& pointer = inst.Operands[0];
+
+    if (bytes == 8)
+    {
+        // Nao existe MOVQ em i386. Um CMPXCHG8B com desejado == esperado
+        // devolve o valor da memoria sem a alterar (escreve o mesmo valor).
+        out << "    push ebx\n";
+        out << "    push esi\n";
+        LoadPointerInto("esi", pointer, out, slots);
+        out << "    xor eax, eax\n";
+        out << "    xor edx, edx\n";
+        const std::string loop = NewLabel("aload64");
+        out << loop << ":\n";
+        out << "    mov ebx, eax\n";
+        out << "    mov ecx, edx\n";
+        out << "    lock cmpxchg8b qword [esi]\n";
+        out << "    jne " << loop << "\n";
+        out << "    pop esi\n";
+        out << "    pop ebx\n";
+        IsolateWideIn(WidthOf(type), SignedLike(type), "edx", out);
+        StoreResult(inst, out, slots);
+        return;
+    }
+
+    Address base;
+    const bool direct = TryStaticPointer(pointer, base);
+    if (!direct)
+    {
+        LoadScalar(pointer, "ecx", out, slots);
+    }
+    const std::string target = direct ? Memory(base) : std::string("[ecx]");
+    LoadScalarFrom(target, type, "eax", out);
+    StoreResult(inst, out, slots);
+}
+
+void X86Generator::EmitAtomicStore(std::ostringstream& out, const Exir::Instruction& inst,
+                                   StackSlots& slots)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+    const Exir::Value& value = inst.Operands[0];
+    const Exir::Value& pointer = inst.Operands[1];
+
+    if (bytes == 8)
+    {
+        // CMPXCHG8B em ciclo: o primeiro falhanco carrega o valor actual em
+        // EDX:EAX e a tentativa seguinte grava o desejado se nada mudou.
+        out << "    push ebx\n";
+        out << "    push esi\n";
+        LoadPointerInto("esi", pointer, out, slots);
+        LoadWide(value, "eax", "edx", out, slots);
+        out << "    mov ebx, eax\n";
+        out << "    mov ecx, edx\n";
+        out << "    xor eax, eax\n";
+        out << "    xor edx, edx\n";
+        const std::string loop = NewLabel("astore64");
+        out << loop << ":\n";
+        out << "    lock cmpxchg8b qword [esi]\n";
+        out << "    jne " << loop << "\n";
+        out << "    pop esi\n";
+        out << "    pop ebx\n";
+        return;
+    }
+
+    Address base;
+    const bool dynamic = !TryStaticPointer(pointer, base);
+    const std::string target = dynamic ? std::string("[ecx]") : Memory(base);
+    if (dynamic)
+    {
+        LoadScalar(pointer, "ecx", out, slots);
+    }
+    LoadScalar(value, "eax", out, slots);
+    StoreScalarAt(target, bytes, "eax", out);
+}
+
+void X86Generator::EmitAtomicExchange(std::ostringstream& out, const Exir::Instruction& inst,
+                                      StackSlots& slots)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+    const Exir::Value& pointer = inst.Operands[0];
+    const Exir::Value& value = inst.Operands[1];
+
+    if (bytes == 8)
+    {
+        // i386 nao tem XCHG de 64 bits. CMPXCHG8B em ciclo: ECX:EBX guarda o
+        // novo valor, EDX:EAX comeca em zero (esperado) e cada falha carrega o
+        // valor actual da memoria; quando a troca sucede, EDX:EAX contem o
+        // valor antigo.
+        out << "    push ebx\n";
+        out << "    push esi\n";
+        LoadPointerInto("esi", pointer, out, slots);
+        LoadWide(value, "eax", "edx", out, slots);
+        out << "    mov ebx, eax\n";
+        out << "    mov ecx, edx\n";
+        out << "    xor eax, eax\n";
+        out << "    xor edx, edx\n";
+        const std::string loop = NewLabel("axchg64");
+        out << loop << ":\n";
+        out << "    lock cmpxchg8b qword [esi]\n";
+        out << "    jne " << loop << "\n";
+        out << "    pop esi\n";
+        out << "    pop ebx\n";
+        IsolateWideIn(WidthOf(type), SignedLike(type), "edx", out);
+        StoreResult(inst, out, slots);
+        return;
+    }
+
+    // XCHG mem, reg e implicitamente atomico. EAX recebe o valor antigo.
+    LoadPointerInto("ecx", pointer, out, slots);
+    LoadScalar(value, "eax", out, slots);
+    out << "    xchg " << NasmUtils::NasmSize(static_cast<int>(bytes * 8))
+        << " [ecx], " << RegName("eax", bytes * 8) << "\n";
+    IsolateScalar(WidthOf(type), SignedLike(type), "eax", out);
+    StoreResult(inst, out, slots);
+}
+
+void X86Generator::EmitAtomicCas(std::ostringstream& out, const Exir::Instruction& inst,
+                                 StackSlots& slots)
+{
+    const Exir::Type valueType = AtomicValueType(inst);
+    const std::uint32_t bytes = AtomicBytes(valueType);
+    const Exir::Value& pointer = inst.Operands[0];
+    const Exir::Value& expected = inst.Operands[1];
+    const Exir::Value& desired = inst.Operands[2];
+
+    if (bytes == 8)
+    {
+        out << "    push ebx\n";
+        out << "    push esi\n";
+        LoadPointerInto("esi", pointer, out, slots);
+        const Address scratch = ScratchAddress(kScratchRight, slots);
+        LoadWide(desired, "eax", "edx", out, slots);
+        out << "    mov dword " << Memory(scratch) << ", eax\n";
+        out << "    mov dword " << Memory(scratch, 4) << ", edx\n";
+        LoadWide(expected, "eax", "edx", out, slots);
+        out << "    mov ebx, dword " << Memory(scratch) << "\n";
+        out << "    mov ecx, dword " << Memory(scratch, 4) << "\n";
+        out << "    lock cmpxchg8b qword [esi]\n";
+        out << "    setz al\n";
+        out << "    movzx eax, al\n";
+        out << "    pop esi\n";
+        out << "    pop ebx\n";
+        StoreResult(inst, out, slots);
+        return;
+    }
+
+    // EAX = esperado, ECX = ponteiro (sobrevive as cargas de 1/2/4 bytes),
+    // EDX = desejado. CMPXCHG usa AL/AX/EAX implicitamente.
+    LoadPointerInto("ecx", pointer, out, slots);
+    LoadScalar(expected, "eax", out, slots);
+    LoadScalar(desired, "edx", out, slots);
+    out << "    lock cmpxchg " << NasmUtils::NasmSize(static_cast<int>(bytes * 8))
+        << " [ecx], " << RegName("edx", bytes * 8) << "\n";
+    out << "    setz al\n";
+    out << "    movzx eax, al\n";
+    StoreResult(inst, out, slots);
 }
 
 void X86Generator::EmitBlockOperation(std::ostringstream& out, const Exir::Instruction& inst,
@@ -1988,6 +2207,7 @@ void X86Generator::EmitTerminator(std::ostringstream& out, const Exir::Instructi
             break;
 
         case Exir::OpCode::Unreachable:
+            out << "    int3\n";
             break;
 
         default:
@@ -2022,7 +2242,8 @@ void X86Generator::ReserveSlots(const Exir::Function& function, StackSlots& slot
 
         for (const Exir::Instruction& inst : block->Instructions)
         {
-            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
+            if (inst.Op != Exir::OpCode::AtomicStore &&
+                inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
             {
                 slots.AllocateTemp(inst.DstId, 8);
             }
@@ -2127,6 +2348,10 @@ void X86Generator::EmitInstruction(std::ostringstream& out, const Exir::Instruct
         case Exir::OpCode::Gep: EmitGep(out, inst, slots); return;
         case Exir::OpCode::Load: EmitLoad(out, inst, slots); return;
         case Exir::OpCode::Store: EmitStore(out, inst, slots); return;
+        case Exir::OpCode::AtomicLoad: EmitAtomicLoad(out, inst, slots); return;
+        case Exir::OpCode::AtomicStore: EmitAtomicStore(out, inst, slots); return;
+        case Exir::OpCode::AtomicExchange: EmitAtomicExchange(out, inst, slots); return;
+        case Exir::OpCode::AtomicCas: EmitAtomicCas(out, inst, slots); return;
         case Exir::OpCode::Memcpy:
         case Exir::OpCode::Memset: EmitBlockOperation(out, inst, slots); return;
         case Exir::OpCode::Memcmp: EmitMemcmp(out, inst, slots); return;

@@ -10,10 +10,11 @@ Emux é uma linguagem de programação de sistemas e médio nível (situada estr
 - **Buffers com Bounds-Checking em Tempo de Compilação**: Tipos de blocos estáticos (`bN` / `BN`) com views de fatiamento (`+ K`) e truncamento de cauda (`- K`) verificados 100% estaticamente em tempo de compilação sem overhead de execução.
 - **Tipagem Flexível e Precisa**: Suporte a inteiros de largura arbitrária (de `u1` até `UINT32_MAX` bits, ex: `uN`/`iN` em bits ou `UN`/`IN` em bytes), ponto fixo (`q<bits>.<scale>` em bits ou `Q<bytes>.<scale>` em bytes), floats, e distinção de tipos por identidade nominal ou estrutural (`[[restrict]]` / `[[unrestrict]]`).
 - **Structs com Layout Controlado**: Agregados nomeados (`struct`) com campos tipados, acesso `s.campo` (incl. aninhado), literais agregados `{ 10, 20 }`, alinhamento natural ou `[[packed]]` sem padding, `[[align(N)]]` por struct/campo, identidade nominal ou estrutural (`[[unrestrict]]`), visibilidade `global`/`local` (privada ao módulo) e passagem/retorno por valor (cópia) de structs e arrays de qualquer tamanho. Uma struct converte-se para um buffer de tamanho igual ou superior (`local buf : B8 = s`), expondo o layout em bytes por cópia. O layout é calculado em comptime e a struct reusa o caminho de blocos, sem custo de runtime.
+- **Concorrência Nativa**: Operações atómicas (`atomic<T>` com `.exchange()` RMW real via `xchg`/`cmpxchg8b` e `.cas()`), threads de sistema com `thread f(args)` e `future<T>` (`.join()`/`.try_join(timeout)`), incluindo resultados/argumentos agregados e escalares largos por ponteiro oculto com limpeza do estado no join, mutexes com `lock`/`unlock` e `yield` não-bloqueante, com runtime injectado por módulo. Ver [`docs/Concurrency.md`](docs/Concurrency.md).
 - **Arquitetura de Compilação Moderna**: Pipeline baseado em Representação Intermediária (Exir), otimizador de passes e backends dedicados para `x86` e `x86_64` emitindo assembly NASM.
 - **Cache Incremental Acelerado**: Recompilação apenas dos módulos alterados via arquivos `.emo` com invalidação automática de cache baseada em assinaturas de tipos e flags.
 - **Biblioteca Padrão Unificada (`std::`)**: Módulos unificados sob um único namespace com operações de E/S, memória, texto, caminhos e arquivos.
-- **Módulos Reais por Secção**: cada `[Nome]` é um módulo com identidade exata (case-sensitive). Reabrir `[Nome]` em vários ficheiros acumula declarações e produz um objeto por módulo; `import Nome` e `friend Nome` declaram dependências e o grafo é validado (módulos inexistentes, ciclos e símbolos públicos duplicados). Ver `docs/Modules.md`.
+- **Módulos Reais por Secção**: cada `[Nome]` é um módulo com identidade exata (case-sensitive). Reabrir `[Nome]` em vários ficheiros acumula declarações e produz um objeto por módulo; `import Nome` e `friend Nome` declaram dependências e o grafo é validado (módulos inexistentes e símbolos públicos duplicados; ciclos de import são permitidos). Ver `docs/Modules.md`.
 
 ---
 
@@ -76,10 +77,11 @@ um executável ELF64 (`ET_EXEC`) x86_64. Nenhum destes caminhos invoca `nasm`,
 `gcc`, `ld` ou `libtcc`.
 
 O generator AsmJit emite código de máquina sem texto NASM. O lowering tem
-paridade com o NASM na suite (71/71): inteiros escalares e largos (>64 bits),
+paridade com o NASM na suite de testes: inteiros escalares e largos (>64 bits),
 ponteiros, floats, ponto fixo, decimal, bigint, branches, chamadas, globais,
-strings, `memcpy`/`memset`/`memcmp` e `trap`. O formato do objeto acompanha o
-linker: COFF x64 no caminho `gcc`, ELF64 no caminho `tcc` ou `--target elf`.
+strings, `memcpy`/`memset`/`memcmp`, `trap`, atómicas e threads/futures. O
+formato do objeto acompanha o linker: COFF x64 no caminho `gcc`, ELF64 no
+caminho `tcc` ou `--target elf`.
 `--arch x86 --generator asmjit` emite COFF i386 para o linker `gcc`.
 
 ### Projetos Multi-Arquivo (`project.json` / `emux.json`)
@@ -167,6 +169,7 @@ Para guias aprofundados sobre a linguagem e sua arquitetura interna, consulte a 
 
 - 📖 **[Sintaxe e Controle de Fluxo](docs/SyntaxAndFlow.md)**: Seções, visibilidade `global`/`local`, `if`/`else`, `for`, `while`, enums e atributos.
 - 🧱 **[Tipos e Gerenciamento de Memória](docs/TypesAndMemory.md)**: Tipos primitivos, blocos `bN`/`BN`, fatiamento (`+`/`-`), structs, ponteiros crus e mutabilidade `[[const]]`.
+- 🧵 **[Concorrência](docs/Concurrency.md)**: `atomic<T>`, `thread`/`future<T>`, `lock`/`unlock`, `yield` e o contrato dos helpers de runtime.
 - ⚙️ **[Especificação da Exir v3.1](docs/ExirV3.md)**: Gramática oficial, tipos próprios do IR, controle de fluxo por blocos básicos (CFG) e catálogo completo de instruções intermediárias.
 - 🗂️ **[Decisões de Implementação](docs/Decisions.md)**: Arquivo cronológico das decisões, incluindo adiamentos, movido de `Ideias.txt` conforme as regras de ideias.
 - 🏷️ **[Política de Versionamento](VERSIONING.md)**: Como o versionamento SemVer e o contrato `object_format` são gerenciados.

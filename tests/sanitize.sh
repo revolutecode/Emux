@@ -21,7 +21,7 @@ export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1}"
 fail=0
 count=0
 
-for src in "$root"/tests/cases/*.emx; do
+for src in "$root"/tests/src/exec/*.emx "$root"/tests/src/error/*.emx; do
     [ -f "$src" ] || continue
     name="$(basename "$src" .emx)"
     log="$out/$name.log"

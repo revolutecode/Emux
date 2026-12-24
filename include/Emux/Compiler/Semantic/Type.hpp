@@ -32,7 +32,11 @@ enum class TypeKind
     Nominal,
     // Tipo diferido (using com largura nao inferida): sera resolvido no
     // ponto de uso (ex.: T == Integer, typeof(expr), i(auto), u(auto)).
-    Deferred
+    Deferred,
+    // Tipo atomico atomic<T>: o SubType guarda o tipo subjacente (T).
+    Atomic,
+    // Tipo future<T>: ponteiro para estado de thread/async. SubType guarda T.
+    Future
 };
 
 struct Type
@@ -170,6 +174,10 @@ struct Type
                            std::to_string(loc.Column) + std::to_string(loc.Offset);
                 }
                 return "d"; // tipo diferido: nao gera simbolo concreto
+            case TypeKind::Atomic:
+                return "t" + (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
+            case TypeKind::Future:
+                return "F" + (SubType && SubType->IsValid() ? SubType->Mangle() : std::string("v"));
         }
 
         return "x";
@@ -204,6 +212,18 @@ struct Type
         Type type(TypeKind::Deferred, 0);
         type.Name = std::string(exprText);
         type.DeferredLoc = loc;
+        return type;
+    }
+
+    static Type MakeAtomic(const Type& valueType)
+    {
+        Type type(TypeKind::Atomic, valueType.Bits, valueType);
+        return type;
+    }
+
+    static Type MakeFuture(const Type& valueType, std::uint32_t ptrBits = 64)
+    {
+        Type type(TypeKind::Future, ptrBits, valueType);
         return type;
     }
 
@@ -257,6 +277,19 @@ struct Type
             return MakeInvalid();
         }
 
+        if (Kind == TypeKind::Atomic)
+        {
+            // atomic<T> representa-se como o tipo subjacente T para efeitos
+            // de layout e tamanho; a atomicidade e uma propriedade de acesso.
+            return SubType ? SubType->Representation() : MakeInvalid();
+        }
+
+        if (Kind == TypeKind::Future)
+        {
+            // future<T> representa-se como ponteiro (handle) para estado.
+            return MakePointer(SubType ? SubType->Representation() : MakeVoid(), Bits ? Bits : 64);
+        }
+
         return *this;
     }
 
@@ -298,6 +331,8 @@ struct Type
     bool IsFunctionPointer() const { return Representation().Kind == TypeKind::FunctionPointer; }
     bool IsNumeric() const { return IsInteger() || IsFloat() || IsFixed(); }
     bool IsDeferred() const { return Kind == TypeKind::Deferred; }
+    bool IsAtomic() const { return Kind == TypeKind::Atomic; }
+    bool IsFuture() const { return Kind == TypeKind::Future; }
 
     std::uint32_t GetByteSize() const
     {
@@ -397,6 +432,10 @@ struct Type
                 return SubType->ToString();
             case TypeKind::Deferred:
                 return Name.empty() ? "deferred" : Name;
+            case TypeKind::Atomic:
+                return "atomic<" + (SubType && SubType->IsValid() ? SubType->ToString() : std::string("invalid")) + ">";
+            case TypeKind::Future:
+                return "future<" + (SubType && SubType->IsValid() ? SubType->ToString() : std::string("invalid")) + ">";
             default:
                 return "invalid";
         }
@@ -427,6 +466,16 @@ struct Type
             s += ") ";
             s += (SubType && SubType->IsValid() ? SubType->DisplayName() : std::string("void"));
             return s;
+        }
+
+        if (Kind == TypeKind::Atomic)
+        {
+            return "atomic<" + (SubType && SubType->IsValid() ? SubType->DisplayName() : std::string("invalid")) + ">";
+        }
+
+        if (Kind == TypeKind::Future)
+        {
+            return "future<" + (SubType && SubType->IsValid() ? SubType->DisplayName() : std::string("invalid")) + ">";
         }
 
         return ToString();
@@ -462,6 +511,18 @@ struct Type
         }
 
         if (Kind == TypeKind::Pointer || Kind == TypeKind::Array)
+        {
+            if (SubType && other.SubType) return *SubType == *other.SubType;
+            return SubType == other.SubType;
+        }
+
+        if (Kind == TypeKind::Atomic)
+        {
+            if (SubType && other.SubType) return *SubType == *other.SubType;
+            return SubType == other.SubType;
+        }
+
+        if (Kind == TypeKind::Future)
         {
             if (SubType && other.SubType) return *SubType == *other.SubType;
             return SubType == other.SubType;
@@ -511,6 +572,31 @@ struct Type
             const std::uint32_t required =
                 (pointee && !pointee->IsVoid()) ? pointee->GetByteSize() : 1;
             return from.GetByteSize() >= required;
+        }
+
+        // atomic<T> e T sao compatíveis entre si em atribuicao: a leitura e a
+        // escrita atraves de um tipo atomico sao implicitamente atomicas.
+        if (IsAtomic() && from.IsAtomic())
+        {
+            if (SubType && from.SubType) return *SubType == *from.SubType;
+            return SubType == from.SubType;
+        }
+        if (IsAtomic() && SubType && *SubType == from) return true;
+        if (from.IsAtomic() && from.SubType && *this == *from.SubType) return true;
+
+        // future<T> e T sao compatíveis entre si em atribuicao: future handle e ponteiro.
+        if (IsFuture() && from.IsFuture())
+        {
+            if (SubType && from.SubType) return *SubType == *from.SubType;
+            return SubType == from.SubType;
+        }
+        if (IsFuture() && SubType && SubType->IsPointer() && from.IsPointer())
+        {
+            return SubType->CanAssignFrom(from);
+        }
+        if (from.IsFuture() && from.SubType && from.SubType->IsPointer() && IsPointer())
+        {
+            return CanAssignFrom(*from.SubType);
         }
 
         // Bloco ou array para bloco: a copia exige que a origem caiba no destino.

@@ -2487,3 +2487,99 @@ Testes:
 - `tests/suite.json`: exit codes atualizados (172) e nova mensagem de erro.
 
 Validacao: suite completa 117 passed, 0 failed.
+
+=== 2026-12-24: concorrencia - atomicas, threads, futures, mutex e yield ===
+
+Implementada a fase 2 da ideia 7 (multithreading/mutex/atomicas):
+- Atomicas: `AtomicLoad`/`AtomicStore`/`AtomicCas` em `X64Generator`,
+  `AsmJitX64Generator`, `X86Generator` e `AsmJitX86Generator`, com larguras
+  1/2/4/8 bytes em x86_64 e 1/2/4 directas + 8 via `cmpxchg8b` em x86.
+  `LOCK` exige/emite `cmpXchg`/`cmpxchg8b` e e recusado em `mov`/`movzx`;
+  `.cas()` devolve `u1` (`setz`) e `.exchange()` le/grava atomicamente.
+- Runtime (`runtime/runtime.emx`): helpers `__emux_thread_yield`,
+  `__emux_mutex_lock`/`__emux_mutex_unlock` (CAS 0<->1 + `SwitchToThread`),
+  `__emux_future_alloc` (`GetProcessHeap`/`HeapAlloc` zerado, trap se nulo),
+  `__emux_thread_create` (`CreateThread`), `__emux_future_join` e
+  `__emux_future_try_join` (`WaitForSingleObject` + `CloseHandle`), com
+  `[[dllimport("kernel32")]]` + `[[abi(stdcall)]]`.
+- `CompilerDriver`: `LoadRuntime` preserva os imports nativos; `InjectRuntime`
+  propaga por modulo apenas os imports chamados pelas funcoes clonadas,
+  removendo-os de `ExternalFunctions`.
+- Lowering: `GetValue(NodeType::Concurrency)` e `LowerThreadSpawn` partilhado
+  por statement e expressao; estado do future `[handle, resultado, args...]`
+  em slots de 8 bytes; thunk unico `__emux_thread_thunk_<Modulo>_<n>` com
+  `Stdcall`, `u32` de retorno, carregamento dos args e escrita do resultado;
+  `Addr` por simbolo para o thunk. `yield` chama `__emux_thread_yield()`;
+  `GetAddress` de deref devolve o ponteiro (para `(*mtx).cas`).
+- Backends x86: `EmitAddress`/`EmitAddr` resolvem o simbolo de uma funcao
+  definida no modulo pela assinatura (`FunctionSymbol`), corrigindo enderecos
+  de funcoes `Stdcall` (ex.: thunk de thread) e nomes iniciados por `_`.
+- Testes: repros `t_lock_ok`, `t_lock_yield`, `t_unlock_yield`,
+  `t_thread_basic2`, `t_thread_local_ok`, `t_thread_chain2` compilam e correm;
+  probes adicionais de `future<i64/u8/i8/ponteiro/u8*>`, multiplos argumentos,
+  `try_join`, stress de mutex com 4 threads/80k operacoes, e `-O2 --generator
+  asmjit` passam. Suite completa: 117 passed, 0 failed.
+
+Documentacao: novo `docs/Concurrency.md`, link no `README.md` e nota em
+`VERSIONING.md` (sem bump de versao/object_format).
+
+=== 2026-12-24: futures com agregados/escalares largos e libertacao no join ===
+
+Melhoria da fase 2 da ideia 7:
+- `future<T>` passou a aceitar agregados (structs pequenas/grandes, arrays,
+  buffers) e escalares maiores que a palavra nativa, tanto no resultado como
+  nos argumentos. Structs pequenas usam o carrier; agregados grandes, arrays,
+  buffers e escalares largos usam ponteiro oculto byval/sret.
+- Layout do estado do future: `[0]` handle, `[1]` resultado inline ou
+  ponteiro para a area de resultado no proprio bloco, slots de 8 bytes para os
+  argumentos e area de dados alinhada a 8 bytes com as copias byval e o
+  resultado indirecto. O thunk carrega valores/ponteiros, acrescenta o
+  ponteiro de retorno oculto e guarda o resultado ou o ponteiro em `state[1]`.
+- `.join()` copia/carrega o resultado para o chamador e chama o novo helper
+  `__emux_future_free` (`GetProcessHeap`/`HeapFree`). O future fica consumido:
+  `try_join` bem-sucedido continua a permitir `.join()` para ler o resultado,
+  mas chamadas repetidas depois de `.join()` sao invalidas.
+- Resolucao de tipos: `future<Nome>`/`atomic<Nome>` com nomes nominais passam
+  a resolver o argumento pela arvore de tipos preservando o scope, em vez de
+  reentrarem em `ResolveType(fullText)`.
+- Testes: novo `tests/cases/exec_future_aggregate.emx` (x64, `-O0` e `-O2`)
+  cobre struct grande, struct pequena/carrier, array, `u128`, argumentos byval
+  e ciclos spawn/join. Suite completa: 119 passed, 0 failed. Validacao x86 por
+  emissao de assembly/objecto (sem ligacao PE32 local).
+
+Documentacao: `docs/Concurrency.md` e `VERSIONING.md` actualizados (sem bump
+de versao/object_format).
+
+=== 2026-12-24: atomic exchange verdadeiro, correcoes de IR e auditoria de documentacao ===
+
+- `.exchange(novo)` deixou de ser baixado como `AtomicLoad` + `AtomicStore`:
+  passou a existir `Exir::OpCode::AtomicExchange` (operandos: ponteiro, novo
+  valor; `ResultTy = T`; resultado: valor antigo), impresso como
+  `atomic_exchange <T> %ptr, %val`. O otimizador trata-o como efeito colateral
+  e invalida valores locais em cache. Backends: x64 NASM/AsmJit usam `xchg`
+  com memoria (1/2/4/8 bytes, implicitamente atomico); x86 NASM/AsmJit usam
+  `xchg` em 1/2/4 bytes e um ciclo `lock cmpxchg8b` em 8 bytes (novo valor em
+  `ECX:EBX`, esperado/resultado em `EDX:EAX`), com isolamento canonico do
+  resultado.
+- `ASTClone`: o ramo `ConcurrencyNode` duplicava os filhos (clonava-os a mao e
+  `CloneWithCommon` voltava a clona-los); removido o loop manual.
+- Printer Exir: `atomic_cas` imprime os tres operandos; `call_ptr` imprime o
+  ponteiro do callee; `select`, `switch`, `asm` e o qualificador `volatile` de
+  `load`/`store` passaram a ter impressao propria; `atomic_store` deixou de
+  imprimir prefixo de temporario. `ProducesTemp` do otimizador exclui
+  `AtomicStore` (como os backends), e os terminadores `unreachable` dos
+  backends x86 (NASM e AsmJit) emitem `int3` em vez de nada.
+- Testes: novo `tests/cases/exec_atomic_exchange.emx` cobre o valor antigo
+  devolvido e o novo valor em `u8`/`u16`/`i32`/`u32`/`u64` (`-O0` e `-O2`, x64;
+  validado tambem com AsmJit e por emissao de assembly x86). Suite completa:
+  121 passed, 0 failed (x86 sem ligacao PE32 local).
+- Auditoria de documentacao: `docs/TypesAndMemory.md` (limite `UINT32_MAX`,
+  sintaxe `Q`/`q`, buffers sem decaimento, `object_format` 22),
+  `docs/FunctionPointers.md` (Exir v3.1, arrays `^(args) tipo[N]`, exemplo
+  `addr`), `docs/SyntaxAndFlow.md` (ciclos de import permitidos,
+  `[[restrict]]` em buffers), `docs/ExirV3.md` (catalogo real: `alloca`,
+  `atomic_*`, `call_ptr`, `asm`, `trap`, sintaxe `gep`/`cmp`, reservados e
+  suporte por backend), `docs/Concurrency.md` (detalhes de `AtomicExchange` e
+  `atomic_*`), `README.md` (modulos/ciclos, paridade AsmJit sem contagem fixa,
+  destaque de exchange) e `VERSIONING.md` (limite historico de larguras). Sem
+  bump de versao/object_format.

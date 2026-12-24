@@ -130,6 +130,12 @@ private:
     void EmitMemcmp(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitCall(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitCallPtr(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    // Operacoes atomicas (LOCK prefix)
+    void EmitAtomicLoad(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAtomicStore(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAtomicExchange(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAtomicCas(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAsm(std::ostringstream& out, const Exir::Instruction& inst);
     void PushArgument(const PendingArgument& argument, std::ostringstream& out,
                       StackSlots& slots) const;
     void EmitInstruction(std::ostringstream& out, const Exir::Instruction& inst,

@@ -1,7 +1,9 @@
 #include "Emux/Lowering/ExpressionLowering.hpp"
 #include "Emux/Compiler/AST/BinaryNode.hpp"
 #include "Emux/Compiler/AST/CastNode.hpp"
+#include "Emux/Compiler/AST/ConcurrencyNode.hpp"
 #include "Emux/Compiler/AST/FunctionCallNode.hpp"
+#include "Emux/Compiler/AST/IRNode.hpp"
 #include "Emux/Compiler/AST/IndexNode.hpp"
 #include "Emux/Compiler/AST/LiteralNode.hpp"
 #include "Emux/Compiler/AST/MemberAccessNode.hpp"
@@ -1194,8 +1196,645 @@ ExprResult AddressOfValue(const ExprResult& value, LoweringContext& ctx)
     return ExprResult{ Exir::Value::MakeTemp(addrId, inst.ResultTy), false };
 }
 
+namespace
+{
+
+struct ThreadSpawnArg
+{
+    Exir::Value Val;
+    Exir::Type IrTy;
+    std::uint32_t Offset = 0;
+    bool ByPointer = false;
+    std::uint32_t DataOffset = 0;
+    std::uint32_t Bytes = 0;
+};
+
+// Endereco base + offset em bytes (escala 1), para o layout do estado.
+Exir::Value EmitByteOffsetAddr(
+    const Exir::Value& base,
+    std::uint32_t offset,
+    const Exir::Type& usizeTy,
+    const Exir::Type& ptrTy,
+    LoweringContext& ctx
+)
+{
+    const std::uint32_t gepId = ctx.NewTempId();
+    Exir::Instruction gep;
+    gep.Op = Exir::OpCode::Gep;
+    gep.ResultTy = ptrTy;
+    gep.DstId = gepId;
+    gep.Operands[0] = base;
+    gep.Operands[1] = Exir::Value::MakeConstant(offset, usizeTy);
+    gep.Operands[2] = Exir::Value::MakeConstant(1, usizeTy);
+    ctx.Emit(std::move(gep));
+    return Exir::Value::MakeTemp(gepId, ptrTy);
+}
+
+} // namespace
+
+ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx)
+{
+    if (node.Children.empty() || !node.Children[0])
+    {
+        return ExprResult{ Exir::Value::MakeNone(), false };
+    }
+
+    auto* callNode = dynamic_cast<FunctionCallNode*>(node.Children[0].get());
+    if (!callNode)
+    {
+        return ExprResult{ Exir::Value::MakeNone(), false };
+    }
+
+    const std::string calleeName =
+        LoweringContext::ReplaceDoublePoints(callNode->Name.Text);
+
+    const FunctionSignature* signature = nullptr;
+    for (const std::string& key : { callNode->Name.Text, calleeName })
+    {
+        if (auto it = ctx.functionSignatures.find(key);
+            it != ctx.functionSignatures.end())
+        {
+            signature = it->second;
+            break;
+        }
+    }
+
+    std::string callee = calleeName;
+    if (auto it = ctx.importSymbols.find(callNode->Name.Text);
+        it != ctx.importSymbols.end())
+    {
+        callee = it->second;
+    }
+    else if (auto it2 = ctx.importSymbols.find(calleeName);
+             it2 != ctx.importSymbols.end())
+    {
+        callee = it2->second;
+    }
+
+    const std::uint32_t ptrBits = ctx.pointerBits;
+    const std::uint32_t ptrBytes = ptrBits / 8;
+
+    const Type returnType = callNode->EvaluatedType;
+    if (!returnType.IsValid() || returnType.IsVoid())
+    {
+        return ExprResult{ Exir::Value::MakeNone(), false };
+    }
+    const Exir::Type usizeTy = Exir::Type::MakeUnsigned(ptrBits);
+    const Exir::Type ptrTy = Exir::Type::MakePointer(
+        Exir::Type::MakeUnsigned(8), ptrBits);
+
+    const bool aggregateRet = IsAggregateValue(returnType);
+    const bool hiddenRet = AbiUsesPointer(returnType, ptrBits);
+    const bool carrierRet = aggregateRet && !hiddenRet;
+    const Type retCarrier = StructCarrier(ptrBits);
+    const Exir::Type retIrTy = ToExirType(returnType);
+    const Exir::Type carrierIrTy = ToExirType(retCarrier);
+    if (!hiddenRet && !carrierRet && !retIrTy.IsValid())
+    {
+        throw std::runtime_error("thread spawn: invalid return type.");
+    }
+
+    // Layout do estado:
+    //   [0] handle da thread
+    //   [1] resultado inline (escalar/ponteiro <= palavra) ou ponteiro para a
+    //       area de resultado no proprio bloco
+    //   depois N slots de 8 bytes para os argumentos, seguidos da area de
+    //   dados (copias byval dos agregados/escalares largos e resultado).
+    const std::uint32_t slotBase = ((2u * ptrBytes) + 7u) & ~std::uint32_t{ 7 };
+    const std::uint32_t argCount =
+        static_cast<std::uint32_t>(callNode->Children.size());
+    std::uint32_t dataOffset =
+        (slotBase + argCount * 8u + 7u) & ~std::uint32_t{ 7 };
+    std::vector<ThreadSpawnArg> spawnArgs;
+    spawnArgs.reserve(callNode->Children.size());
+
+    for (std::size_t i = 0; i < callNode->Children.size(); ++i)
+    {
+        Node* argNode = callNode->Children[i].get();
+        if (!argNode)
+        {
+            throw std::runtime_error("thread spawn: missing argument.");
+        }
+
+        Type paramTy = argNode->EvaluatedType;
+        if (signature && i < signature->ParameterTypes.size())
+        {
+            paramTy = signature->ParameterTypes[i];
+        }
+        if (!paramTy.IsValid())
+        {
+            throw std::runtime_error("thread spawn: invalid argument type.");
+        }
+
+        ThreadSpawnArg arg;
+        arg.Offset = slotBase + static_cast<std::uint32_t>(i) * 8u;
+
+        ExprResult val = GetValue(*argNode, ctx);
+        if (IsAggregateValue(paramTy))
+        {
+            if (AggregateUsesPointer(paramTy, ptrBits))
+            {
+                // GetValue de um agregado ja e o endereco da regiao de origem;
+                // a copia para o estado acontece depois da alocacao.
+                arg.ByPointer = true;
+                arg.Bytes = paramTy.GetByteSize();
+                arg.IrTy = ptrTy;
+                arg.Val = val.Val;
+            }
+            else
+            {
+                // Struct pequena viaja no carrier inteiro (tal como na chamada
+                // normal); o slot guarda os bytes crus nesse carrier.
+                const Type carrierTy =
+                    Type::MakeUnsigned(paramTy.GetByteSize() * 8);
+                ExprResult carrier = LoadStructCarrier(val.Val, paramTy, ctx);
+                arg.IrTy = ToExirType(carrierTy);
+                arg.Val = carrier.Val;
+            }
+        }
+        else if (AbiUsesPointer(paramTy, ptrBits))
+        {
+            if (val.Val.Ty != ToExirType(paramTy))
+            {
+                val = Coerce(val, paramTy, ctx);
+            }
+            ExprResult addr = AddressOfValue(val, ctx);
+            arg.ByPointer = true;
+            arg.Bytes = paramTy.GetByteSize();
+            arg.IrTy = ptrTy;
+            arg.Val = addr.Val;
+        }
+        else
+        {
+            if (signature && i < signature->ParameterTypes.size() &&
+                NeedsArgumentConversion(FromExirType(val.Val.Ty), paramTy))
+            {
+                val = Coerce(val, paramTy, ctx);
+            }
+
+            const Exir::Type irTy = ToExirType(paramTy);
+            if (!irTy.IsValid())
+            {
+                throw std::runtime_error("thread spawn: invalid argument type.");
+            }
+            arg.IrTy = irTy;
+            arg.Val = val.Val;
+        }
+
+        if (arg.ByPointer)
+        {
+            dataOffset = (dataOffset + 7u) & ~std::uint32_t{ 7 };
+            arg.DataOffset = dataOffset;
+            const std::uint32_t bytes = arg.Bytes > 0 ? arg.Bytes : 1u;
+            dataOffset += (bytes + 7u) & ~std::uint32_t{ 7 };
+        }
+
+        spawnArgs.push_back(std::move(arg));
+    }
+
+    std::uint32_t resultOffset = 0;
+    if (hiddenRet)
+    {
+        dataOffset = (dataOffset + 7u) & ~std::uint32_t{ 7 };
+        resultOffset = dataOffset;
+        const std::uint32_t resultBytes =
+            returnType.GetByteSize() > 0 ? returnType.GetByteSize() : 1u;
+        dataOffset += (resultBytes + 7u) & ~std::uint32_t{ 7 };
+    }
+    const std::uint32_t stateBytes = dataOffset;
+
+    // 1. Aloca o estado do future (header + argumentos) com memoria zerada.
+    const std::uint32_t allocId = ctx.NewTempId();
+    Exir::Instruction allocInst;
+    allocInst.Op = Exir::OpCode::Call;
+    allocInst.ResultTy = ptrTy;
+    allocInst.DstId = allocId;
+    allocInst.Extra = std::make_unique<Exir::InstructionExtra>();
+    allocInst.Extra->Text = "__emux_future_alloc";
+    allocInst.Extra->Arguments.push_back(
+        Exir::Value::MakeConstant(stateBytes, usizeTy));
+    ctx.Emit(std::move(allocInst));
+    const Exir::Value statePtr = Exir::Value::MakeTemp(allocId, ptrTy);
+
+    // 2. Guarda os argumentos no estado antes de lancar a thread. Os
+    // argumentos byval sao copiados para a area de dados do estado; o slot
+    // guarda apenas o ponteiro para essa copia.
+    for (const ThreadSpawnArg& arg : spawnArgs)
+    {
+        const Exir::Value addr = EmitByteOffsetAddr(
+            statePtr, arg.Offset, usizeTy, ptrTy, ctx);
+        if (arg.ByPointer)
+        {
+            const Exir::Value dataAddr = EmitByteOffsetAddr(
+                statePtr, arg.DataOffset, usizeTy, ptrTy, ctx);
+            EmitRegionCopy(ctx, dataAddr, arg.Val, arg.Bytes);
+
+            Exir::Instruction storeInst;
+            storeInst.Op = Exir::OpCode::Store;
+            storeInst.ResultTy = arg.IrTy;
+            storeInst.Operands[0] = dataAddr;
+            storeInst.Operands[1] = addr;
+            ctx.Emit(std::move(storeInst));
+        }
+        else
+        {
+            Exir::Instruction storeInst;
+            storeInst.Op = Exir::OpCode::Store;
+            storeInst.ResultTy = arg.IrTy;
+            storeInst.Operands[0] = arg.Val;
+            storeInst.Operands[1] = addr;
+            ctx.Emit(std::move(storeInst));
+        }
+    }
+
+    // 3. Gera o thunk que a thread executa: carrega os argumentos do estado,
+    // chama a funcao alvo, guarda o resultado em state[1] e devolve 0.
+    const std::string modulePart = ctx.CurrentModule && !ctx.CurrentModule->Name.empty()
+        ? LoweringContext::ReplaceDoublePoints(ctx.CurrentModule->Name)
+        : std::string("module");
+    const std::string thunkName = "__emux_thread_thunk_" + modulePart + "_" +
+        std::to_string(ctx.threadThunkCounter++);
+
+    auto thunk = std::make_unique<Exir::Function>();
+    thunk->Name = thunkName;
+    thunk->ReturnType = Exir::Type::MakeUnsigned(32);
+    thunk->Convention = Abi::Stdcall;
+    thunk->IsExported = false;
+
+    Exir::LocalSlot stateSlot;
+    stateSlot.Id = 0;
+    stateSlot.Name = "state";
+    stateSlot.Ty = ptrTy;
+    stateSlot.ByteSize = ptrBytes;
+    thunk->Locals.push_back(std::move(stateSlot));
+
+    Exir::Parameter stateParam;
+    stateParam.Name = "state";
+    stateParam.Ty = ptrTy;
+    thunk->Parameters.push_back(std::move(stateParam));
+
+    Exir::Function* savedFunction = ctx.CurrentFunction;
+    Exir::BasicBlock* savedBlock = ctx.CurrentBlock;
+    const std::uint32_t savedTemp = ctx.tempCounter;
+    const std::uint32_t savedBlockCounter = ctx.blockCounter;
+    const std::uint32_t savedLocalCounter = ctx.localCounter;
+
+    ctx.CurrentFunction = thunk.get();
+    ctx.CurrentBlock = nullptr;
+    ctx.tempCounter = 0;
+    ctx.blockCounter = 0;
+    ctx.localCounter = 1;
+
+    Exir::BasicBlock* entry = ctx.CreateBlock("entry");
+    ctx.SetInsertPoint(entry);
+
+    // Carrega o ponteiro de estado do slot do parametro.
+    const Exir::Type stateAddrTy =
+        Exir::Type::MakePointer(ptrTy, ptrBits);
+    const std::uint32_t stateAddrId = ctx.NewTempId();
+    Exir::Instruction stateAddrInst;
+    stateAddrInst.Op = Exir::OpCode::Addr;
+    stateAddrInst.ResultTy = stateAddrTy;
+    stateAddrInst.DstId = stateAddrId;
+    stateAddrInst.Operands[0] = Exir::Value::MakeLocal(0, ptrTy);
+    ctx.Emit(std::move(stateAddrInst));
+
+    const std::uint32_t stateLoadId = ctx.NewTempId();
+    Exir::Instruction stateLoadInst;
+    stateLoadInst.Op = Exir::OpCode::Load;
+    stateLoadInst.ResultTy = ptrTy;
+    stateLoadInst.DstId = stateLoadId;
+    stateLoadInst.Operands[0] =
+        Exir::Value::MakeTemp(stateAddrId, stateAddrTy);
+    ctx.Emit(std::move(stateLoadInst));
+    const Exir::Value thunkStatePtr =
+        Exir::Value::MakeTemp(stateLoadId, ptrTy);
+
+    // Carrega cada argumento do seu slot no estado.
+    std::vector<Exir::Value> callArgs;
+    callArgs.reserve(spawnArgs.size());
+    for (const ThreadSpawnArg& arg : spawnArgs)
+    {
+        const Exir::Value addr = EmitByteOffsetAddr(
+            thunkStatePtr, arg.Offset, usizeTy, ptrTy, ctx);
+        const std::uint32_t loadId = ctx.NewTempId();
+        Exir::Instruction loadInst;
+        loadInst.Op = Exir::OpCode::Load;
+        loadInst.ResultTy = arg.IrTy;
+        loadInst.DstId = loadId;
+        loadInst.Operands[0] = addr;
+        ctx.Emit(std::move(loadInst));
+        callArgs.push_back(Exir::Value::MakeTemp(loadId, arg.IrTy));
+    }
+
+    // Retorno oculto (agregados e escalares largos): o alvo escreve na area
+    // de resultado do estado e state[1] guarda o ponteiro para essa area.
+    Exir::Value hiddenResultPtr;
+    if (hiddenRet)
+    {
+        hiddenResultPtr = EmitByteOffsetAddr(
+            thunkStatePtr, resultOffset, usizeTy, ptrTy, ctx);
+        callArgs.push_back(hiddenResultPtr);
+    }
+
+    const Exir::Type targetResultTy = hiddenRet
+        ? Exir::Type::MakeVoid()
+        : (carrierRet ? carrierIrTy : retIrTy);
+    const std::uint32_t targetCallId = hiddenRet ? 0u : ctx.NewTempId();
+    Exir::Instruction targetCall;
+    targetCall.Op = Exir::OpCode::Call;
+    targetCall.ResultTy = targetResultTy;
+    targetCall.DstId = targetCallId;
+    targetCall.Extra = std::make_unique<Exir::InstructionExtra>();
+    targetCall.Extra->Text = callee;
+    targetCall.Extra->Arguments = std::move(callArgs);
+    targetCall.Extra->CallConv =
+        signature ? signature->CallingConvention : Abi::Cdecl;
+    ctx.Emit(std::move(targetCall));
+    ctx.calledFunctions.insert(callee);
+
+    // state[1] = resultado (inline) ou ponteiro para o resultado (indireto).
+    const Exir::Value resultAddr = EmitByteOffsetAddr(
+        thunkStatePtr, ptrBytes, usizeTy, ptrTy, ctx);
+    Exir::Instruction resultStore;
+    resultStore.Op = Exir::OpCode::Store;
+    resultStore.ResultTy = hiddenRet ? ptrTy : targetResultTy;
+    resultStore.Operands[0] = hiddenRet
+        ? hiddenResultPtr
+        : Exir::Value::MakeTemp(targetCallId, targetResultTy);
+    resultStore.Operands[1] = resultAddr;
+    ctx.Emit(std::move(resultStore));
+
+    Exir::Instruction retInst;
+    retInst.Op = Exir::OpCode::Ret;
+    retInst.ResultTy = Exir::Type::MakeUnsigned(32);
+    retInst.Operands[0] =
+        Exir::Value::MakeConstant(0, retInst.ResultTy);
+    ctx.Emit(std::move(retInst));
+
+    ctx.CurrentFunction = savedFunction;
+    ctx.CurrentBlock = savedBlock;
+    ctx.tempCounter = savedTemp;
+    ctx.blockCounter = savedBlockCounter;
+    ctx.localCounter = savedLocalCounter;
+
+    ctx.CurrentModule->Functions.push_back(std::move(thunk));
+
+    // 4. Obtem o endereco do thunk (Addr por simbolo) e lanca a thread.
+    const Exir::Type thunkPtrTy = Exir::Type::MakePointer(
+        Exir::Type::MakeVoid(), ptrBits);
+    const std::uint32_t thunkAddrId = ctx.NewTempId();
+    Exir::Instruction thunkAddrInst;
+    thunkAddrInst.Op = Exir::OpCode::Addr;
+    thunkAddrInst.ResultTy = thunkPtrTy;
+    thunkAddrInst.DstId = thunkAddrId;
+    thunkAddrInst.Operands[0] = Exir::Value::MakeNone();
+    thunkAddrInst.Extra = std::make_unique<Exir::InstructionExtra>();
+    thunkAddrInst.Extra->Text = thunkName;
+    ctx.Emit(std::move(thunkAddrInst));
+    const Exir::Value thunkPtr =
+        Exir::Value::MakeTemp(thunkAddrId, thunkPtrTy);
+
+    const Exir::Type futureTy = Exir::Type::MakePointer(retIrTy, ptrBits);
+    const std::uint32_t createId = ctx.NewTempId();
+    Exir::Instruction createInst;
+    createInst.Op = Exir::OpCode::Call;
+    createInst.ResultTy = futureTy;
+    createInst.DstId = createId;
+    createInst.Extra = std::make_unique<Exir::InstructionExtra>();
+    createInst.Extra->Text = "__emux_thread_create";
+    createInst.Extra->Arguments.push_back(thunkPtr);
+    createInst.Extra->Arguments.push_back(statePtr);
+    ctx.Emit(std::move(createInst));
+
+    return ExprResult{
+        Exir::Value::MakeTemp(createId, futureTy), false };
+}
+
 ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
 {
+    // Metodo builtin de atomic<T>: .exchange() ou .cas().
+    // O receiver e um atomic<T>; o lowering emite AtomicLoad/AtomicStore/
+    // AtomicExchange/AtomicCas diretamente, sem chamar funcao de runtime.
+    if (node.IsAtomicMethod && node.CalleeBase)
+    {
+        auto* member = static_cast<MemberAccessNode*>(node.CalleeBase.get());
+        if (!member || member->Children.empty())
+        {
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+
+        // Obtem o endereco do atomic<T> (receiver).
+        ExprResult receiverAddr = GetAddress(*member->Children[0], ctx);
+        if (receiverAddr.Val.Kind == Exir::ValueKind::None)
+        {
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+
+        const Type receiverType = member->Children[0]->EvaluatedType;
+        if (!receiverType.IsAtomic() || !receiverType.SubType ||
+            !receiverType.SubType->IsValid())
+        {
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+        const Type atomicValueType = *receiverType.SubType;
+        const Exir::Type valueTy = ToExirType(atomicValueType);
+
+        if (node.AtomicMethodKind == AtomicMethod::Exchange)
+        {
+            // atomic<T>.exchange(novo) -> retorna o valor antigo (T).
+            // AtomicExchange(ptr, novo) -> antigo: uma unica leitura-escrita
+            // atomica (XCHG no x86/x64, ou ciclo CMPXCHG8B para 8 bytes em x86).
+            const std::uint32_t exchangeId = ctx.NewTempId();
+            Exir::Instruction exchangeInst;
+            exchangeInst.Op = Exir::OpCode::AtomicExchange;
+            exchangeInst.ResultTy = valueTy;
+            exchangeInst.DstId = exchangeId;
+            exchangeInst.Operands[0] = receiverAddr.Val;
+            ExprResult newVal = Coerce(GetValue(*node.Children[0], ctx), atomicValueType, ctx);
+            exchangeInst.Operands[1] = newVal.Val;
+            ctx.Emit(std::move(exchangeInst));
+
+            return ExprResult{
+                Exir::Value::MakeTemp(exchangeId, valueTy), false };
+        }
+        else if (node.AtomicMethodKind == AtomicMethod::Cas)
+        {
+            // atomic<T>.cas(esperado, novo) -> u1.
+            // AtomicCas(ptr, expected, desired) -> u1
+            const std::uint32_t casId = ctx.NewTempId();
+            Exir::Instruction casInst;
+            casInst.Op = Exir::OpCode::AtomicCas;
+            casInst.ResultTy = Exir::Type::MakeUnsigned(1);
+            casInst.DstId = casId;
+            casInst.Operands[0] = receiverAddr.Val;
+            ExprResult expectedVal = Coerce(GetValue(*node.Children[0], ctx), atomicValueType, ctx);
+            ExprResult desiredVal = Coerce(GetValue(*node.Children[1], ctx), atomicValueType, ctx);
+            casInst.Operands[1] = expectedVal.Val;
+            casInst.Operands[2] = desiredVal.Val;
+            ctx.Emit(std::move(casInst));
+
+            return ExprResult{
+                Exir::Value::MakeTemp(casId, Exir::Type::MakeUnsigned(1)), false };
+        }
+
+        return ExprResult{ Exir::Value::MakeNone(), false };
+    }
+
+    // Metodo builtin de future<T>: .join() ou .try_join().
+    // O receiver e um future<T>; o lowering emite Call para runtime helper.
+    if (node.IsFutureMethod && node.CalleeBase)
+    {
+        auto* member = static_cast<MemberAccessNode*>(node.CalleeBase.get());
+        if (!member || member->Children.empty())
+        {
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+
+        // Obtem o endereco/valor do future<T> (receiver).
+        ExprResult receiverVal = GetValue(*member->Children[0], ctx);
+        if (receiverVal.Val.Kind == Exir::ValueKind::None)
+        {
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+
+        const Type receiverType = member->Children[0]->EvaluatedType;
+        if (!receiverType.IsFuture() || !receiverType.SubType ||
+            !receiverType.SubType->IsValid())
+        {
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+        const Type futureValueType = *receiverType.SubType;
+        const Exir::Type valueTy = ToExirType(futureValueType);
+        const std::uint32_t ptrBits = ctx.pointerBits;
+        const Exir::Type usizeTy = Exir::Type::MakeUnsigned(ptrBits);
+        const Type u8PtrType =
+            Type::MakePointer(Type::MakeUnsigned(8), ptrBits);
+        const Exir::Type u8PtrIrTy = ToExirType(u8PtrType);
+        const bool aggregateRet = IsAggregateValue(futureValueType);
+        const bool hiddenRet = AbiUsesPointer(futureValueType, ptrBits);
+        const bool carrierRet = aggregateRet && !hiddenRet;
+        const Type retCarrier = StructCarrier(ptrBits);
+        const Exir::Type carrierIrTy = ToExirType(retCarrier);
+
+        auto emitFutureFree = [&]()
+        {
+            Exir::Instruction freeInst;
+            freeInst.Op = Exir::OpCode::Call;
+            freeInst.ResultTy = Exir::Type::MakeVoid();
+            freeInst.Extra = std::make_unique<Exir::InstructionExtra>();
+            freeInst.Extra->Text = "__emux_future_free";
+            freeInst.Extra->Arguments.push_back(receiverVal.Val);
+            ctx.Emit(std::move(freeInst));
+        };
+
+        if (node.FutureMethodKind == FutureMethod::Join)
+        {
+            // future<T>.join() -> T
+            // __emux_future_join devolve o valor inline ou o ponteiro para a
+            // area de resultado. O estado e libertado depois de o resultado
+            // ser copiado/carregado para o chamador.
+            const Exir::Type joinResTy = hiddenRet
+                ? usizeTy
+                : (carrierRet ? carrierIrTy : valueTy);
+            const std::uint32_t joinId = ctx.NewTempId();
+            Exir::Instruction joinInst;
+            joinInst.Op = Exir::OpCode::Call;
+            joinInst.ResultTy = joinResTy;
+            joinInst.DstId = joinId;
+            joinInst.Extra = std::make_unique<Exir::InstructionExtra>();
+            joinInst.Extra->Text = "__emux_future_join";
+            joinInst.Extra->Arguments.push_back(receiverVal.Val);
+            ctx.Emit(std::move(joinInst));
+
+            if (hiddenRet)
+            {
+                // O resultado vive numa area do estado; obtem o ponteiro e
+                // traz os bytes/valor para storage do chamador antes de
+                // libertar o estado.
+                ExprResult raw{ Exir::Value::MakeTemp(joinId, joinResTy), false };
+                ExprResult resultPtr = Coerce(raw, u8PtrType, ctx);
+
+                if (aggregateRet)
+                {
+                    const std::uint32_t bytes =
+                        futureValueType.GetByteSize() > 0
+                            ? futureValueType.GetByteSize()
+                            : 1u;
+                    const std::uint32_t regionSlot = ctx.NewRegionLocal(bytes);
+                    ExprResult regionAddr = AddressOfLocal(
+                        ctx, regionSlot, Type::MakeUnsigned(8));
+                    EmitRegionCopy(
+                        ctx, regionAddr.Val, resultPtr.Val, bytes);
+                    emitFutureFree();
+                    return regionAddr;
+                }
+
+                if (!valueTy.IsValid())
+                {
+                    throw std::runtime_error(
+                        "future.join(): invalid wide result type.");
+                }
+                const std::uint32_t valId = ctx.NewTempId();
+                Exir::Instruction loadInst;
+                loadInst.Op = Exir::OpCode::Load;
+                loadInst.ResultTy = valueTy;
+                loadInst.DstId = valId;
+                loadInst.Operands[0] = resultPtr.Val;
+                ctx.Emit(std::move(loadInst));
+                emitFutureFree();
+                return ExprResult{
+                    Exir::Value::MakeTemp(valId, valueTy), false };
+            }
+
+            emitFutureFree();
+
+            if (carrierRet)
+            {
+                // Struct pequena: o resultado chegou como carrier num slot do
+                // chamador; o endereco desse slot e a regiao devolvida.
+                const std::uint32_t addrId = ctx.NewTempId();
+                Exir::Instruction addrInst;
+                addrInst.Op = Exir::OpCode::Addr;
+                addrInst.ResultTy = u8PtrIrTy;
+                addrInst.DstId = addrId;
+                addrInst.Operands[0] =
+                    Exir::Value::MakeTemp(joinId, carrierIrTy);
+                ctx.Emit(std::move(addrInst));
+                return ExprResult{
+                    Exir::Value::MakeTemp(addrId, u8PtrIrTy), false };
+            }
+
+            return ExprResult{
+                Exir::Value::MakeTemp(joinId, valueTy), false };
+        }
+        else if (node.FutureMethodKind == FutureMethod::TryJoin)
+        {
+            // future<T>.try_join(timeout) -> u1
+            // Chama __emux_future_try_join(future_handle, timeout) -> u1
+            const std::uint32_t tryJoinId = ctx.NewTempId();
+            Exir::Instruction tryJoinInst;
+            tryJoinInst.Op = Exir::OpCode::Call;
+            tryJoinInst.ResultTy = Exir::Type::MakeUnsigned(1);
+            tryJoinInst.DstId = tryJoinId;
+            tryJoinInst.Extra = std::make_unique<Exir::InstructionExtra>();
+            tryJoinInst.Extra->Text = "__emux_future_try_join";
+            {
+                std::vector<Exir::Value> args;
+                args.push_back(receiverVal.Val);
+                ExprResult timeoutVal = GetValue(*node.Children[0], ctx);
+                args.push_back(timeoutVal.Val);
+                tryJoinInst.Extra->Arguments = std::move(args);
+            }
+            ctx.Emit(std::move(tryJoinInst));
+
+            return ExprResult{
+                Exir::Value::MakeTemp(tryJoinId, Exir::Type::MakeUnsigned(1)), false };
+        }
+
+        return ExprResult{ Exir::Value::MakeNone(), false };
+    }
+
     // Agregados por valor: structs ate a palavra nativa viajam no carrier
     // inteiro; structs maiores, arrays e escalares largos usam o ponteiro
     // oculto (byval/sret).
@@ -1695,16 +2334,18 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                     slotId, ToExirType(ty));
                 ctx.Emit(std::move(addrInst));
 
-                // load <T>, %addr
+                // load <T>, %addr (AtomicLoad se ty e atomic<T>)
                 const std::uint32_t valId = ctx.NewTempId();
                 Exir::Instruction loadInst;
-                loadInst.Op = Exir::OpCode::Load;
-                loadInst.ResultTy = ToExirType(ty);
+                loadInst.Op = ty.IsAtomic() ? Exir::OpCode::AtomicLoad : Exir::OpCode::Load;
+                const Type loadTy = ty.IsAtomic() && ty.SubType && ty.SubType->IsValid()
+                    ? *ty.SubType : ty;
+                loadInst.ResultTy = ToExirType(loadTy);
                 loadInst.DstId = valId;
                 loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
                 ctx.Emit(std::move(loadInst));
 
-                return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(ty)), true };
+                return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(loadTy)), true };
             }
 
             // Global
@@ -1736,13 +2377,15 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
 
             const std::uint32_t valId = ctx.NewTempId();
             Exir::Instruction loadInst;
-            loadInst.Op = Exir::OpCode::Load;
-            loadInst.ResultTy = ToExirType(ty);
+            loadInst.Op = ty.IsAtomic() ? Exir::OpCode::AtomicLoad : Exir::OpCode::Load;
+            const Type loadTy = ty.IsAtomic() && ty.SubType && ty.SubType->IsValid()
+                ? *ty.SubType : ty;
+            loadInst.ResultTy = ToExirType(loadTy);
             loadInst.DstId = valId;
             loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, addrInst.ResultTy);
             ctx.Emit(std::move(loadInst));
 
-            return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(ty)), true };
+            return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(loadTy)), true };
         }
 
         case NodeType::Binary:
@@ -1756,6 +2399,16 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
 
         case NodeType::FunctionCall:
             return LowerFunctionCall(static_cast<FunctionCallNode&>(node), ctx);
+
+        case NodeType::Concurrency:
+        {
+            auto& concNode = static_cast<ConcurrencyNode&>(node);
+            if (concNode.GetKind() == ConcurrencyKind::ThreadSpawn)
+            {
+                return LowerThreadSpawn(concNode, ctx);
+            }
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
 
         case NodeType::Cast:
         {
@@ -1964,6 +2617,23 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             return ExprResult{ Exir::Value::MakeTemp(valId, ToExirType(fieldTy)), true };
         }
 
+        case NodeType::IR:
+        {
+            // 'asm { ... }' ou 'exir { ... }': bloco de assembly inline. O texto
+            // fica no Extra->Text da instrucao Exir::OpCode::Asm. Por enquanto
+            // nao produz valor (void); o backend emite o texto literalmente.
+            auto& irNode = static_cast<IRNode&>(node);
+            const std::uint32_t dstId = ctx.NewTempId();
+            Exir::Instruction inst;
+            inst.Op = Exir::OpCode::Asm;
+            inst.ResultTy = Exir::Type::MakeVoid();
+            inst.DstId = dstId;
+            inst.Extra = std::make_unique<Exir::InstructionExtra>();
+            inst.Extra->Text = irNode.Code.Text;
+            ctx.Emit(std::move(inst));
+            return ExprResult{ Exir::Value::MakeNone(), false };
+        }
+
         default:
             return ExprResult{ Exir::Value::MakeNone(), false };
     }
@@ -2009,6 +2679,19 @@ ExprResult GetAddress(Node& node, LoweringContext& ctx)
 
         return ExprResult{ Exir::Value::MakeTemp(
             addrId, ToExirPointer(ty, ctx.pointerBits)), false };
+    }
+
+    if (node.GetType() == NodeType::Unary)
+    {
+        auto& unary = static_cast<UnaryNode&>(node);
+        // O endereco de '*p' e o proprio valor do ponteiro p. Sem isto um
+        // receptor de metodo atomico como '(*mtx).cas(...)' acabaria a usar
+        // o valor carregado como endereco.
+        if (unary.Operation == UnaryOperation::Deref &&
+            !unary.Children.empty() && unary.Children[0])
+        {
+            return GetValue(*unary.Children[0], ctx);
+        }
     }
 
     if (node.GetType() == NodeType::Cast)

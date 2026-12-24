@@ -9,14 +9,28 @@
 
 namespace Emux
 {
-	
-class FunctionCallNode final: public Node
+
+enum class AtomicMethod
+{
+    None,
+    Exchange,   // atomic<T>.exchange(novo) -> retorna T (valor anterior)
+    Cas         // atomic<T>.cas(esperado, novo) -> retorna u1
+};
+
+enum class FutureMethod
+{
+    None,
+    Join,       // future<T>.join() -> retorna T
+    TryJoin     // future<T>.try_join(timeout: u32) -> retorna u1
+};
+
+class FunctionCallNode final : public Node
 {
 public:
-	FunctionCallNode(
-		const Token& name,
+    FunctionCallNode(
+        const Token& name,
         const SourceLocation& location
-	);
+    );
 
     // Argumentos de tipo de uma chamada generica, como escritos:
     // 'Ident<i32>(x)' guarda "i32" em TemplateArgs. A analise semantica
@@ -35,6 +49,17 @@ public:
     // guarda a expressao que e o ponteiro/endereco da funcao. Name.Text fica
     // vazio; a semantica resolve o tipo do callee.
     bool IsIndirectCall = false;
+
+    // Se verdadeiro, esta e uma chamada de metodo builtin de atomic<T>:
+    // .exchange() ou .cas(). O lowering emite AtomicExchange/AtomicCas
+    // directamente (sem chamada de runtime).
+    bool IsAtomicMethod = false;
+    AtomicMethod AtomicMethodKind = AtomicMethod::None;
+
+    // Se verdadeiro, esta e uma chamada de metodo builtin de future<T>:
+    // .join() ou .try_join(). O lowering emite Call para runtime helper.
+    bool IsFutureMethod = false;
+    FutureMethod FutureMethodKind = FutureMethod::None;
 };
 
 } // namespace Emux

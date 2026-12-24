@@ -61,6 +61,7 @@ std::string_view OpCodeToString(OpCode op)
 
         case OpCode::AtomicLoad: return "atomic_load";
         case OpCode::AtomicStore: return "atomic_store";
+        case OpCode::AtomicExchange: return "atomic_exchange";
         case OpCode::AtomicCas: return "atomic_cas";
         case OpCode::Fence: return "fence";
 
@@ -120,6 +121,7 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
 {
     // Se a instrucao produz um destino (%tN = ...)
     if (inst.ResultTy.IsValid() && inst.Op != OpCode::Store &&
+        inst.Op != OpCode::AtomicStore &&
         inst.Op != OpCode::Memcpy && inst.Op != OpCode::Memset &&
         !inst.IsTerminator())
     {
@@ -127,6 +129,13 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
     }
 
     out << OpCodeToString(inst.Op);
+
+    // Qualificador de acesso volatil para loads/stores.
+    if ((inst.Op == OpCode::Load || inst.Op == OpCode::Store) &&
+        inst.Extra && inst.Extra->IsVolatile)
+    {
+        out << " volatile";
+    }
 
     // Tipo de resultado quando aplicavel
     if (inst.ResultTy.IsValid())
@@ -225,6 +234,8 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
             break;
 
         case OpCode::CallPtr:
+            out << ' ';
+            Print(inst.Operands[0], out); // ponteiro do callee
             if (inst.Extra)
             {
                 out << " (";
@@ -235,11 +246,6 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
                     Print(inst.Extra->Arguments[i], out);
                 }
                 out << ')';
-            }
-            else
-            {
-                out << ' ';
-                Print(inst.Operands[0], out);
             }
             break;
 
@@ -252,6 +258,47 @@ void Printer::Print(const Instruction& inst, std::ostream& out)
             {
                 out << ' ';
                 Print(inst.Operands[0], out);
+            }
+            break;
+
+        case OpCode::AtomicCas:
+            out << ' ';
+            Print(inst.Operands[0], out); // ponteiro
+            out << ", ";
+            Print(inst.Operands[1], out); // esperado
+            out << ", ";
+            Print(inst.Operands[2], out); // desejado
+            break;
+
+        case OpCode::Select:
+            out << ' ';
+            Print(inst.Operands[0], out); // condicao
+            out << ", ";
+            Print(inst.Operands[1], out); // valor verdadeiro
+            out << ", ";
+            Print(inst.Operands[2], out); // valor falso
+            break;
+
+        case OpCode::Switch:
+            out << ' ';
+            Print(inst.Operands[0], out); // seletor
+            out << ", label %bb_" << inst.Operands[1].Id; // destino por omissao
+            if (inst.Extra)
+            {
+                const auto& args = inst.Extra->Arguments;
+                for (std::size_t i = 0; i + 1 < args.size(); i += 2)
+                {
+                    out << ", ";
+                    Print(args[i], out);
+                    out << " -> label %bb_" << args[i + 1].Id;
+                }
+            }
+            break;
+
+        case OpCode::Asm:
+            if (inst.Extra && !inst.Extra->Text.empty())
+            {
+                out << " " << inst.Extra->Text;
             }
             break;
 

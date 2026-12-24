@@ -41,7 +41,7 @@ echo "--- [1/3] Validando o Runner de Testes Integrado ---"
 
 # 1.1 Assercao de codigo de diagnostico (E0201) em comptime
 diag_log="$out/runner_diag.log"
-if "$emux" --test "$root/tests/cases/test_diag_undefined.emx" > "$diag_log" 2>&1; then
+if "$emux" --test "$root/tests/src/error/test_diag_undefined.emx" > "$diag_log" 2>&1; then
     if grep -q "PASS" "$diag_log" && grep -q "E0201" "$diag_log"; then
         echo "ok   runner: assercao de codigo de diagnostico E0201"
     else
@@ -57,7 +57,7 @@ fi
 
 # 1.2 Assercao de codigo de retorno (exit 42)
 exit_log="$out/runner_exit.log"
-if "$emux" --test "$root/tests/cases/test_exit_code.emx" > "$exit_log" 2>&1; then
+if "$emux" --test "$root/tests/src/error/test_exit_code.emx" > "$exit_log" 2>&1; then
     if grep -q "PASS" "$exit_log" && grep -q "42" "$exit_log"; then
         echo "ok   runner: assercao de exit code 42"
     else
@@ -73,7 +73,7 @@ fi
 
 # 1.3 Assercao de trap UD2 (STATUS_ILLEGAL_INSTRUCTION / exit 132)
 trap_ud2_log="$out/runner_trap_ud2.log"
-if "$emux" --test "$root/tests/cases/test_trap_ud2.emx" > "$trap_ud2_log" 2>&1; then
+if "$emux" --test "$root/tests/src/error/test_trap_ud2.emx" > "$trap_ud2_log" 2>&1; then
     if grep -q "PASS" "$trap_ud2_log" && grep -q "UD2" "$trap_ud2_log"; then
         echo "ok   runner: assercao de trap UD2"
     else
@@ -89,7 +89,7 @@ fi
 
 # 1.4 Assercao de trap SIGSEGV (STATUS_ACCESS_VIOLATION / exit 139)
 trap_segv_log="$out/runner_trap_segv.log"
-if "$emux" --test "$root/tests/cases/test_trap_sigsegv.emx" > "$trap_segv_log" 2>&1; then
+if "$emux" --test "$root/tests/src/error/test_trap_sigsegv.emx" > "$trap_segv_log" 2>&1; then
     if grep -q "PASS" "$trap_segv_log" && grep -q "SIGSEGV" "$trap_segv_log"; then
         echo "ok   runner: assercao de trap SIGSEGV"
     else

@@ -56,6 +56,7 @@ public:
         externalGlobalIdSet.clear();
         externGlobalCounter = 0;
         calledFunctions.clear();
+        threadThunkCounter = 0;
         importSymbols.clear();
         stringLabels.clear();
         wideConstantIds.clear();
@@ -116,6 +117,9 @@ public:
     // Simbolos de chamada que o lowering viu. No fim do modulo, os que nao
     // foram definidos aqui nem sao imports tornam-se ExternalFunctions.
     std::unordered_set<std::string> calledFunctions;
+
+    // Contador de thunks de thread gerados no modulo corrente.
+    std::uint32_t threadThunkCounter = 0;
 
     // Um ID de global pode pertencer a este modulo ou a outro: o ValueKind
     // certo vem daqui, nunca da magnitude do ID.

@@ -1,5 +1,6 @@
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/AttrList.hpp>
+#include <Emux/Compiler/AST/ConcurrencyNode.hpp>
 #include <Emux/Compiler/AST/ASTClone.hpp>
 #include <Emux/Compiler/AST/BinaryNode.hpp>
 #include <Emux/Compiler/AST/CastNode.hpp>
@@ -2864,6 +2865,272 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
         return function.EvaluatedType;
     }
 
+    // Detectar chamadas de metodo builtin de atomic<T>: .exchange() ou .cas().
+    // So se aplica a chamadas de metodo (receiver.metodo) com receiver do tipo atomic<T>.
+    if (function.IsMethodCall && function.CalleeBase)
+    {
+        auto* member = static_cast<MemberAccessNode*>(function.CalleeBase.get());
+        if (member && !member->Children.empty())
+        {
+            Type receiverType = AnalyzeExpression(*member->Children[0]);
+            if (receiverType.IsValid() && receiverType.IsAtomic())
+            {
+                const std::string methodName = member->FieldName.Text;
+                if (methodName == "exchange")
+                {
+                    function.IsAtomicMethod = true;
+                    function.AtomicMethodKind = AtomicMethod::Exchange;
+                }
+                else if (methodName == "cas")
+                {
+                    function.IsAtomicMethod = true;
+                    function.AtomicMethodKind = AtomicMethod::Cas;
+                }
+            }
+        }
+    }
+
+    // Chamada de metodo builtin de atomic<T>: .exchange() ou .cas().
+    // O receiver e um atomic<T>; nao ha funcao registrada, o lowering emite
+    // AtomicExchange/AtomicCas opcodes diretamente.
+    if (function.IsAtomicMethod && function.CalleeBase)
+    {
+        auto* member = static_cast<MemberAccessNode*>(function.CalleeBase.get());
+        if (!member || member->Children.empty())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Invalid atomic method call: missing receiver."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        Type receiverType = AnalyzeExpression(*member->Children[0]);
+        if (!receiverType.IsValid() || !receiverType.IsAtomic())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Atomic method '" + std::string(function.Name.Text) +
+                "' requires an atomic<T> receiver, got '" +
+                receiverType.DisplayName() + "'."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // O tipo interno do atomic<T>.
+        const std::shared_ptr<Type> valueType = receiverType.SubType;
+        if (!valueType || !valueType->IsValid())
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Atomic type '" + receiverType.DisplayName() +
+                "' has no valid value type."
+            );
+            function.EvaluatedType = Type::MakeInvalid();
+            return function.EvaluatedType;
+        }
+
+        // Analisa os argumentos.
+        std::vector<Type> argumentTypes;
+        argumentTypes.reserve(function.Children.size());
+        for (auto& child : function.Children)
+        {
+            argumentTypes.push_back(
+                child ? AnalyzeExpression(*child) : Type::MakeInvalid());
+        }
+
+        if (function.AtomicMethodKind == AtomicMethod::Exchange)
+        {
+            // atomic<T>.exchange(novo) -> T
+            if (argumentTypes.size() != 1)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "atomic<T>.exchange() expects exactly 1 argument, got " +
+                    std::to_string(argumentTypes.size()) + "."
+                );
+                function.EvaluatedType = Type::MakeInvalid();
+                return function.EvaluatedType;
+            }
+            const Type& argType = argumentTypes[0];
+            if (!argType.IsValid() || !(
+                    argType.CanAssignFrom(*valueType) ||
+                    valueType->CanAssignFrom(argType)))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "atomic<T>.exchange() argument must be assignable to '" +
+                    valueType->DisplayName() + "', got '" +
+                    argType.DisplayName() + "'."
+                );
+                function.EvaluatedType = Type::MakeInvalid();
+                return function.EvaluatedType;
+            }
+            function.EvaluatedType = *valueType;
+        }
+        else if (function.AtomicMethodKind == AtomicMethod::Cas)
+        {
+            // atomic<T>.cas(esperado, novo) -> u1
+            if (argumentTypes.size() != 2)
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "atomic<T>.cas() expects exactly 2 arguments, got " +
+                    std::to_string(argumentTypes.size()) + "."
+                );
+                function.EvaluatedType = Type::MakeInvalid();
+                return function.EvaluatedType;
+            }
+            const Type& expectedType = argumentTypes[0];
+            const Type& newType = argumentTypes[1];
+            bool ok = true;
+            if (!expectedType.IsValid() ||
+                !(
+                    expectedType.CanAssignFrom(*valueType) ||
+                    valueType->CanAssignFrom(expectedType)
+                ))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "atomic<T>.cas() expected argument must be '" +
+                    valueType->DisplayName() + "', got '" +
+                    expectedType.DisplayName() + "'."
+                );
+                ok = false;
+            }
+            if (!newType.IsValid() ||
+                !(
+                    newType.CanAssignFrom(*valueType) ||
+                    valueType->CanAssignFrom(newType)
+                ))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "atomic<T>.cas() desired argument must be '" +
+                    valueType->DisplayName() + "', got '" +
+                    newType.DisplayName() + "'."
+                );
+                ok = false;
+            }
+            if (!ok)
+            {
+                function.EvaluatedType = Type::MakeInvalid();
+                return function.EvaluatedType;
+            }
+            function.EvaluatedType = Type::MakeUnsigned(1); // u1
+        }
+
+        function.IsMethodCall = false; // Ja foi processado; nao e metodo Go-style
+        return function.EvaluatedType;
+    }
+
+    // Chamada de metodo builtin de future<T>: .join() ou .try_join().
+    // O receiver e um future<T>; o lowering emite Call para runtime helper.
+    if (function.IsMethodCall && function.CalleeBase)
+    {
+        auto* member = static_cast<MemberAccessNode*>(function.CalleeBase.get());
+        if (member && !member->Children.empty())
+        {
+            Type receiverType = AnalyzeExpression(*member->Children[0]);
+            if (receiverType.IsValid() && receiverType.IsFuture())
+            {
+                const std::string methodName = member->FieldName.Text;
+                if (methodName == "join")
+                {
+                    function.IsFutureMethod = true;
+                    function.FutureMethodKind = FutureMethod::Join;
+                    
+                    // Analisa argumentos (nenhum para join)
+                    std::vector<Type> argumentTypes;
+                    argumentTypes.reserve(function.Children.size());
+                    for (auto& child : function.Children)
+                    {
+                        argumentTypes.push_back(
+                            child ? AnalyzeExpression(*child) : Type::MakeInvalid());
+                    }
+                    
+                    if (argumentTypes.size() != 0)
+                    {
+                        m_Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            function.GetLocation(),
+                            "future<T>.join() expects 0 arguments, got " +
+                            std::to_string(argumentTypes.size()) + "."
+                        );
+                        function.EvaluatedType = Type::MakeInvalid();
+                        return function.EvaluatedType;
+                    }
+                    
+                    // join() retorna T (o tipo interno do future)
+                    if (receiverType.SubType && receiverType.SubType->IsValid())
+                    {
+                        function.EvaluatedType = *receiverType.SubType;
+                    }
+                    else
+                    {
+                        function.EvaluatedType = Type::MakeVoid();
+                    }
+                    function.IsMethodCall = false;
+                    return function.EvaluatedType;
+                }
+                else if (methodName == "try_join")
+                {
+                    function.IsFutureMethod = true;
+                    function.FutureMethodKind = FutureMethod::TryJoin;
+                    
+                    // Analisa argumentos (timeout: u32)
+                    std::vector<Type> argumentTypes;
+                    argumentTypes.reserve(function.Children.size());
+                    for (auto& child : function.Children)
+                    {
+                        argumentTypes.push_back(
+                            child ? AnalyzeExpression(*child) : Type::MakeInvalid());
+                    }
+                    
+                    if (argumentTypes.size() != 1)
+                    {
+                        m_Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            function.GetLocation(),
+                            "future<T>.try_join() expects 1 argument (timeout: u32), got " +
+                            std::to_string(argumentTypes.size()) + "."
+                        );
+                        function.EvaluatedType = Type::MakeInvalid();
+                        return function.EvaluatedType;
+                    }
+                    
+                    const Type& timeoutType = argumentTypes[0];
+                    if (!timeoutType.IsUnsigned() || timeoutType.Bits != 32)
+                    {
+                        m_Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            function.GetLocation(),
+                            "future<T>.try_join() timeout must be u32, got '" +
+                            timeoutType.DisplayName() + "'."
+                        );
+                        function.EvaluatedType = Type::MakeInvalid();
+                        return function.EvaluatedType;
+                    }
+                    
+                    // try_join() retorna u1 (bool)
+                    function.EvaluatedType = Type::MakeUnsigned(1);
+                    function.IsMethodCall = false;
+                    return function.EvaluatedType;
+                }
+            }
+        }
+    }
+
     // Chamada de método Go-style: receiver.metodo(args).
     // Transforma em uma chamada normal com o receiver como primeiro argumento.
     if (function.IsMethodCall && function.CalleeBase)
@@ -5398,6 +5665,76 @@ Type SemanticAnalyzer::AnalyzeExpression(
         case NodeType::Trap:
             // Aborta a execucao; nao produz valor.
             return Type::MakeVoid();
+
+        case NodeType::Concurrency:
+        {
+            auto kind = static_cast<const ConcurrencyNode&>(node).GetKind();
+            switch (kind)
+            {
+                case ConcurrencyKind::Lock:
+                {
+                    // lock mtx { bloco }: analisa o mutex e o bloco.
+                    if (node.Children.size() >= 1 && node.Children[0])
+                    {
+                        AnalyzeExpression(*node.Children[0]);
+                    }
+                    if (node.Children.size() >= 2 && node.Children[1])
+                    {
+                        AnalyzeStatements(static_cast<BlockNode*>(node.Children[1].get())->Statements);
+                    }
+                    break;
+                }
+
+                case ConcurrencyKind::Unlock:
+                {
+                    // unlock mtx: analisa o mutex.
+                    if (node.Children.size() >= 1 && node.Children[0])
+                    {
+                        AnalyzeExpression(*node.Children[0]);
+                    }
+                    break;
+                }
+
+                case ConcurrencyKind::ThreadSpawn:
+                {
+                    // thread f(args): analisa a chamada de funcao; retorno e future<T>.
+                    if (node.Children.size() >= 1 && node.Children[0])
+                    {
+                        Type calleeType = AnalyzeExpression(*node.Children[0]);
+                        
+                        // Se a chamada e uma FunctionCallNode, extrai o tipo de retorno para criar future<T>
+                        if (node.Children[0]->GetType() == NodeType::FunctionCall)
+                        {
+                            // O tipo de retorno da funcao ja foi resolvido durante AnalyzeExpression
+                            // O tipo da expressao de chamada e o tipo de retorno da funcao
+                            Type returnType = calleeType;
+                            
+                            // Se a funcao retorna void, future<void> nao faz sentido - diagnosticar
+                            if (returnType.IsVoid())
+                            {
+                                m_Diagnostics.Add(
+                                    DiagnosticLevel::Error,
+                                    node.GetLocation(),
+                                    "Thread function cannot return void; use a function that returns a value for future<T>."
+                                );
+                                return Type::MakeVoid();
+                            }
+                            
+                            // O tipo da expressao thread f(args) e future<T>
+                            Type futureType = Type::MakeFuture(returnType, m_PointerBits);
+                            node.EvaluatedType = futureType;
+                            return futureType;
+                        }
+                    }
+                    break;
+                }
+
+                case ConcurrencyKind::Yield:
+                    // yield: cede controle ao scheduler; nao produz valor.
+                    break;
+            }
+            return Type::MakeVoid();
+        }
 
         default:
             return Type::MakeVoid();

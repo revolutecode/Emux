@@ -66,6 +66,42 @@ std::uint32_t SlotBytes(const Exir::Type& type)
     return bytes <= 8 ? 8 : ((bytes + 7) & ~7u);
 }
 
+std::uint32_t AtomicBytes(const Exir::Type& type)
+{
+    if (!type.IsValid() || IsRegion(type))
+    {
+        throw std::runtime_error("asmjit x64: invalid or too-wide atomic type.");
+    }
+
+    const std::uint32_t bytes = StorageBytes(type);
+    if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8)
+    {
+        throw std::runtime_error(
+            "asmjit x64: unsupported atomic width (" + std::to_string(bytes) +
+            " bytes; expected 1, 2, 4 or 8).");
+    }
+
+    return bytes;
+}
+
+Exir::Type AtomicValueType(const Exir::Instruction& inst)
+{
+    if (inst.Operands[1].Ty.IsValid())
+    {
+        return inst.Operands[1].Ty;
+    }
+    if (inst.Operands[2].Ty.IsValid())
+    {
+        return inst.Operands[2].Ty;
+    }
+    if (const auto pointee = inst.Operands[0].Ty.Pointee())
+    {
+        return *pointee;
+    }
+
+    throw std::runtime_error("asmjit x64: unknown atomic value type.");
+}
+
 std::uint64_t Canonicalize(std::uint64_t imm, const Exir::Type& type)
 {
     const Exir::Type repr = type.Representation();
@@ -131,6 +167,11 @@ const char* OpName(Exir::OpCode op)
         case Exir::OpCode::Select: return "select";
         case Exir::OpCode::Call: return "call";
         case Exir::OpCode::CallPtr: return "callptr";
+        case Exir::OpCode::AtomicLoad: return "atomicload";
+        case Exir::OpCode::AtomicStore: return "atomicstore";
+        case Exir::OpCode::AtomicExchange: return "atomicexchange";
+        case Exir::OpCode::AtomicCas: return "atomiccas";
+        case Exir::OpCode::Fence: return "fence";
         case Exir::OpCode::Trap: return "trap";
         default: return "unsupported";
     }
@@ -1371,6 +1412,60 @@ void EmitSelect(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     StoreSlot(e, slots, inst.DstId, x86::rax);
 }
 
+void EmitAtomicLoad(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Exir::Type& type = inst.ResultTy;
+    AtomicBytes(type);
+
+    // Leitura alinhada de 1/2/4/8 bytes numa unica instrucao (LOCK so se
+    // aplica a read-modify-write; LOCK MOV e invalido).
+    EmitPointer(e, inst.Operands[0], x86::rsi, slots);
+    LoadTyped(e, x86::ptr(x86::rsi), type, x86::rax);
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
+void EmitAtomicStore(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Exir::Type& type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+
+    EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
+    EmitPointer(e, inst.Operands[1], x86::rdx, slots);
+    StoreExact(e, x86::ptr(x86::rdx), bytes, x86::rax);
+}
+
+void EmitAtomicExchange(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Exir::Type& type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+
+    // XCHG mem, reg e implicitamente atomico; rax recebe o valor antigo.
+    EmitPointer(e, inst.Operands[0], x86::rdx, slots);
+    EmitOperand(e, inst.Operands[1], type, x86::rax, slots);
+    const x86::Gp swapReg = SubReg(x86::rax, bytes * 8);
+    EMUX_ASM(e.Asm->xchg(Sized(x86::ptr(x86::rdx), bytes), swapReg));
+    Isolate(e, x86::rax, type);
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
+void EmitAtomicCas(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
+{
+    const Exir::Type valueType = AtomicValueType(inst);
+    const std::uint32_t bytes = AtomicBytes(valueType);
+
+    // CMPXCHG implicitamente usa AL/AX/EAX/RAX como esperado e o segundo
+    // operando, da mesma largura, como valor novo.
+    EmitPointer(e, inst.Operands[0], x86::rsi, slots);
+    EmitOperand(e, inst.Operands[1], valueType, x86::rax, slots);
+    EmitOperand(e, inst.Operands[2], valueType, x86::rcx, slots);
+
+    const x86::Gp desired = SubReg(x86::rcx, bytes * 8);
+    EMUX_ASM(e.Asm->lock().cmpxchg(Sized(x86::ptr(x86::rsi), bytes), desired));
+    EMUX_ASM(e.Asm->setz(x86::al));
+    EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+    StoreSlot(e, slots, inst.DstId, x86::rax);
+}
+
 void EmitInstruction(
     Emitter& e,
     const Exir::Instruction& inst,
@@ -1617,6 +1712,22 @@ void EmitInstruction(
             EmitCallPtr(e, inst, slots);
             return;
 
+        case Exir::OpCode::AtomicLoad:
+            EmitAtomicLoad(e, inst, slots);
+            return;
+
+        case Exir::OpCode::AtomicStore:
+            EmitAtomicStore(e, inst, slots);
+            return;
+
+        case Exir::OpCode::AtomicExchange:
+            EmitAtomicExchange(e, inst, slots);
+            return;
+
+        case Exir::OpCode::AtomicCas:
+            EmitAtomicCas(e, inst, slots);
+            return;
+
         case Exir::OpCode::Fence:
             EMUX_ASM(e.Asm->mfence());
             return;
@@ -1767,6 +1878,7 @@ void EmitFunction(
         function,
         [](const Exir::Instruction& inst) {
             return inst.Op != Exir::OpCode::Store &&
+                   inst.Op != Exir::OpCode::AtomicStore &&
                    inst.Op != Exir::OpCode::Memcpy &&
                    inst.Op != Exir::OpCode::Memset;
         },

@@ -1582,3 +1582,107 @@ global __emux_f_to_fixed(dst : u8*, src : u8*, packed : u64, spec : u64) void {
 global __emux_f_cmp(a : u8*, b : u8*, spec : u64) i32 {
     return rt_f_cmp(a, b, spec)
 }
+
+// ============================================================================
+// Concurrency helpers (mutex, yield, threads e futures)
+// ============================================================================
+// ABI do estado de um future (array de palavras 'usize'):
+//   [0] handle da thread (CreateThread / 0 depois de fechado)
+//   [1] resultado inline (escalar/ponteiro que cabe na palavra) ou ponteiro
+//       para a area de resultado guardada no proprio bloco de estado
+//   [2..] argumentos da chamada, a partir do offset 2*sizeof(usize),
+//         alinhados a 8 bytes (layout definido pelo lowering); argumentos
+//         byval guardam no slot um ponteiro para a copia na area de dados.
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global CreateThread(security : usize*, stackSize : usize, start : ^(u8*) u32, param : usize*, flags : u32, threadId : u32*) usize
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global WaitForSingleObject(handle : usize, ms : u32) u32
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global CloseHandle(handle : usize) i32
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global GetProcessHeap() usize
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global HeapAlloc(heap : usize, flags : u32, bytes : usize) u8*
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global HeapFree(heap : usize, flags : u32, mem : u8*) i32
+
+[[dllimport("kernel32")]]
+[[abi(stdcall)]]
+global SwitchToThread() i32
+
+global __emux_thread_yield() void {
+    SwitchToThread()
+}
+
+global __emux_mutex_lock(mtx : atomic<u32>*) void {
+    while ((*mtx).cas(0, 1) == 0) {
+        SwitchToThread()
+    }
+}
+
+global __emux_mutex_unlock(mtx : atomic<u32>*) void {
+    if ((*mtx).cas(1, 0)) {
+    }
+}
+
+global __emux_future_alloc(bytes : usize) usize* {
+    local heap : usize = GetProcessHeap()
+    // HEAP_ZERO_MEMORY (8) garante header e slots de argumentos inicializados.
+    local raw : u8* = HeapAlloc(heap, 8, bytes)
+    if (raw == 0) {
+        trap
+    }
+    local out : usize* = reinterpret_cast<usize*>(raw)
+    return out
+}
+
+global __emux_future_free(handle : usize*) void {
+    if (handle == 0) {
+        return
+    }
+    local heap : usize = GetProcessHeap()
+    HeapFree(heap, 0, reinterpret_cast<u8*>(handle))
+}
+
+global __emux_thread_create(thunk : ^(u8*) u32, state : usize*) usize* {
+    local tid : u32 = 0
+    local h : usize = CreateThread(0, 0, thunk, state, 0, &tid)
+    state[0] = h
+    return state
+}
+
+global __emux_future_join(handle : usize*) usize {
+    local h : usize = handle[0]
+    if (h != 0) {
+        WaitForSingleObject(h, 0xFFFFFFFF)
+        CloseHandle(h)
+        handle[0] = 0
+    }
+    return handle[1]
+}
+
+global __emux_future_try_join(handle : usize*, timeout : u32) u1 {
+    local h : usize = handle[0]
+    if (h == 0) {
+        return static_cast<u1>(1)
+    }
+    local r : u32 = WaitForSingleObject(h, timeout)
+    if (r == 0) {
+        CloseHandle(h)
+        handle[0] = 0
+        return static_cast<u1>(1)
+    }
+    return static_cast<u1>(0)
+}

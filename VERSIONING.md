@@ -109,7 +109,7 @@ Histórico:
 | 3 | Exir com a instrução `copy` para blocos `b` (2026-10-31) |
 | 4 | Globais `[[const]]` com bytes iniciais em `.rdata` (2026-10-31) |
 | 5 | Inteiros multi-limb acima de 64 bits na Exir e na ABI gerada (2026-11-01) |
-| 6 | Instrução Exir `trunc`, tipo `q<bits>.<scale>` e larguras inteiras 1..65536 (2026-11-01) |
+| 6 | Instrução Exir `trunc`, tipo `q<bits>.<scale>` e larguras inteiras arbitrárias (limite inicial 1..65536; actual UINT32_MAX) (2026-11-01) |
 | 7 | Instrução Exir `bitcast` e codegen de float/ponto fixo sobre o runtime C (2026-11-01) |
 | 8 | Nivel de otimizacao (`-O`/`--opt` e `build.optimize`) na composicao da chave de cache; `Exir::Optimize` roda DCE/peephole antes da geracao (2026-11-03) |
 | 9 | Comparacoes (`eq/ne/lt/gt/le/ge`) e instrucoes de salto (`label`/`jump`/`branch`/`branchnot`) na gramatica da Exir; base do `if`/`else`/`while`/`for` (2026-11-04) |
@@ -142,7 +142,8 @@ inteiro e não pode ser reaproveitada. O bump de `5` para `6` acompanha duas
 mudanças de gramática: a instrução `trunc <tipo> <valor>`, que normaliza um
 inteiro à sua largura (máscara dos bits acima de `Bits` e extensão de sinal no
 slot), e o token de tipo `q<bits>.<scale>` do ponto fixo. A partir do formato 6,
-qualquer largura inteira entre 1 e 65536 é válida; larguras que não coincidem
+qualquer largura inteira é válida (o limite inicial era 65536; actualmente é
+`UINT32_MAX`); larguras que não coincidem
 com a do slot (`u3`, `i7`, `u24`, `u40`, `u65`, `i100`, `i129`) dependem de
 `trunc` para que a semântica de largura fixa se mantenha, por isso a IR antiga
 não é equivalente. O bump de `6` para `7` acompanha a instrução
@@ -345,6 +346,17 @@ e publica os binários da tag.
 - A migração para a Exir v3 em memória entrou no `object_format` `14`; a
   correção de tipos numéricos no builder e a propagação da convenção de
   chamada entraram no `object_format` `15`.
-- Marco `0.9.0`: concluído (fases 0–5 da ideia 9). A ideia 5 (diagnósticos
+- Marco `0.9.0`: concluído (fases 0-5 da ideia 9). A ideia 5 (diagnósticos
   configuráveis e `[[control]]`) foi adiada em 2026-12-03 e continua em
   `Ideias.txt`.
+- Concorrência (fase 2 da ideia 7): codegen de `atomic<T>` (`.cas()`/`.exchange()`
+  em x86_64 e x86; `.exchange()` usa `AtomicExchange`, uma RMW real via
+  `xchg`/`cmpxchg8b`, sem `AtomicLoad`+`AtomicStore` separados) e helpers de
+  runtime para `thread`/`future<T>`, `lock`/`unlock`
+  e `yield`, com propagação de imports `kernel32` por módulo. `future<T>` aceita
+  agregados (structs, arrays, buffers) e escalares largos em resultados e
+  argumentos via ponteiro oculto byval/sret (structs pequenas mantêm o carrier),
+  e `.join()` liberta o estado com `__emux_future_free`/`HeapFree` depois de
+  copiar/carregar o resultado. Entrou na árvore de trabalho sobre `0.9.0` sem
+  bump de versão nem de `object_format` (22): a gramática da Exir, o layout
+  `.emo` e a ABI das funções Emux não mudaram.

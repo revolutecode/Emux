@@ -52,12 +52,13 @@ global Start() i32 {
 
 O `import` é textualmente distinto de `#include`: `#include` continua a
 inclusão textual do preprocessador e não substitui imports. Importar o mesmo
-módulo duas vezes é válido; imports inexistentes, públicos duplicados e ciclos
-de import produzem diagnóstico.
+módulo duas vezes é válido; imports inexistentes (`E0406`) e símbolos públicos
+duplicados (`E0202`) produzem diagnóstico. Ciclos de import são permitidos: a
+resolução é feita sobre o projeto inteiro.
 
 O modelo de módulos está completo: agregação multi-ficheiro, grafo de imports
-(existência e ciclos), `import`/`friend` e verificação de visibilidade. Ver
-`docs/Modules.md` para os detalhes.
+(existência; ciclos permitidos), `import`/`friend` e verificação de
+visibilidade. Ver `docs/Modules.md` para os detalhes.
 
 ### Propriedades da seção (atributos inline)
 
@@ -304,8 +305,10 @@ Os atributos personalizam comportamentos do compilador e geração de código:
 - `[[const]]`: Declaração imutável colocada na seção `.rdata`.
 - `[[volatile]]`: Desabilita dobramento e otimizações agressivas sobre a variável.
 - `[[restrict]]`: Força verificação estrita de identidade de tipos no `using`,
-  restringe decaimento de buffer, ou exige identidade nominal exata num parâmetro
-  de struct (rejeitando equivalência estrutural e literais anónimos).
+  exige `static_cast` explícito para converter um buffer `[[restrict]]` em
+  ponteiro (em atribuições/retornos), ou exige identidade nominal exata num
+  parâmetro de struct (rejeitando equivalência estrutural e literais anónimos).
+  Em buffers, `[[restrict]]` aplica-se à declaração da variável.
 - `[[unrestrict]]`: Permite conversão estrutural livre entre tipos semelhantes.
 - `[[packed]]`: Numa struct, alinhamento de 1 byte sem padding.
 - `[[align(N)]]`: Numa struct ou campo, força o alinhamento a `N` bytes.

@@ -10,6 +10,6 @@
         "optimize": 2,
         "generator": "asmjit",
         "linker": "builtin",
-        "output": "build/testing/test"
+        "output": "build/test"
     }
 }

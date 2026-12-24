@@ -14,6 +14,7 @@
 #include <Emux/Compiler/AST/IndexNode.hpp>
 #include <Emux/Compiler/AST/LiteralNode.hpp>
 #include <Emux/Compiler/AST/MemberAccessNode.hpp>
+#include <Emux/Compiler/AST/ConcurrencyNode.hpp>
 #include <Emux/Compiler/AST/Program.hpp>
 #include <Emux/Compiler/AST/ReturnNode.hpp>
 #include <Emux/Compiler/AST/SectionNode.hpp>
@@ -122,6 +123,16 @@ std::unique_ptr<Node> CloneNode(const Node& node)
             const auto& call = static_cast<const FunctionCallNode&>(node);
             auto clone = std::make_unique<FunctionCallNode>(call.Name, location);
             clone->TemplateArgs = call.TemplateArgs;
+            clone->IsMethodCall = call.IsMethodCall;
+            clone->IsIndirectCall = call.IsIndirectCall;
+            clone->IsAtomicMethod = call.IsAtomicMethod;
+            clone->AtomicMethodKind = call.AtomicMethodKind;
+            clone->IsFutureMethod = call.IsFutureMethod;
+            clone->FutureMethodKind = call.FutureMethodKind;
+            if (call.CalleeBase)
+            {
+                clone->CalleeBase = CloneNode(*call.CalleeBase);
+            }
             return CloneWithCommon(node, std::move(clone));
         }
 
@@ -306,6 +317,13 @@ std::unique_ptr<Node> CloneNode(const Node& node)
         {
             const auto& ir = static_cast<const IRNode&>(node);
             auto clone = std::make_unique<IRNode>(ir.Code, location);
+            return CloneWithCommon(node, std::move(clone));
+        }
+
+        case NodeType::Concurrency:
+        {
+            auto kind = static_cast<const ConcurrencyNode&>(node).GetKind();
+            auto clone = std::make_unique<ConcurrencyNode>(kind, location);
             return CloneWithCommon(node, std::move(clone));
         }
     }

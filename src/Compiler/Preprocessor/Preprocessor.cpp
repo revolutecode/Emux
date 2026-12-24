@@ -374,25 +374,22 @@ bool Preprocessor::EvaluateCondition(const std::vector<Token>& tokens)
         }
     }
 
-    // 2. Expand macros, replace unknown identifiers with 0
-    std::vector<Token> macroExpanded;
+    // 2. Expand object and function-like macros, replace unknown identifiers with 0
+    std::vector<Token> expanded;
     std::unordered_set<std::string> active;
-    for (const auto& t : withDefined)
+    ExpandSequence(withDefined, expanded, active);
+
+    std::vector<Token> macroExpanded;
+    macroExpanded.reserve(expanded.size());
+    for (const auto& t : expanded)
     {
         if (t.Type == TokenType::Identifier)
         {
-            if (m_Defines.contains(t.Text))
-            {
-                ExpandToken(t, macroExpanded, active);
-            }
-            else
-            {
-                macroExpanded.push_back(Token{
-                    .Type = TokenType::Number,
-                    .Text = "0",
-                    .Location = t.Location
-                });
-            }
+            macroExpanded.push_back(Token{
+                .Type = TokenType::Number,
+                .Text = "0",
+                .Location = t.Location
+            });
         }
         else
         {
@@ -744,6 +741,11 @@ void Preprocessor::Process()
 
                 Preprocessor preprocessor(subContext, m_Defines, m_FunctionMacros);
                 preprocessor.Process();
+
+                // Diagnosticos gerados pelo lexer/preprocessador do ficheiro
+                // incluido (diretivas invalidas, condicionais por fechar,
+                // macros mal formadas, etc.) pertencem ao contexto principal.
+                m_Context.Diagnostics.Append(subContext.Diagnostics);
 
                 for (auto& [name, src] : subContext.Sources)
                 {

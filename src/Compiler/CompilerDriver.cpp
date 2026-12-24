@@ -39,6 +39,7 @@
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticAnalyzer.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
+#include <Emux/Compiler/Semantic/SemanticSupport.hpp>
 #include <Emux/Compiler/Semantic/TypeAnalyzer.hpp>
 
 #include <algorithm>
@@ -1583,6 +1584,7 @@ bool CompilerDriver::LoadRuntime(
     const Config::Project& project,
     std::vector<std::unique_ptr<Exir::Function>>& functions,
     Exir::HelperSet& available,
+    std::vector<Exir::Import>& imports,
     Diagnostics& diagnostics
 )
 {
@@ -1650,6 +1652,7 @@ bool CompilerDriver::LoadRuntime(
     }
 
     // 2. TypeAnalyzer
+    RegisterBuiltinTypes(rtModule.Semantic, PointerBits(project.arch));
     TypeAnalyzer::AnalyzeModule(rtModule, PointerBits(project.arch));
 
     // 3. SemanticAnalyzer - estrutura + completa (runtime e autossuficiente, sem templates)
@@ -1705,6 +1708,12 @@ bool CompilerDriver::LoadRuntime(
         available.insert(func->Name);
         functions.push_back(std::move(func));
     }
+    // Preserva os imports nativos declarados pelo runtime (ex.: kernel32) para
+    // serem propagados apenas aos modulos que recebem helpers que os usam.
+    for (const Exir::Import& imp : rtModule.Ir.Imports)
+    {
+        imports.push_back(imp);
+    }
     rtModule.Ir.Functions.clear();
 
     // Normaliza as chamadas dentro do runtime para o nome base. O lowering
@@ -1733,6 +1742,7 @@ void CompilerDriver::InjectRuntime(
     std::vector<Module>& modules,
     const std::vector<std::unique_ptr<Exir::Function>>& functions,
     const Exir::HelperSet& available,
+    const std::vector<Exir::Import>& runtimeImports,
     const std::vector<Exir::HelperSet>& used
 )
 {
@@ -1875,6 +1885,51 @@ void CompilerDriver::InjectRuntime(
                     }
                 }
             }
+        }
+
+        // Propaga os imports nativos do runtime que as rotinas clonadas
+        // realmente chamam (ex.: CreateThread/WaitForSingleObject). Sem isto o
+        // gerador nao conhece a convencao nem emite o extern correspondente.
+        std::unordered_set<std::string> calledSymbols;
+        for (const auto& func : module.Ir.Functions)
+        {
+            if (!func) continue;
+            for (const auto& block : func->Blocks)
+            {
+                if (!block) continue;
+                auto collect = [&](const Exir::Instruction& inst)
+                {
+                    if (inst.Op == Exir::OpCode::Call && inst.Extra && !inst.Extra->Text.empty())
+                        calledSymbols.insert(inst.Extra->Text);
+                    else if (inst.Op == Exir::OpCode::Addr && inst.Extra && !inst.Extra->Text.empty())
+                        calledSymbols.insert(inst.Extra->Text);
+                };
+                for (const Exir::Instruction& inst : block->Instructions) collect(inst);
+                collect(block->Terminator);
+            }
+        }
+
+        std::unordered_set<std::string> moduleImportSymbols;
+        for (const Exir::Import& imp : module.Ir.Imports)
+        {
+            moduleImportSymbols.insert(imp.Symbol);
+            moduleImportSymbols.insert(imp.Name);
+        }
+        for (const Exir::Import& imp : runtimeImports)
+        {
+            if (!calledSymbols.contains(imp.Symbol) && !calledSymbols.contains(imp.Name))
+                continue;
+            if (!moduleImportSymbols.insert(imp.Symbol).second) continue;
+            moduleImportSymbols.insert(imp.Name);
+            module.Ir.Imports.push_back(imp);
+            auto& userExt = module.Ir.ExternalFunctions;
+            userExt.erase(
+                std::remove_if(userExt.begin(), userExt.end(),
+                    [&](const std::string& name) {
+                        return name == imp.Symbol || name == imp.Name;
+                    }),
+                userExt.end()
+            );
         }
 
         // Remove simbolos do runtime de ExternalFunctions (evita extern + definicao local)
@@ -2183,7 +2238,8 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     // lista de helpers disponiveis que decide o que pode ser reescrito.
     std::vector<std::unique_ptr<Exir::Function>> runtimeFunctions;
     Exir::HelperSet runtimeAvailable;
-    if (!LoadRuntime(project, runtimeFunctions, runtimeAvailable, diagnostics)) return false;
+    std::vector<Exir::Import> runtimeImports;
+    if (!LoadRuntime(project, runtimeFunctions, runtimeAvailable, runtimeImports, diagnostics)) return false;
 
     // Reescreve as operacoes nao nativas em chamadas ao runtime, para que o
     // otimizador as veja (e possa inlinar os helpers pequenos) e o gerador so
@@ -2232,7 +2288,7 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     }
 
     // Injeta so as rotinas do runtime alcancaveis a partir dessas chamadas.
-    InjectRuntime(modules, runtimeFunctions, runtimeAvailable, usedHelpers);
+    InjectRuntime(modules, runtimeFunctions, runtimeAvailable, runtimeImports, usedHelpers);
 
     for (Module& module : modules)
     {

@@ -55,6 +55,45 @@ std::uint32_t SlotBytes(const Exir::Type& type)
     return bytes <= 8 ? 8 : ((bytes + 7) & ~7u);
 }
 
+// Larguras que uma instrucao x86 consegue ler/escrever e que um LOCK
+// CMPXCHG consegue comparar sem partir o acesso em varios pedacos.
+std::uint32_t AtomicBytes(const Exir::Type& type)
+{
+    if (!type.IsValid() || IsRegion(type))
+    {
+        throw std::runtime_error("Backend x64: tipo invalido ou largo demais para operacao atomica.");
+    }
+
+    const std::uint32_t bytes = StorageBytes(type);
+    if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8)
+    {
+        throw std::runtime_error(
+            "Backend x64: largura atomica de " + std::to_string(bytes) +
+            " bytes nao e suportada (use 1, 2, 4 ou 8)."
+        );
+    }
+
+    return bytes;
+}
+
+Exir::Type AtomicValueType(const Exir::Instruction& inst)
+{
+    if (inst.Operands[1].Ty.IsValid())
+    {
+        return inst.Operands[1].Ty;
+    }
+    if (inst.Operands[2].Ty.IsValid())
+    {
+        return inst.Operands[2].Ty;
+    }
+    if (const std::shared_ptr<Exir::Type> pointee = inst.Operands[0].Ty.Pointee())
+    {
+        return *pointee;
+    }
+
+    throw std::runtime_error("Backend x64: tipo do valor atomico desconhecido.");
+}
+
 const char* OpName(Exir::OpCode op)
 {
     switch (op)
@@ -76,6 +115,11 @@ const char* OpName(Exir::OpCode op)
         case Exir::OpCode::SExt: return "sext";
         case Exir::OpCode::ZExt: return "zext";
         case Exir::OpCode::BitCast: return "bitcast";
+        case Exir::OpCode::AtomicLoad: return "atomicload";
+        case Exir::OpCode::AtomicStore: return "atomicstore";
+        case Exir::OpCode::AtomicExchange: return "atomicexchange";
+        case Exir::OpCode::AtomicCas: return "atomiccas";
+        case Exir::OpCode::Fence: return "fence";
         default: return "?";
     }
 }
@@ -485,6 +529,7 @@ void X64Generator::EmitOperandAddress(
 static bool IsResultProducer(Exir::OpCode op)
 {
     return op != Exir::OpCode::Store
+        && op != Exir::OpCode::AtomicStore
         && op != Exir::OpCode::Memcpy
         && op != Exir::OpCode::Memset;
 }
@@ -1133,6 +1178,22 @@ void X64Generator::EmitInstruction(
             return;
         }
 
+        case Exir::OpCode::AtomicLoad:
+            EmitAtomicLoad(out, inst, slots);
+            return;
+
+        case Exir::OpCode::AtomicStore:
+            EmitAtomicStore(out, inst, slots);
+            return;
+
+        case Exir::OpCode::AtomicExchange:
+            EmitAtomicExchange(out, inst, slots);
+            return;
+
+        case Exir::OpCode::AtomicCas:
+            EmitAtomicCas(out, inst, slots);
+            return;
+
         case Exir::OpCode::Fence:
             out << "    mfence\n";
             return;
@@ -1172,6 +1233,84 @@ void X64Generator::EmitInstruction(
                 std::string("Backend x64: opcode sem baixagem (") + OpName(inst.Op) + ")."
             );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Operacoes atomicas
+// ---------------------------------------------------------------------------
+
+void X64Generator::EmitAtomicLoad(
+    std::ostringstream& out,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    const Exir::Type& type = inst.ResultTy;
+    AtomicBytes(type);
+
+    // Uma leitura alinhada de 1/2/4/8 bytes e atomica no x86-64; o LOCK so
+    // existe para read-modify-write e o 'mov' nao o aceita.
+    EmitPointer(out, inst.Operands[0], "rsi", slots);
+    EmitTypedLoad(out, "[rsi]", type, "rax");
+    out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+}
+
+void X64Generator::EmitAtomicStore(
+    std::ostringstream& out,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    const Exir::Type& type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+
+    // Escrita exacta numa unica instrucao; sem LOCK (LOCK MOV e #UD).
+    EmitOperand(out, inst.Operands[0], type, "rax", slots);
+    EmitPointer(out, inst.Operands[1], "rdx", slots);
+    EmitExactStore(out, "[rdx]", bytes, "rax");
+}
+
+void X64Generator::EmitAtomicExchange(
+    std::ostringstream& out,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+
+    // XCHG mem, reg e implicitamente atomico (asserta LOCK#); o registo
+    // recebe o valor antigo da memoria.
+    EmitPointer(out, inst.Operands[0], "rdx", slots);
+    EmitOperand(out, inst.Operands[1], type, "rax", slots);
+    const std::string swapReg = RegName("rax", bytes * 8);
+    out << "    xchg " << NasmUtils::NasmSize(static_cast<int>(bytes * 8))
+        << " [rdx], " << swapReg << "\n";
+    EmitIsolate(out, "rax", type);
+    out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+}
+
+void X64Generator::EmitAtomicCas(
+    std::ostringstream& out,
+    const Exir::Instruction& inst,
+    StackSlots& slots
+)
+{
+    const Exir::Type valueType = AtomicValueType(inst);
+    const std::uint32_t bytes = AtomicBytes(valueType);
+
+    // CMPXCHG compara o acumulador (AL/AX/EAX/RAX) com a memoria e grava o
+    // valor novo no segundo registo, com a mesma largura.
+    EmitPointer(out, inst.Operands[0], "rsi", slots);
+    EmitOperand(out, inst.Operands[1], valueType, "rax", slots);
+    EmitOperand(out, inst.Operands[2], valueType, "rcx", slots);
+
+    const std::string desired = RegName("rcx", bytes * 8);
+    out << "    lock cmpxchg " << NasmUtils::NasmSize(static_cast<int>(bytes * 8))
+        << " [rsi], " << desired << "\n";
+    out << "    setz al\n";
+    out << "    movzx eax, al\n";
+    out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
 }
 
 // ---------------------------------------------------------------------------

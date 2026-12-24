@@ -1,4 +1,4 @@
-﻿# Ponteiros de Função (Exir V3.2)
+﻿# Ponteiros de Função (Exir V3.1)
 
 ## Visão Geral
 
@@ -55,6 +55,18 @@ local f : ^(B74, u32) i32 = &println
 f = &outra_funcao
 ```
 
+### Arrays de ponteiros de função
+
+Escreve-se o sufixo `[N]` depois do tipo de retorno (`^(args) tipo[N]`); o
+tipo resultante é um array de N ponteiros de função:
+
+```emux
+local table : ^(i32) i32[2]
+table[0] = &double_it
+table[1] = &triple_it
+local r : i32 = table[0](7)   // chamada indireta pelo elemento
+```
+
 ## Templates Implícitos
 
 Quando `&nome` refere-se a uma função com parâmetros de largura livre
@@ -80,7 +92,7 @@ O endereço de uma função é representado como `OpCode::Addr` com
 operando `None`):
 
 ```
-%t0 = addr @Main_println$b592
+%t0 = addr void* @Main::println$b592
 ```
 
 O tipo do resultado é `void*` (ponteiro opaco).
@@ -90,11 +102,12 @@ O tipo do resultado é `void*` (ponteiro opaco).
 Chamada indireta via ponteiro de função é representada como `OpCode::CallPtr`:
 
 ```
-%t1 = callptr %t0(i32, u32)
+%t1 = call_ptr i32 %t0 (i32 %arg0, u32 %arg1)
 ```
 
 `Operands[0]` é o valor do ponteiro da função (obtido via `Addr` + `Load` da
-variável). `Extra->Arguments` contém os argumentos da chamada.
+variável ou de um elemento de array). `Extra->Arguments` contém os argumentos
+da chamada. O tipo antes da lista é o tipo de retorno.
 
 ## Semântica
 
@@ -127,7 +140,9 @@ Quatro geradores (x64/x86 NASM, AsmJit x64/x86):
 
 - Inicializador de ponteiro de função em globais não é suportado
   (`Global::InitialData` só tem bytes sem relocações).
-- Arrays de function pointers `(^(args) tipo)[N]` não são implementados.
+- A sintaxe parentizada `(^(args) tipo)[N]` não é aceite; para arrays use o
+  sufixo `[N]` directamente no tipo de retorno (`^(args) tipo[N]`), como no
+  exemplo acima.
 - Nenhuma verificação de tipo em chamada indireta.
 
 ## Exemplo

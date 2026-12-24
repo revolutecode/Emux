@@ -32,6 +32,9 @@ enum class TypeExpressionKind : std::uint8_t
     Conditional,
     // <expr> where <cond>
     Where,
+    // <Tipo<Arg1, Arg2, ...>>: tipo generico (ex: atomic<i32>, future<T>).
+    // Left e o tipo base; Text guarda os argumentos entre '<' e '>'.
+    Generic,
     // Constrangimento implicito `T > 32`: produz T quando a condicao e
     // verdadeira e fica desconhecido quando e falsa. O texto guarda a condicao
     // completa tal como escrita.
@@ -75,6 +78,7 @@ struct TypeExpression
         TypeExpression thenExpression, TypeExpression elseExpression);
     static TypeExpression MakeWhere(TypeExpression type, std::string condition);
     static TypeExpression MakeConstraint(std::string condition);
+    static TypeExpression MakeGeneric(TypeExpression base, std::string argsText);
 
     // Texto canonico para diagnosticos e para o dump da arvore de tipos.
     std::string ToString() const;

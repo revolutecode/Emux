@@ -2,12 +2,12 @@
   "tests": [
     {
       "name": "exec_buffer",
-      "path": "cases/exec_buffer.emx",
+      "path": "src/exec/exec_buffer.emx",
       "exit": 172
     },
     {
       "name": "exec_buffer",
-      "path": "cases/exec_buffer_o2.emx",
+      "path": "src/exec/exec_buffer_o2.emx",
       "exit": 172,
       "opt": [
         2
@@ -15,12 +15,12 @@
     },
     {
       "name": "exec_char",
-      "path": "cases/exec_char.emx",
+      "path": "src/exec/exec_char.emx",
       "exit": 65
     },
     {
       "name": "exec_block",
-      "path": "cases/exec_block.emx",
+      "path": "src/exec/exec_block.emx",
       "exit": 31,
       "opt": [
         0,
@@ -29,7 +29,7 @@
     },
     {
       "name": "exec_struct_core",
-      "path": "cases/exec_struct_core.emx",
+      "path": "src/exec/exec_struct_core.emx",
       "exit": 18,
       "opt": [
         0,
@@ -38,7 +38,7 @@
     },
     {
       "name": "exec_struct_interop",
-      "path": "cases/exec_struct_interop.emx",
+      "path": "src/exec/exec_struct_interop.emx",
       "exit": 137,
       "opt": [
         0,
@@ -47,7 +47,7 @@
     },
     {
       "name": "exec_struct_large",
-      "path": "cases/exec_struct_large.emx",
+      "path": "src/exec/exec_struct_large.emx",
       "exit": 237,
       "opt": [
         0,
@@ -56,12 +56,12 @@
     },
     {
       "name": "exec_enum",
-      "path": "cases/exec_enum.emx",
+      "path": "src/exec/exec_enum.emx",
       "exit": 86
     },
     {
       "name": "exec_wide",
-      "path": "cases/exec_wide.emx",
+      "path": "src/exec/exec_wide.emx",
       "exit": 69,
       "targets": [
         "pe"
@@ -69,7 +69,7 @@
     },
     {
       "name": "exec_implicit",
-      "path": "cases/exec_implicit.emx",
+      "path": "src/exec/exec_implicit.emx",
       "exit": 80,
       "opt": [
         0,
@@ -81,7 +81,7 @@
     },
     {
       "name": "exec_implicit_sites",
-      "path": "cases/exec_implicit_sites.emx",
+      "path": "src/exec/exec_implicit_sites.emx",
       "exit": 42,
       "opt": [
         0,
@@ -90,12 +90,12 @@
     },
     {
       "name": "exec_subbyte",
-      "path": "cases/exec_subbyte.emx",
+      "path": "src/exec/exec_subbyte.emx",
       "exit": 16
     },
     {
       "name": "exec_local",
-      "path": "cases/exec_local.emx",
+      "path": "src/exec/exec_local.emx",
       "exit": 15,
       "opt": [
         0,
@@ -104,7 +104,7 @@
     },
     {
       "name": "exec_float",
-      "path": "cases/exec_float.emx",
+      "path": "src/exec/exec_float.emx",
       "exit": 183,
       "targets": [
         "pe"
@@ -112,7 +112,7 @@
     },
     {
       "name": "exec_float",
-      "path": "cases/exec_float_o2.emx",
+      "path": "src/exec/exec_float_o2.emx",
       "exit": 42,
       "opt": [
         2
@@ -123,7 +123,7 @@
     },
     {
       "name": "exec_sizeof",
-      "path": "cases/exec_sizeof.emx",
+      "path": "src/exec/exec_sizeof.emx",
       "exit": 364,
       "targets": [
         "pe"
@@ -131,7 +131,7 @@
     },
     {
       "name": "exec_cast_store",
-      "path": "cases/exec_cast_store.emx",
+      "path": "src/exec/exec_cast_store.emx",
       "exit": 7,
       "targets": [
         "pe"
@@ -139,7 +139,7 @@
     },
     {
       "name": "exec_mixed_compare",
-      "path": "cases/exec_mixed_compare.emx",
+      "path": "src/exec/exec_mixed_compare.emx",
       "exit": 14,
       "targets": [
         "pe"
@@ -147,7 +147,7 @@
     },
     {
       "name": "exec_noframe",
-      "path": "cases/exec_noframe.emx",
+      "path": "src/exec/exec_noframe.emx",
       "exit": 38,
       "targets": [
         "pe"
@@ -155,7 +155,7 @@
     },
     {
       "name": "exec_generic_simple",
-      "path": "Generic/exec_generic_simple.emx",
+      "path": "src/generic/exec_generic_simple.emx",
       "exit": 42,
       "opt": [
         0,
@@ -167,7 +167,7 @@
     },
     {
       "name": "exec_generic_multi",
-      "path": "Generic/exec_generic_multi.emx",
+      "path": "src/generic/exec_generic_multi.emx",
       "exit": 42,
       "opt": [
         0,
@@ -179,7 +179,7 @@
     },
     {
       "name": "exec_array",
-      "path": "cases/exec_array.emx",
+      "path": "src/exec/exec_array.emx",
       "exit": 87,
       "targets": [
         "pe"
@@ -187,7 +187,7 @@
     },
     {
       "name": "exec_fixed",
-      "path": "cases/exec_fixed.emx",
+      "path": "src/exec/exec_fixed.emx",
       "exit": 80,
       "targets": [
         "pe"
@@ -195,7 +195,7 @@
     },
     {
       "name": "exec_decimal",
-      "path": "cases/exec_decimal.emx",
+      "path": "src/exec/exec_decimal.emx",
       "exit": 78,
       "opt": [
         0,
@@ -207,7 +207,7 @@
     },
     {
       "name": "exec_bigint",
-      "path": "cases/exec_bigint.emx",
+      "path": "src/exec/exec_bigint.emx",
       "exit": 155,
       "targets": [
         "pe"
@@ -215,7 +215,7 @@
     },
     {
       "name": "exec_pointer",
-      "path": "cases/exec_pointer.emx",
+      "path": "src/exec/exec_pointer.emx",
       "exit": 200,
       "opt": [
         0,
@@ -224,7 +224,7 @@
     },
     {
       "name": "exec_mod",
-      "path": "cases/exec_mod.emx",
+      "path": "src/exec/exec_mod.emx",
       "exit": 224,
       "opt": [
         0,
@@ -236,7 +236,7 @@
     },
     {
       "name": "exec_logical",
-      "path": "cases/exec_logical.emx",
+      "path": "src/exec/exec_logical.emx",
       "exit": 212,
       "opt": [
         0,
@@ -245,7 +245,7 @@
     },
     {
       "name": "exec_control_loops",
-      "path": "cases/exec_control_loops.emx",
+      "path": "src/exec/exec_control_loops.emx",
       "exit": 213,
       "opt": [
         0,
@@ -255,7 +255,7 @@
     },
     {
       "name": "exec_control_branch",
-      "path": "cases/exec_control_branch.emx",
+      "path": "src/exec/exec_control_branch.emx",
       "exit": 192,
       "opt": [
         0,
@@ -264,7 +264,7 @@
     },
     {
       "name": "exec_expr_ops",
-      "path": "cases/exec_expr_ops.emx",
+      "path": "src/exec/exec_expr_ops.emx",
       "exit": 150,
       "opt": [
         0,
@@ -273,7 +273,7 @@
     },
     {
       "name": "exec_expr_data",
-      "path": "cases/exec_expr_data.emx",
+      "path": "src/exec/exec_expr_data.emx",
       "exit": 198,
       "opt": [
         0,
@@ -282,7 +282,7 @@
     },
     {
       "name": "exec_func",
-      "path": "cases/exec_func.emx",
+      "path": "src/exec/exec_func.emx",
       "exit": 231,
       "targets": [
         "pe"
@@ -290,12 +290,12 @@
     },
     {
       "name": "exec_export",
-      "path": "cases/exec_export.emx",
+      "path": "src/exec/exec_export.emx",
       "exit": 3
     },
     {
       "name": "exec_section",
-      "path": "cases/exec_section.emx",
+      "path": "src/exec/exec_section.emx",
       "exit": 188,
       "opt": [
         0,
@@ -304,7 +304,7 @@
     },
     {
       "name": "exec_std",
-      "path": "cases/exec_std.emx",
+      "path": "src/exec/exec_std.emx",
       "exit": 63,
       "opt": [
         0,
@@ -316,12 +316,12 @@
     },
     {
       "name": "exec_macro",
-      "path": "cases/exec_macro.emx",
+      "path": "src/exec/exec_macro.emx",
       "exit": 45
     },
     {
       "name": "exec_opt",
-      "path": "cases/exec_opt.emx",
+      "path": "src/exec/exec_opt.emx",
       "exit": 163,
       "opt": [
         0,
@@ -330,7 +330,7 @@
     },
     {
       "name": "exec_exir_opt",
-      "path": "cases/exec_exir_opt.emx",
+      "path": "src/exec/exec_exir_opt.emx",
       "exit": 34,
       "opt": [
         0,
@@ -339,12 +339,12 @@
     },
     {
       "name": "test_visibility_syntax",
-      "path": "cases/test_visibility_syntax.emx",
+      "path": "src/error/test_visibility_syntax.emx",
       "exit": 16
     },
     {
       "name": "fold",
-      "path": "cases/fold.emx",
+      "path": "src/exec/fold.emx",
       "exit": 0
     },
     {
@@ -535,7 +535,7 @@
     },
     {
       "name": "err_lexer",
-      "path": "cases/err_lexer.emx",
+      "path": "src/error/err_lexer.emx",
       "errors": [
         "E0002"
       ],
@@ -546,7 +546,7 @@
     },
     {
       "name": "err_preprocessor",
-      "path": "cases/err_preprocessor.emx",
+      "path": "src/error/err_preprocessor.emx",
       "errors": [
         "E0010"
       ],
@@ -557,7 +557,7 @@
     },
     {
       "name": "err_parser",
-      "path": "cases/err_parser.emx",
+      "path": "src/error/err_parser.emx",
       "errors": [
         "error"
       ],
@@ -574,7 +574,7 @@
     },
     {
       "name": "err_buffer",
-      "path": "cases/err_buffer.emx",
+      "path": "src/error/err_buffer.emx",
       "errors": [
         "E0205"
       ],
@@ -600,7 +600,7 @@
     },
     {
       "name": "err_struct",
-      "path": "cases/err_struct.emx",
+      "path": "src/error/err_struct.emx",
       "errors": [
         "error"
       ],
@@ -617,7 +617,7 @@
     },
     {
       "name": "err_structure",
-      "path": "cases/err_structure.emx",
+      "path": "src/error/err_structure.emx",
       "errors": [
         "error"
       ],
@@ -628,7 +628,7 @@
     },
     {
       "name": "err_enum",
-      "path": "cases/err_enum.emx",
+      "path": "src/error/err_enum.emx",
       "errors": [
         "E0202"
       ],
@@ -649,7 +649,7 @@
     },
     {
       "name": "err_misc",
-      "path": "cases/err_misc.emx",
+      "path": "src/error/err_misc.emx",
       "errors": [
         "E0201",
         "E0202",
@@ -705,7 +705,7 @@
     },
     {
       "name": "err_sizeof",
-      "path": "cases/err_sizeof.emx",
+      "path": "src/error/err_sizeof.emx",
       "errors": [
         "error"
       ],
@@ -717,7 +717,7 @@
     },
     {
       "name": "exec_vla",
-      "path": "cases/exec_vla.emx",
+      "path": "src/exec/exec_vla.emx",
       "exit": 65,
       "opt": [
         0,
@@ -726,7 +726,7 @@
     },
     {
       "name": "exec_comptime_types",
-      "path": "cases/exec_comptime_types.emx",
+      "path": "src/exec/exec_comptime_types.emx",
       "exit": 85,
       "opt": [
         0,
@@ -735,7 +735,7 @@
     },
     {
       "name": "err_type_expression",
-      "path": "cases/err_type_expression.emx",
+      "path": "src/error/err_type_expression.emx",
       "errors": [
         "error"
       ],
@@ -746,24 +746,24 @@
     },
     {
       "name": "err_entry",
-      "path": "cases/err_entry.emx",
+      "path": "src/error/err_entry.emx",
       "errors": [
         "error"
       ]
     },
     {
       "name": "div_zero_runtime_trap_ud2",
-      "path": "cases/div_zero_runtime.emx",
+      "path": "src/error/div_zero_runtime.emx",
       "trap": "ud2"
     },
     {
       "name": "div_min_overflow_trap_ud2",
-      "path": "cases/div_min_overflow.emx",
+      "path": "src/error/div_min_overflow.emx",
       "trap": "ud2"
     },
     {
       "name": "wide_div_zero_trap_ud2",
-      "path": "cases/wide_div_zero.emx",
+      "path": "src/error/wide_div_zero.emx",
       "trap": "ud2",
       "targets": [
         "pe"
@@ -771,7 +771,7 @@
     },
     {
       "name": "fixed_divzero_trap_ud2",
-      "path": "cases/fixed_divzero.emx",
+      "path": "src/error/fixed_divzero.emx",
       "trap": "ud2",
       "targets": [
         "pe"
@@ -779,7 +779,7 @@
     },
     {
       "name": "exec_funcptr_array",
-      "path": "cases/exec_funcptr_array.emx",
+      "path": "src/exec/exec_funcptr_array.emx",
       "exit": 0,
       "targets": [
         "pe"
@@ -787,8 +787,32 @@
     },
     {
       "name": "exec_abi_sysv",
-      "path": "cases/exec_abi_sysv.emx",
+      "path": "src/exec/exec_abi_sysv.emx",
       "exit": 0,
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_future_aggregate",
+      "path": "src/exec/exec_future_aggregate.emx",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_atomic_exchange",
+      "path": "src/exec/exec_atomic_exchange.emx",
+      "exit": 0,
+      "opt": [
+        0,
+        2
+      ],
       "targets": [
         "pe"
       ]

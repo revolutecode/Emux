@@ -43,6 +43,9 @@ constexpr std::uint32_t kScratchRight = 0xFFFFFFFFu;
 constexpr std::uint32_t kScratchCarry = 0xFFFFFFFEu;
 constexpr std::uint32_t kScratchLow   = 0xFFFFFFFDu;
 
+std::uint32_t CalleeStackBytes(const Exir::Function& function);
+std::string FunctionSymbol(const Exir::Function& function);
+
 bool SignedLike(const Exir::Type& type)
 {
     const Exir::Type repr = type.Representation();
@@ -71,6 +74,42 @@ std::uint32_t SlotBytes(const Exir::Type& type)
 bool IsWide(const Exir::Type& type)
 {
     return WidthOf(type) > 32;
+}
+
+std::uint32_t AtomicBytes(const Exir::Type& type)
+{
+    if (!type.IsValid())
+    {
+        throw std::runtime_error("asmjit x86: invalid atomic type.");
+    }
+
+    const std::uint32_t bytes = BytesOf(type);
+    if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8)
+    {
+        throw std::runtime_error(
+            "asmjit x86: unsupported atomic width (" + std::to_string(bytes) +
+            " bytes; expected 1, 2, 4 or 8).");
+    }
+
+    return bytes;
+}
+
+Exir::Type AtomicValueType(const Exir::Instruction& inst)
+{
+    if (inst.Operands[1].Ty.IsValid())
+    {
+        return inst.Operands[1].Ty;
+    }
+    if (inst.Operands[2].Ty.IsValid())
+    {
+        return inst.Operands[2].Ty;
+    }
+    if (const auto pointee = inst.Operands[0].Ty.Pointee())
+    {
+        return *pointee;
+    }
+
+    throw std::runtime_error("asmjit x86: unknown atomic value type.");
 }
 
 std::uint64_t LowMask(std::uint32_t bits)
@@ -163,6 +202,11 @@ const char* OpName(Exir::OpCode op)
         case Exir::OpCode::Select: return "select";
         case Exir::OpCode::Call: return "call";
         case Exir::OpCode::CallPtr: return "callptr";
+        case Exir::OpCode::AtomicLoad: return "atomicload";
+        case Exir::OpCode::AtomicStore: return "atomicstore";
+        case Exir::OpCode::AtomicExchange: return "atomicexchange";
+        case Exir::OpCode::AtomicCas: return "atomiccas";
+        case Exir::OpCode::Fence: return "fence";
         case Exir::OpCode::Trap: return "trap";
         default: return "unsupported";
     }
@@ -996,6 +1040,16 @@ void EmitAddr(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     {
         std::string symbol =
             LoweringContext::ReplaceDoublePoints(inst.Extra->Text);
+        // Simbolos de funcoes definidas no modulo usam a decoracao da
+        // assinatura (stdcall/cdecl), tal como na definicao emitida.
+        if (const Exir::Function* function = FindFunction(e, inst.Extra->Text))
+        {
+            symbol = FunctionSymbol(*function);
+        }
+        else if (const Exir::Function* alt = FindFunction(e, symbol))
+        {
+            symbol = FunctionSymbol(*alt);
+        }
         EMUX_ASM(e.Asm->lea(x86::eax, x86::ptr(GetExternal(e, symbol))));
         StoreScalarAt(e, x86::ptr(x86::ebp, state.Slots.Temp(inst.DstId, 8)), 4, x86::eax);
         return;
@@ -1117,6 +1171,181 @@ void EmitStore(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     }
 
     StoreScalarAt(e, target, BytesOf(type), x86::eax);
+}
+
+void EmitAtomicLoad(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+    const Exir::Value& pointer = inst.Operands[0];
+
+    if (bytes == 8)
+    {
+        // i386 nao tem carga atomica de 64 bits. CMPXCHG8B com desejado igual
+        // ao esperado devolve o valor da memoria sem o alterar.
+        EMUX_ASM(e.Asm->push(x86::ebx));
+        EMUX_ASM(e.Asm->push(x86::esi));
+        LoadPointerInto(e, x86::esi, pointer, state);
+        EMUX_ASM(e.Asm->xor_(x86::eax, x86::eax));
+        EMUX_ASM(e.Asm->xor_(x86::edx, x86::edx));
+        const Label loop = e.Asm->new_label();
+        EMUX_ASM(e.Asm->bind(loop));
+        EMUX_ASM(e.Asm->mov(x86::ebx, x86::eax));
+        EMUX_ASM(e.Asm->mov(x86::ecx, x86::edx));
+        x86::Mem m = x86::ptr(x86::esi);
+        m.set_size(8);
+        EMUX_ASM(e.Asm->lock().cmpxchg8b(m));
+        EMUX_ASM(e.Asm->jne(loop));
+        EMUX_ASM(e.Asm->pop(x86::esi));
+        EMUX_ASM(e.Asm->pop(x86::ebx));
+        IsolateWideIn(e, WidthOf(type), SignedLike(type), x86::edx);
+        StoreResult(e, inst, state);
+        return;
+    }
+
+    Address base;
+    const bool direct = TryStaticPointer(e, pointer, state, base);
+    if (!direct)
+    {
+        LoadPointerInto(e, x86::ecx, pointer, state);
+    }
+    const x86::Mem mem = direct ? AddrMem(e, base) : x86::ptr(x86::ecx);
+    LoadScalarFrom(e, mem, type, x86::eax, x86::edx);
+    StoreResult(e, inst, state);
+}
+
+void EmitAtomicStore(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+    const Exir::Value& value = inst.Operands[0];
+    const Exir::Value& pointer = inst.Operands[1];
+
+    if (bytes == 8)
+    {
+        // Ciclo CMPXCHG8B: a primeira falha carrega o valor actual em
+        // EDX:EAX e a tentativa seguinte grava o desejado em ECX:EBX.
+        EMUX_ASM(e.Asm->push(x86::ebx));
+        EMUX_ASM(e.Asm->push(x86::esi));
+        LoadPointerInto(e, x86::esi, pointer, state);
+        LoadWide(e, value, x86::eax, x86::edx, state);
+        EMUX_ASM(e.Asm->mov(x86::ebx, x86::eax));
+        EMUX_ASM(e.Asm->mov(x86::ecx, x86::edx));
+        EMUX_ASM(e.Asm->xor_(x86::eax, x86::eax));
+        EMUX_ASM(e.Asm->xor_(x86::edx, x86::edx));
+        const Label loop = e.Asm->new_label();
+        EMUX_ASM(e.Asm->bind(loop));
+        x86::Mem m = x86::ptr(x86::esi);
+        m.set_size(8);
+        EMUX_ASM(e.Asm->lock().cmpxchg8b(m));
+        EMUX_ASM(e.Asm->jne(loop));
+        EMUX_ASM(e.Asm->pop(x86::esi));
+        EMUX_ASM(e.Asm->pop(x86::ebx));
+        return;
+    }
+
+    Address base;
+    const bool dynamic = !TryStaticPointer(e, pointer, state, base);
+    if (dynamic)
+    {
+        LoadPointerInto(e, x86::ecx, pointer, state);
+    }
+    LoadScalar(e, value, x86::eax, state);
+    const x86::Mem target = dynamic ? x86::ptr(x86::ecx) : AddrMem(e, base);
+    StoreScalarAt(e, target, bytes, x86::eax);
+}
+
+void EmitAtomicExchange(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
+{
+    const Exir::Type type = inst.ResultTy;
+    const std::uint32_t bytes = AtomicBytes(type);
+    const Exir::Value& pointer = inst.Operands[0];
+    const Exir::Value& value = inst.Operands[1];
+
+    if (bytes == 8)
+    {
+        // Ciclo CMPXCHG8B: ECX:EBX = novo valor, EDX:EAX = esperado (zero
+        // inicial); no sucesso EDX:EAX contem o valor antigo da memoria.
+        EMUX_ASM(e.Asm->push(x86::ebx));
+        EMUX_ASM(e.Asm->push(x86::esi));
+        LoadPointerInto(e, x86::esi, pointer, state);
+        LoadWide(e, value, x86::eax, x86::edx, state);
+        EMUX_ASM(e.Asm->mov(x86::ebx, x86::eax));
+        EMUX_ASM(e.Asm->mov(x86::ecx, x86::edx));
+        EMUX_ASM(e.Asm->xor_(x86::eax, x86::eax));
+        EMUX_ASM(e.Asm->xor_(x86::edx, x86::edx));
+        const Label loop = e.Asm->new_label();
+        EMUX_ASM(e.Asm->bind(loop));
+        x86::Mem m = x86::ptr(x86::esi);
+        m.set_size(8);
+        EMUX_ASM(e.Asm->lock().cmpxchg8b(m));
+        EMUX_ASM(e.Asm->jne(loop));
+        EMUX_ASM(e.Asm->pop(x86::esi));
+        EMUX_ASM(e.Asm->pop(x86::ebx));
+        IsolateWideIn(e, WidthOf(type), SignedLike(type), x86::edx);
+        StoreResult(e, inst, state);
+        return;
+    }
+
+    // XCHG mem, reg e implicitamente atomico; EAX recebe o valor antigo.
+    LoadPointerInto(e, x86::ecx, pointer, state);
+    LoadScalar(e, value, x86::eax, state);
+    const x86::Gp swapReg = bytes == 1 ? x86::al : bytes == 2 ? x86::ax : x86::eax;
+    x86::Mem mem = x86::ptr(x86::ecx);
+    mem.set_size(bytes);
+    EMUX_ASM(e.Asm->xchg(mem, swapReg));
+    IsolateScalar(e, WidthOf(type), SignedLike(type), x86::eax);
+    StoreResult(e, inst, state);
+}
+
+void EmitAtomicCas(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
+{
+    const Exir::Type valueType = AtomicValueType(inst);
+    const std::uint32_t bytes = AtomicBytes(valueType);
+    const Exir::Value& pointer = inst.Operands[0];
+    const Exir::Value& expected = inst.Operands[1];
+    const Exir::Value& desired = inst.Operands[2];
+
+    if (bytes == 8)
+    {
+        EMUX_ASM(e.Asm->push(x86::ebx));
+        EMUX_ASM(e.Asm->push(x86::esi));
+        LoadPointerInto(e, x86::esi, pointer, state);
+
+        // Guarda o desejado num slot para o carregar so depois do esperado,
+        // sem o IsolateWideIn (que usa ECX como scratch) o estragar.
+        const std::int32_t scratch = state.Slots.Temp(kScratchRight, 8);
+        LoadWide(e, desired, x86::eax, x86::edx, state);
+        EMUX_ASM(e.Asm->mov(x86::dword_ptr(x86::ebp, scratch), x86::eax));
+        EMUX_ASM(e.Asm->mov(x86::dword_ptr(x86::ebp, scratch + 4), x86::edx));
+        LoadWide(e, expected, x86::eax, x86::edx, state);
+        EMUX_ASM(e.Asm->mov(x86::ebx, x86::dword_ptr(x86::ebp, scratch)));
+        EMUX_ASM(e.Asm->mov(x86::ecx, x86::dword_ptr(x86::ebp, scratch + 4)));
+
+        x86::Mem m = x86::ptr(x86::esi);
+        m.set_size(8);
+        EMUX_ASM(e.Asm->lock().cmpxchg8b(m));
+        EMUX_ASM(e.Asm->setz(x86::al));
+        EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+        EMUX_ASM(e.Asm->pop(x86::esi));
+        EMUX_ASM(e.Asm->pop(x86::ebx));
+        StoreResult(e, inst, state);
+        return;
+    }
+
+    // ECX = ponteiro, EAX = esperado, EDX = desejado. As cargas de 1/2/4
+    // bytes nao usam o registo de scratch, por isso ECX sobrevive.
+    LoadPointerInto(e, x86::ecx, pointer, state);
+    LoadScalar(e, expected, x86::eax, state);
+    LoadScalar(e, desired, x86::edx, state);
+
+    const x86::Gp desiredReg = bytes == 1 ? x86::dl : bytes == 2 ? x86::dx : x86::edx;
+    x86::Mem mem = x86::ptr(x86::ecx);
+    mem.set_size(bytes);
+    EMUX_ASM(e.Asm->lock().cmpxchg(mem, desiredReg));
+    EMUX_ASM(e.Asm->setz(x86::al));
+    EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+    StoreResult(e, inst, state);
 }
 
 void EmitBlockOperation(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
@@ -1961,6 +2190,7 @@ void EmitTerminator(Emitter& e, const Exir::Function& function, const Exir::Inst
             break;
 
         case Exir::OpCode::Unreachable:
+            EMUX_ASM(e.Asm->int3());
             break;
 
         default:
@@ -1985,6 +2215,10 @@ void EmitInstruction(Emitter& e, const Exir::Instruction& inst, FunctionState& s
         case Exir::OpCode::Gep:      EmitGep(e, inst, state); break;
         case Exir::OpCode::Load:     EmitLoad(e, inst, state); break;
         case Exir::OpCode::Store:    EmitStore(e, inst, state); break;
+        case Exir::OpCode::AtomicLoad:  EmitAtomicLoad(e, inst, state); break;
+        case Exir::OpCode::AtomicStore: EmitAtomicStore(e, inst, state); break;
+        case Exir::OpCode::AtomicExchange: EmitAtomicExchange(e, inst, state); break;
+        case Exir::OpCode::AtomicCas:   EmitAtomicCas(e, inst, state); break;
         case Exir::OpCode::Memcpy:
         case Exir::OpCode::Memset:   EmitBlockOperation(e, inst, state); break;
         case Exir::OpCode::Memcmp:   EmitMemcmp(e, inst, state); break;
@@ -2076,7 +2310,8 @@ void ReserveSlots(const Exir::Function& function, FunctionState& state)
         if (!block) continue;
         for (const Exir::Instruction& inst : block->Instructions)
         {
-            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
+            if (inst.Op != Exir::OpCode::AtomicStore &&
+                inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
             {
                 state.Slots.Temp(inst.DstId, 8);
             }

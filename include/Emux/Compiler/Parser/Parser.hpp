@@ -65,6 +65,12 @@ private:
         std::string_view message
     );
 
+    // Fecho de lista de argumentos de tipo: aceita '>' ou o primeiro '>' de
+    // um token '>>' (aninhamento de genericos). Neste ultimo caso o token
+    // atual e reduzido a um unico '>' para o nivel exterior.
+    bool CheckTypeArgumentEnd() const;
+    std::optional<Token> ConsumeTypeArgumentEnd(std::string_view message);
+
     // Lê um tipo terminado opcionalmente por '*', ex: u8, i64*, void**.
     std::optional<Token> ParseTypeToken(std::string_view message);
 
@@ -135,6 +141,7 @@ private:
     std::unique_ptr<Node> ParseCast();
     std::unique_ptr<Node> ParseSize();
     void ParseIR(Node& node);
+    void ParseAsm(Node& node);
     void ParseReturn(Node& node);
 
     // Lê uma diretiva de importacao de header C: cimport Nome from "arquivo.h" [operadores].

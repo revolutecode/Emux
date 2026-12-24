@@ -18,6 +18,13 @@ private:
     void EmitInstruction(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
     void EmitTerminator(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
 
+    // Operacoes atomicas (LOCK prefix)
+    void EmitAtomicLoad(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAtomicStore(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAtomicExchange(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAtomicCas(std::ostringstream& out, const Exir::Instruction& inst, StackSlots& slots);
+    void EmitAsm(std::ostringstream& out, const Exir::Instruction& inst);
+
     // Aritmetica, comparacoes e conversoes escalares. Float, regioes largas e
     // contas em ponto fixo sao baixadas para o runtime antes do otimizador;
     // so a soma/subtracao escalar em ponto fixo continua nativa.

@@ -85,6 +85,15 @@ TypeExpression TypeExpression::MakeConstraint(std::string condition)
     return expression;
 }
 
+TypeExpression TypeExpression::MakeGeneric(TypeExpression base, std::string argsText)
+{
+    TypeExpression expression;
+    expression.Kind = TypeExpressionKind::Generic;
+    expression.Left = std::make_shared<TypeExpression>(std::move(base));
+    expression.Text = std::move(argsText);
+    return expression;
+}
+
 std::string TypeExpression::ToString() const
 {
     const std::string left = Left ? Left->ToString() : std::string{};
@@ -110,6 +119,8 @@ std::string TypeExpression::ToString() const
             return "(" + left + " where " + Text + ")";
         case TypeExpressionKind::Constraint:
             return "(" + Text + ")";
+        case TypeExpressionKind::Generic:
+            return left + Text;
     }
 
     return Text;

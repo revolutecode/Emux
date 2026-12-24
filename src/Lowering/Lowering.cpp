@@ -15,6 +15,8 @@
 #include "Emux/Compiler/AST/ReturnNode.hpp"
 #include "Emux/Compiler/AST/UnaryNode.hpp"
 #include "Emux/Compiler/AST/VariableCallNode.hpp"
+#include "Emux/Compiler/AST/ConcurrencyNode.hpp"
+#include "Emux/Compiler/AST/FunctionCallNode.hpp"
 #include "Emux/Utilities/NumericLiteral.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
 #include "Emux/Compiler/Semantic/SemanticSupport.hpp"
@@ -935,6 +937,100 @@ void Lowering::LowerStatements(const std::vector<NodePtr>& statements)
                 m_Context->Emit(std::move(trapInst));
                 break;
             }
+
+            case NodeType::Concurrency:
+            {
+                auto& concNode = static_cast<const ConcurrencyNode&>(*stmt);
+
+                switch (concNode.GetKind())
+                {
+                    case ConcurrencyKind::Lock:
+                    {
+                        // lock mtx { bloco }
+                        // 1. Obtem o endereco do mutex.
+                        ExpressionLowering::ExprResult mtxAddr = ExpressionLowering::GetAddress(*concNode.Children[0], *m_Context);
+
+                        // 2. Chama __emux_mutex_lock(mtx).
+                        const std::uint32_t lockId = m_Context->NewTempId();
+                        Exir::Instruction lockCall;
+                        lockCall.Op = Exir::OpCode::Call;
+                        lockCall.ResultTy = Exir::Type::MakeVoid();
+                        lockCall.DstId = lockId;
+                        lockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+                        lockCall.Extra->Text = "__emux_mutex_lock";
+                        {
+                            std::vector<Exir::Value> args;
+                            args.push_back(mtxAddr.Val);
+                            lockCall.Extra->Arguments = std::move(args);
+                        }
+                        m_Context->Emit(std::move(lockCall));
+
+                        // 3. Executa o bloco.
+                        LowerStatements(static_cast<const BlockNode&>(*concNode.Children[1]).Statements);
+
+                        // 4. Chama __emux_mutex_unlock(mtx).
+                        const std::uint32_t unlockId = m_Context->NewTempId();
+                        Exir::Instruction unlockCall;
+                        unlockCall.Op = Exir::OpCode::Call;
+                        unlockCall.ResultTy = Exir::Type::MakeVoid();
+                        unlockCall.DstId = unlockId;
+                        unlockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+                        unlockCall.Extra->Text = "__emux_mutex_unlock";
+                        {
+                            std::vector<Exir::Value> args;
+                            args.push_back(mtxAddr.Val);
+                            unlockCall.Extra->Arguments = std::move(args);
+                        }
+                        m_Context->Emit(std::move(unlockCall));
+                        break;
+                    }
+
+                    case ConcurrencyKind::Unlock:
+                    {
+                        // unlock mtx
+                        ExpressionLowering::ExprResult mtxAddr = ExpressionLowering::GetAddress(*concNode.Children[0], *m_Context);
+
+                        const std::uint32_t unlockId = m_Context->NewTempId();
+                        Exir::Instruction unlockCall;
+                        unlockCall.Op = Exir::OpCode::Call;
+                        unlockCall.ResultTy = Exir::Type::MakeVoid();
+                        unlockCall.DstId = unlockId;
+                        unlockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+                        unlockCall.Extra->Text = "__emux_mutex_unlock";
+                        {
+                            std::vector<Exir::Value> args;
+                            args.push_back(mtxAddr.Val);
+                            unlockCall.Extra->Arguments = std::move(args);
+                        }
+                        m_Context->Emit(std::move(unlockCall));
+                        break;
+                    }
+
+                    case ConcurrencyKind::ThreadSpawn:
+                    {
+                        // thread f(args): o lowering partilhado aloca o estado,
+                        // gera o thunk e lanca a thread; como statement o
+                        // future devolvido e descartado.
+                        ExpressionLowering::LowerThreadSpawn(concNode, *m_Context);
+                        break;
+                    }
+
+                    case ConcurrencyKind::Yield:
+                    {
+                        // yield: cede o controle ao scheduler via runtime helper.
+                        Exir::Instruction yieldInst;
+                        yieldInst.Op = Exir::OpCode::Call;
+                        yieldInst.ResultTy = Exir::Type::MakeVoid();
+                        yieldInst.DstId = m_Context->NewTempId();
+                        yieldInst.Extra = std::make_unique<Exir::InstructionExtra>();
+                        yieldInst.Extra->Text = "__emux_thread_yield";
+                        m_Context->Emit(std::move(yieldInst));
+                        break;
+                    }
+                }
+                break;
+            }
+
             default:
                 LowerExpression(*stmt);
                 break;
@@ -1329,32 +1425,36 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
         return;
     }
 
+    // Tipo de armazenamento: para atomic<T>, armazena-se o subtipo T.
+    const Type storeTy = elemType.IsAtomic() && elemType.SubType && elemType.SubType->IsValid()
+        ? *elemType.SubType : elemType;
+
     if (node.CompoundOp)
     {
         const std::uint32_t currentId = m_Context->NewTempId();
         Exir::Instruction loadInst;
-        loadInst.Op = Exir::OpCode::Load;
-        loadInst.ResultTy = ToExirType(elemType);
+        loadInst.Op = elemType.IsAtomic() ? Exir::OpCode::AtomicLoad : Exir::OpCode::Load;
+        loadInst.ResultTy = ToExirType(storeTy);
         loadInst.DstId = currentId;
         loadInst.Operands[0] = addr;
         m_Context->Emit(std::move(loadInst));
 
         val = ApplyCompound(
-            ExpressionLowering::ExprResult{ Exir::Value::MakeTemp(currentId, ToExirType(elemType)), false },
+            ExpressionLowering::ExprResult{ Exir::Value::MakeTemp(currentId, ToExirType(storeTy)), false },
             val,
             *node.CompoundOp,
-            elemType,
+            storeTy,
             *m_Context
         );
     }
-    else if (coerceValue || NeedsValueConversion(val.Val.Ty, elemType))
+    else if (coerceValue || NeedsValueConversion(val.Val.Ty, storeTy))
     {
-        val = ExpressionLowering::Coerce(val, elemType, *m_Context);
+        val = ExpressionLowering::Coerce(val, storeTy, *m_Context);
     }
 
     Exir::Instruction storeInst;
-    storeInst.Op = Exir::OpCode::Store;
-    storeInst.ResultTy = ToExirType(elemType);
+    storeInst.Op = elemType.IsAtomic() ? Exir::OpCode::AtomicStore : Exir::OpCode::Store;
+    storeInst.ResultTy = ToExirType(storeTy);
     storeInst.Operands[0] = val.Val;
     storeInst.Operands[1] = addr;
     m_Context->Emit(std::move(storeInst));

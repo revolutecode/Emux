@@ -57,7 +57,7 @@ enum class OpCode : std::uint8_t
     Extract, Insert,
 
     // Operacoes Atomicas
-    AtomicLoad, AtomicStore, AtomicCas, Fence,
+    AtomicLoad, AtomicStore, AtomicExchange, AtomicCas, Fence,
 
     // Controle de Fluxo / Terminadores de Bloco Basico
     Br,          // Salto incondicional: br label %target

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Emux
 {
@@ -135,6 +136,36 @@ std::optional<Type> TypeParser::Parse(
     if (text == "void")
     {
         return Type::MakeVoid();
+    }
+
+    // atomic<T>: tipo atomico generico. O '<...>' contem o tipo subjacente.
+    if (text.size() > 8 && text.substr(0, 7) == "atomic<" && text.back() == '>')
+    {
+        std::string_view inner = text.substr(7, text.size() - 8);
+        // Remove espacos ao redor do tipo interno
+        while (!inner.empty() && std::isspace(static_cast<unsigned char>(inner.front())))
+            inner.remove_prefix(1);
+        while (!inner.empty() && std::isspace(static_cast<unsigned char>(inner.back())))
+            inner.remove_suffix(1);
+        auto innerType = Parse(inner, pointerBits);
+        if (!innerType.has_value())
+            return std::nullopt;
+        return Type::MakeAtomic(*innerType);
+    }
+
+    // future<T>: tipo future generico. O '<...>' contem o tipo do resultado.
+    if (text.size() > 8 && text.substr(0, 7) == "future<" && text.back() == '>')
+    {
+        std::string_view inner = text.substr(7, text.size() - 8);
+        // Remove espacos ao redor do tipo interno
+        while (!inner.empty() && std::isspace(static_cast<unsigned char>(inner.front())))
+            inner.remove_prefix(1);
+        while (!inner.empty() && std::isspace(static_cast<unsigned char>(inner.back())))
+            inner.remove_suffix(1);
+        auto innerType = Parse(inner, pointerBits);
+        if (!innerType.has_value())
+            return std::nullopt;
+        return Type::MakeFuture(*innerType, pointerBits);
     }
 
     // bool/usize/isize/uptr/iptr sao usings embutidos: a analise semantica

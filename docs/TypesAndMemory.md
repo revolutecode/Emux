@@ -8,8 +8,8 @@ Este documento detalha o sistema de tipos fundamentais, blocos estáticos de mem
 
 ### Inteiros
 - **Larguras padrão**: `u8`, `u16`, `u32`, `u64`, `usize` (unsigned) e `i8`, `i16`, `i32`, `i64`, `isize` (signed).
-- **Sub-byte e larguras arbitrárias**: O Emux permite definir larguras arbitrárias de inteiros em tempo de compilação de `1` bit até `65536` bits (ex.: `u1`, `u7`, `u24`, `u128`, `i256`).
-- **Ponto Fixo e Floats**: Tipos `q<bits>.<scale>` (ex: `q16.16`) e floats `f16` a `fN` (múltiplos de 8 bits).
+- **Sub-byte e larguras arbitrárias**: O Emux permite definir larguras arbitrárias de inteiros em tempo de compilação de `1` bit até `UINT32_MAX` bits (ex.: `u1`, `u7`, `u24`, `u128`, `i256`).
+- **Ponto Fixo e Floats**: Tipos `q<bits>.<scale>` (bits) e `Q<bytes>.<scale>` (bytes), com `scale > 0` e `scale < total` (ex.: `q32.16` = 32 bits totais, 16 fracionários; `Q4.2` = 4 bytes totais, 2 bytes fracionários), e floats `f16` a `fN` (múltiplos de 8 bits, mínimo 16).
 
 ### Apelidos de Tipos (`using`)
 ```emux
@@ -235,8 +235,11 @@ local v : i32[4] = MakeVec()
   de destino e passa o endereço como último argumento oculto (*sret*), pelo que
   a IR do retorno é `void` e os acessos seguintes usam a região do chamador.
 - Um array declarado como parâmetro/retorno (`T[N]`) é sempre passado pelo
-  ponteiro oculto, independentemente do tamanho. Um buffer `bN`/`BN` continua a
-  decair para `u8*` como antes; só os arrays tipados mantêm o tipo por valor.
+  ponteiro oculto, independentemente do tamanho. Um buffer `bN`/`BN` também não
+  decai para `u8*`: é dono da memória e viaja por cópia (ponteiro oculto
+  *byval*/*sret*), tal como qualquer agregado grande. Escalares maiores que a
+  palavra nativa (inteiros, float e ponto fixo) seguem o mesmo caminho
+  *byval*/*sret*.
 - A ABI nativa (`[[dllimport]]`) não suporta structs nem arrays por valor em
   parâmetros ou retornos; use um ponteiro.
 - O inicializador de uma `local` aceita uma chamada que retorna a struct/array
@@ -324,7 +327,8 @@ structs maiores e arrays usam `memcpy` mediado por um ponteiro *byval* (parâmet
 copiado para uma região própria da frame do callee) ou *sret* (o chamador reserva
 uma região temporária, passa o endereço como último argumento e o callee faz
 `memcpy` para lá antes do `ret void`). Como a ABI gerada muda, o `object_format`
-sobe para 21.
+sobe para 22 (o 21 introduziu o ponteiro oculto para structs grandes/arrays e o
+22 estendeu-o a escalares largos).
 
 ## 4. Ponteiros e Endereçamento Cru
 

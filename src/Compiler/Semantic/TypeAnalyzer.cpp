@@ -88,6 +88,9 @@ std::optional<Type> ResolveObvious(
         case TypeExpressionKind::Name:
             return TypeParser::Parse(expression.Text, pointerBits);
 
+        case TypeExpressionKind::Generic:
+            return TypeParser::Parse(expression.Left->Text + expression.Text, pointerBits);
+
         case TypeExpressionKind::Pointer:
         {
             if (!expression.Left)
@@ -670,6 +673,13 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpression(
                 return std::nullopt;
             }
             return ctx.ResolveName(expr.Text);
+        }
+
+        case TypeExpressionKind::Generic:
+        {
+            if (!expr.Left || expr.Left->Text.empty()) return std::nullopt;
+            std::string fullText = expr.Left->Text + expr.Text;
+            return TypeParser::Parse(fullText, ctx.PointerBits);
         }
 
         case TypeExpressionKind::AnyWidth:
@@ -1475,11 +1485,55 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpressionWithWidths(
             {
                 return std::nullopt;
             }
-            // ResolveType needs a ComptimeResolver::Context for its internal
-            // calls; create a minimal one here.
-            ComptimeResolver::Context rctx = MakeComptimeContext("");
+            // Usa o resolvedor do contexto para preservar o scope atual (um
+            // nome simples como 'Big' dentro de future<Big> tem de ser
+            // procurado no modulo/estrutura onde o tipo foi escrito).
+            if (ctx.ResolveName)
+            {
+                return ctx.ResolveName(expr.Text);
+            }
             return ResolveType(expr.Text, "", std::nullopt);
         }
+
+        case TypeExpressionKind::Generic:
+        {
+            if (!expr.Left || expr.Left->Text.empty()) return std::nullopt;
+            std::string fullText = expr.Left->Text + expr.Text;
+            // Built-in generic types (e.g., atomic<T>) are resolved directly
+            // by TypeParser without recursing back into ResolveType.
+            if (auto builtin = TypeParser::Parse(fullText, ctx.PointerBits))
+                return builtin;
+
+            // O argumento pode ser um tipo nominal/array/agregado que o
+            // TypeParser nao conhece (ex.: future<Big>). Resolve-o pela
+            // arvore de tipos e reconstroi o generico embutido, evitando
+            // cair no ResolveType(fullText) que reentraria neste ramo.
+            std::string base = expr.Left->Text;
+            for (char& c : base)
+            {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if ((base == "future" || base == "atomic") &&
+                expr.Text.size() >= 2 && expr.Text.front() == '<' &&
+                expr.Text.back() == '>')
+            {
+                const TypeExpression innerExpr = TypeExpressionParser::Parse(
+                    std::string_view(expr.Text).substr(1, expr.Text.size() - 2));
+                const auto inner = ResolveTypeExpressionWithWidths(innerExpr, ctx);
+                if (!inner || !inner->IsValid())
+                {
+                    return std::nullopt;
+                }
+                return base == "future"
+                    ? Type::MakeFuture(*inner, ctx.PointerBits)
+                    : Type::MakeAtomic(*inner);
+            }
+
+            // User-defined generics are resolved through the type system.
+            ComptimeResolver::Context rctx = MakeComptimeContext("");
+            return ResolveType(fullText, "", std::nullopt);
+        }
+
         case TypeExpressionKind::Typeof:
         {
             if (expr.Text.empty() || !ctx.EvaluateTypeof)

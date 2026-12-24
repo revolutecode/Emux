@@ -33,6 +33,7 @@ bool ProducesTemp(const Instruction& inst)
 {
     return inst.ResultTy.IsValid() &&
            inst.Op != OpCode::Store &&
+           inst.Op != OpCode::AtomicStore &&
            inst.Op != OpCode::Memcpy &&
            inst.Op != OpCode::Memset &&
            !inst.IsTerminator();
@@ -72,6 +73,7 @@ bool HasSideEffects(const Instruction& inst)
         case OpCode::Memset:
         case OpCode::AtomicLoad:
         case OpCode::AtomicStore:
+        case OpCode::AtomicExchange:
         case OpCode::AtomicCas:
         case OpCode::Fence:
         case OpCode::Call:
@@ -547,7 +549,8 @@ bool ForwardLocalSlots(Function& fn)
             }
             else if (inst.Op == OpCode::Call || inst.Op == OpCode::CallPtr || inst.Op == OpCode::Asm ||
                      inst.Op == OpCode::Memcpy || inst.Op == OpCode::Memset ||
-                     inst.Op == OpCode::AtomicStore || inst.Op == OpCode::AtomicCas || inst.Op == OpCode::Fence)
+                     inst.Op == OpCode::AtomicStore || inst.Op == OpCode::AtomicExchange ||
+                     inst.Op == OpCode::AtomicCas || inst.Op == OpCode::Fence)
             {
                 localValues.clear();
             }

@@ -1,0 +1,105 @@
+// case: future_aggregate (exit 42)
+// Futures com agregados (structs pequenas/grandes e arrays) e escalares
+// largos: resultados e argumentos byval via ponteiro oculto, carrier para
+// structs pequenas, e libertacao do estado no join.
+
+[Main]
+
+struct Big {
+    a : i32,
+    b : i32,
+    c : i32
+}
+
+[[packed]]
+struct Pair {
+    a : u16,
+    b : u16
+}
+
+global MakeBig(a : i32, b : i32) Big {
+    local r : Big
+    r.a = a
+    r.b = b
+    r.c = a + b
+    return r
+}
+
+global AddBig(v : Big) Big {
+    local r : Big
+    r.a = v.a + 1
+    r.b = v.b + 2
+    r.c = v.c + 3
+    return r
+}
+
+global MakePair(a : u16, b : u16) Pair {
+    local p : Pair = { a, b }
+    return p
+}
+
+global SumPair(p : Pair) i32 {
+    return static_cast<i32>(p.a) + static_cast<i32>(p.b)
+}
+
+global MakeArr(base : i32) i32[4] {
+    local r : i32[4]
+    r[0] = base
+    r[1] = base + 1
+    r[2] = base + 2
+    r[3] = base + 3
+    return r
+}
+
+global SumArr(v : i32[4], k : i32) i32 {
+    return v[0] + v[1] + v[2] + v[3] + k
+}
+
+global WideAdd(a : u128, b : u128) u128 {
+    return a + b
+}
+
+global AddSmall(x : i32) i32 {
+    return x + 1
+}
+
+global Start() i32 {
+    local fb : future<Big> = thread MakeBig(10, 20)
+    local b : Big = fb.join()
+    if (b.a != 10 || b.b != 20 || b.c != 30) { return 1 }
+
+    local fb2 : future<Big> = thread AddBig(b)
+    local b2 : Big = fb2.join()
+    if (b2.a != 11 || b2.b != 22 || b2.c != 33) { return 2 }
+    if (b.a != 10) { return 3 }
+
+    local fp : future<Pair> = thread MakePair(7, 9)
+    local p : Pair = fp.join()
+    if (p.a != 7 || p.b != 9) { return 4 }
+    local fp2 : future<i32> = thread SumPair(p)
+    if (fp2.join() != 16) { return 5 }
+
+    local fa : future<i32[4]> = thread MakeArr(100)
+    local arr : i32[4] = fa.join()
+    if (arr[0] != 100 || arr[3] != 103) { return 6 }
+    local fa2 : future<i32> = thread SumArr(arr, 5)
+    if (fa2.join() != 411) { return 7 }
+
+    local w1 : u128 = static_cast<u128>(18446744073709551616)
+    local w2 : u128 = static_cast<u128>(2)
+    local fw : future<u128> = thread WideAdd(w1, w2)
+    local wr : u128 = fw.join()
+    if (wr != static_cast<u128>(18446744073709551618)) { return 8 }
+
+    // Varios ciclos spawn/join para exercitar a libertacao do estado.
+    local i : i32 = 0
+    local acc : i32 = 0
+    while (i < 64) {
+        local lf : future<i32> = thread AddSmall(i)
+        acc = acc + lf.join()
+        i = i + 1
+    }
+    if (acc != 2080) { return 9 }
+
+    return 42
+}

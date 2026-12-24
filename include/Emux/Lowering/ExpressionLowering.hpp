@@ -11,6 +11,8 @@
 namespace Emux
 {
 
+class ConcurrencyNode;
+
 namespace ExpressionLowering
 {
 
@@ -164,6 +166,11 @@ std::uint32_t PointerElementSize(const Exir::Type& pointerType);
 
 // Avalia um no da AST e devolve o Exir::Value correspondente.
 ExprResult GetValue(Node& node, LoweringContext& ctx);
+
+// Baixa 'thread f(args)': aloca o estado do future, guarda os argumentos,
+// gera o thunk da thread e chama __emux_thread_create. Devolve o handle do
+// future como temporario.
+ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx);
 
 // Obtem o endereco de base de uma variavel (Addr sem Load).
 // Para variaveis locais/globais devolve o ponteiro bruto; para buffer

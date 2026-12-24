@@ -86,6 +86,7 @@ public:
         const Config::Project& project,
         std::vector<std::unique_ptr<Exir::Function>>& functions,
         Exir::HelperSet& available,
+        std::vector<Exir::Import>& imports,
         Diagnostics& diagnostics
     );
     // Injeta em cada modulo apenas as rotinas do runtime alcancaveis a partir
@@ -96,6 +97,7 @@ public:
         std::vector<Module>& modules,
         const std::vector<std::unique_ptr<Exir::Function>>& functions,
         const Exir::HelperSet& available,
+        const std::vector<Exir::Import>& runtimeImports,
         const std::vector<Exir::HelperSet>& used
     );
     // Etapa dedicada de otimizacao sobre Exir::Ir (pos-Lowering, pre-Generator).

@@ -343,28 +343,8 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
         }
     }
 
-    // Constrangimento implicito: `T > 32`. O ternario acima tem prioridade,
-    // porque o '?' aparece antes da comparacao na mesma expressao.
-    if (FindTopLevelComparison(text) != npos)
-    {
-        return TypeExpression::MakeConstraint(std::string(text));
-    }
-
-    // typeof(expr)
-    if (text.size() > 8 && text.substr(0, 6) == "typeof" && text.back() == ')')
-    {
-        std::size_t open = 6;
-        while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])))
-        {
-            ++open;
-        }
-        if (open < text.size() && text[open] == '(')
-        {
-            return TypeExpression::MakeTypeof(
-                std::string(Trim(text.substr(open + 1, text.size() - open - 2))));
-        }
-    }
-
+    // Sufixos de ponteiro/array antes do tipo generico para aceitar
+    // atomic<T>*, future<atomic<T>>[N], etc.
     // <expr>*
     if (text.back() == '*')
     {
@@ -386,6 +366,53 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
             }
             return TypeExpression::MakeArray(
                 Parse(text.substr(0, bracket)), std::string(sizeText));
+        }
+    }
+
+    // Tipo generico: Nome<Arg1, Arg2, ...>  (ex: atomic<i32>, future<T>)
+    if (text.size() > 2)
+    {
+        const std::size_t lt = text.find('<');
+        if (lt != npos && text.back() == '>')
+        {
+            int depth = 0;
+            bool topLevel = true;
+            for (std::size_t i = 0; i < text.size(); ++i)
+            {
+                const char c = text[i];
+                if (c == '<') ++depth;
+                else if (c == '>') { --depth; if (depth == 0 && i + 1 < text.size()) { topLevel = false; break; } }
+                else if (c == '(' || c == '[' || c == '{') ++depth;
+                else if (c == ')' || c == ']' || c == '}') --depth;
+            }
+            if (topLevel && depth == 0)
+            {
+                std::string baseName = std::string(Trim(text.substr(0, lt)));
+                std::string argsText = "<" + std::string(Trim(text.substr(lt + 1, text.size() - lt - 2))) + ">";
+                return TypeExpression::MakeGeneric(TypeExpression::MakeName(std::move(baseName)), std::move(argsText));
+            }
+        }
+    }
+
+    // Constrangimento implicito: `T > 32`. O ternario acima tem prioridade,
+    // porque o '?' aparece antes da comparacao na mesma expressao.
+    if (FindTopLevelComparison(text) != npos)
+    {
+        return TypeExpression::MakeConstraint(std::string(text));
+    }
+
+    // typeof(expr)
+    if (text.size() > 8 && text.substr(0, 6) == "typeof" && text.back() == ')')
+    {
+        std::size_t open = 6;
+        while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])))
+        {
+            ++open;
+        }
+        if (open < text.size() && text[open] == '(')
+        {
+            return TypeExpression::MakeTypeof(
+                std::string(Trim(text.substr(open + 1, text.size() - open - 2))));
         }
     }
 

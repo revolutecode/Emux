@@ -1,0 +1,37 @@
+// case: atomic_exchange - .exchange() e uma RMW atomica que devolve o valor antigo
+// (xchg no x64; cmpxchg8b em ciclo para 8 bytes em x86), em varias larguras.
+
+[Main]
+
+global Start() i32 {
+    local a : atomic<i32> = 10
+    local old32 : i32 = a.exchange(42)
+    if (old32 != 10) { return 1 }
+    if (a != 42) { return 2 }
+
+    local b : atomic<u8> = 5
+    local old8 : u8 = b.exchange(200)
+    if (old8 != 5) { return 3 }
+    if (b != 200) { return 4 }
+
+    local c : atomic<u16> = 1000
+    local old16 : u16 = c.exchange(40000)
+    if (old16 != 1000) { return 5 }
+    if (c != 40000) { return 6 }
+
+    local d : atomic<u64> = 0x1122334455667788
+    local old64 : u64 = d.exchange(0x8877665544332211)
+    if (old64 != 0x1122334455667788) { return 7 }
+    if (d != 0x8877665544332211) { return 8 }
+
+    // A troca continua a ser uma unica operacao observavel: duas trocas
+    // sucessivas devolvem os valores na ordem inversa.
+    local x : atomic<u32> = 7
+    local first : u32 = x.exchange(9)
+    local second : u32 = x.exchange(11)
+    if (first != 7) { return 9 }
+    if (second != 9) { return 10 }
+    if (x != 11) { return 11 }
+
+    return 0
+}

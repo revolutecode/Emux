@@ -35,6 +35,23 @@ enum class TokenType
     Trap,
     // diretiva de importacao de header C: cimport Nome from "arquivo.h"
     CImport,
+    // Operacoes de threading e atomicas
+    Atomic,      // palavra reservada para tipos atomicos (atomic<T>)
+    Lock,        // palavra reservada para secoes criticas
+    Unlock,      // palavra reservada para secoes criticas
+    Thread,      // palavra reservada para criacao de threads
+    Future,      // palavra reservada para tipo future<T>
+    Yield,       // palavra reservada para ceder controle
+    Asm,         // palavra reservada para asm inline
+
+    // Tipos primitivos (reconhecidos pelo lexer como keywords de tipo)
+    // uN, iN, bN, fN onde N e o numero de bits
+    UIntType,    // u8, u16, u32, u64
+    IntType,     // i8, i16, i32, i64
+    BufType,     // b8, b16, b32, b64
+    FloatType,   // f16, f32, f64
+    // qN.S: ponto fixo com N bits totais e S bits de escala
+    FixedType,   // q32.16, q64.32
 
     // Identificadores
     Identifier,
@@ -137,6 +154,18 @@ inline bool IsKeyword(TokenType type)
         case TokenType::Trap:
         case TokenType::CImport:
         case TokenType::DoubleColon:
+        case TokenType::Atomic:
+        case TokenType::Lock:
+        case TokenType::Unlock:
+        case TokenType::Thread:
+        case TokenType::Future:
+        case TokenType::Yield:
+        case TokenType::Asm:
+        case TokenType::UIntType:
+        case TokenType::IntType:
+        case TokenType::BufType:
+        case TokenType::FloatType:
+        case TokenType::FixedType:
             return true;
         default:
             return false;
