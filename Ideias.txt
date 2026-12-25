@@ -97,6 +97,19 @@ completa e a suite fica verde (regra 1).
    - Requer tipo Generator<T>, máquina de estados de suspensão/retomada
    - Requer suporte em todos os 4 backends (X64, X86, AsmJitX64, AsmJitX86)
    - Requer runtime para frames de gerador e protocolo de iterator (has_next/next)
+7. Super Cache Incremental (CAS em Packfiles Próprios) [criada: 2026-12-25 | estado: pendente]
+   - Alvo: 2.0.0. Não bloqueia a linha 0.x/1.x.
+   - Motivação: eliminar recompilações quase completas em projetos grandes e evitar perder trabalho acumulado quando ocorre um erro de compilação, reutilizando artefatos imutáveis com granularidade fina — sem dependências externas (SQLite, BSON).
+   - Arquitetura (2 camadas):
+     1. Front-end / Semântica (query-based, estilo red-green): cacheia consultas puras e resultados intermediários (ParseFile, ResolveType, TypecheckItem, LowerBody). Separa hash estrutural (AST/Exir normalizada, sem números de linha/comentários) de debug info/spans, para que deslocar linhas não invalide o cache. Early cutoff: se o corpo de uma função muda mas a assinatura/interface (InterfaceHash) permanece idêntica, dependentes não são re-executados.
+     2. Back-end / Código Nativo: não cachear instruções de máquina isoladas (alocação de registradores, liveness, stack frame e relocations são propriedades não-locais). Cachear unidades relocáveis (blocos/regiões de IR pós-SSA para reconstrução rápida; funções/seções/objetos COFF/ELF para ligação).
+   - Formato de armazenamento em disco (zero dependências): separar índice de conteúdo, evitando milhares de ficheiros pequenos no Windows.
+     * Segmentos/packfiles imutáveis (pack-<id>.emxpack): append-only por build/sessão (evita locks concorrentes). Cabeçalho mínimo: magic, versão/object_format, flags de compressão. Sequência de blobs alinhados (bytes crus, sem BSON): KeyHash, Kind, UncompressedLen, Payload, checksum.
+     * Índice plano (index.emxidx): tabela binária fixa de lookup rápido: KeyHash -> (PackId, Offset, Size, Flags). Tabela de strings auxiliar apenas para diagnóstico/inspeção.
+     * Compressão: começar sem compressão (flags = none); adicionar compressão opcional por blob (ex.: LZ4) apenas se o tamanho em disco se tornar um gargalo real.
+   - Invalidação e contrato de cache: a chave de cache amarra obrigatoriamente: object_format, arquitetura (x86/x86_64), generator, linker, nível de otimização (-O0/-O1/-O2) e flags que alteram a ABI. Funções inlined: o hash do chamador inclui o hash efetivo de cada callee inlinado. Erros: preservar snapshots válidos de unidades que passaram em parse/semântica; não descartar cache de módulos saudáveis por falha noutro módulo. GC: compactação/remoção de packs antigos e blobs órfãos sob demanda (ou quando o object_format subir).
+   - Fases de implementação sugeridas: Fase 1 (Formatos e CAS: spec binária de .emxpack/.emxidx, leitura/escrita atómica por sessão); Fase 2 (Normalização de Hashes: separar structural hash de debug spans na AST e Exir); Fase 3 (DAG de Queries + Early Cutoff: ligar CompilerDriver ao índice para saltar parse/semântica/lowering de unidades inalteradas e preservar progresso em caso de erro); Fase 4 (Otimização e Link: cachear chunks pós-otimização, propagar hash de inlining, medir ganhos reais); Fase 5 (Manutenção: GC de packs, compressão opcional por blob, comando de inspeção emux --cache-stats).
+   - Riscos: efeitos não-locais dentro da função ([[volatile]], [[frame]], inferência implícita i(auto)/b(auto) e stack frame); evitar que custo de hashing/leitura do índice supere tempo de recompilar funções muito pequenas; só avançar para patch incremental de binários finais (COFF/ELF) depois de provar que o gargalo restante está no BuiltinLinker.
    - Alto esforço: novo framework de corrotinas/geradores do zero
 
 === Ordem de implementação ===
