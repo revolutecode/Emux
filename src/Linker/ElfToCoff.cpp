@@ -302,6 +302,12 @@ bool ConvertElfObjectFileToCoff(
                     coffRelocation.Type = CoffRelocationType::Absolute32;
                     break;
 
+                case 8: // R_X86_64_RELATIVE
+                    // R_X86_64_RELATIVE nao tem equivalente COFF em objetos
+                    // relocaveis e nao e necessaria para execucao (o PE loader
+                    // resolve base relocations em tempo de carregamento).
+                    break;
+
                 default:
                     error = "unsupported ELF relocation type " +
                         std::to_string(relocation.Type) + " in section '" + elfSection.Name + "'.";

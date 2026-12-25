@@ -532,6 +532,10 @@ int LinkElf64(const LinkRequest& request)
                     case 11: // R_X86_64_32S
                         if (locOff + 4 <= buf->size()) Write32(*buf, static_cast<std::size_t>(locOff), static_cast<std::uint32_t>(val));
                         break;
+                    case 8: // R_X86_64_RELATIVE
+                        // R_X86_64_RELATIVE nao e tratada no linking builtin
+                        // para PE32+; ignorada.
+                        break;
                     default:
                         WriteLog(request.LogPath, "unsupported ELF relocation type " + std::to_string(rel.Type) + ".\n");
                         return 1;
