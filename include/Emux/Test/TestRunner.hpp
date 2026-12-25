@@ -58,6 +58,21 @@ struct TestResult
     double durationMs = 0.0;
 };
 
+// Resultado da fase de compilacao de um teste. Contem o item, arquitetura,
+// nivel de otimizacao, tipo de expectativa, caminho do artefacto gerado e
+// indicador de sucesso/falha da compilacao, com mensagem de erro e duracao.
+struct CompiledTest
+{
+    TestItem item;
+    Emux::Architecture arch;
+    unsigned opt;
+    ExpectationKind kind;
+    std::filesystem::path artifactPath;
+    bool compileOk = false;
+    std::string compileError;
+    double compileDurationMs = 0.0;
+};
+
 class TestRunner
 {
 public:
@@ -92,6 +107,19 @@ private:
     TestResult RunDiagnosticTest(const TestItem& item);
     TestResult RunBuildTest(const TestItem& item, Emux::Architecture arch, unsigned opt);
     TestResult RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt);
+
+    // Fase 1 (paralela): compilacao de testes que geram binario.
+    CompiledTest CompileTest(const TestItem& item);
+    int RunPhase1ParallelCompile(const std::vector<TestItem>& tests,
+                                 std::vector<TestResult>& diagResults,
+                                 std::vector<CompiledTest>& compiled,
+                                 std::vector<TestResult>& buildResults);
+
+    // Fase 2 (sequencial): execucao de artefactos ja compilados.
+    TestResult ExecuteTest(const TestItem& item, Emux::Architecture arch, unsigned opt,
+                           const std::filesystem::path& artifactPath);
+    int RunPhase2SequentialExecute(const std::vector<CompiledTest>& compiled,
+                                   std::vector<TestResult>& execResults);
 };
 
 }

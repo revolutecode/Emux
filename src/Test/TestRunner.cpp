@@ -906,30 +906,38 @@ TestResult TestRunner::RunBuildTest(const TestItem& item, Emux::Architecture arc
     return result;
 }
 
-TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt)
+// Extrai apenas a parte de compilacao de RunBuildTest/RunExecutionTest.
+// Devolve um CompiledTest com compileOk, artifactPath, compileError e
+// compileDurationMs. Nao limpa o artefacto: ele e' necessário para a fase 2
+// (execucao) nos testes de ExitCode/Trap.
+CompiledTest TestRunner::CompileTest(const TestItem& item)
 {
-    TestResult result;
-    result.name = item.name;
+    CompiledTest compiled;
+    compiled.item = item;
+    compiled.arch = item.directive.archs.empty()
+        ? Emux::Architecture::X86_64
+        : item.directive.archs.front();
+    compiled.opt = item.directive.optLevels.empty() ? 0u : item.directive.optLevels.front();
+    compiled.kind = item.directive.kind;
 
     auto start = std::chrono::high_resolution_clock::now();
 
-#ifdef _WIN32
     fs::path outDir = "tests/out";
     fs::create_directories(outDir);
 
     static std::atomic<uint64_t> s_Counter{0};
     uint64_t id = ++s_Counter;
-    fs::path exePath = outDir / ("_t_" + std::to_string(id) + "_" + item.name +
+
+    fs::path outPath = outDir / ("_t_" + std::to_string(id) + "_" + item.name +
         (m_Options.target == Emux::TargetFormat::Elf ? ".out" : ".exe"));
 
-    // Compilação direta in-process via CompilerDriver
     CompilerDriverOptions driverOpts;
-    driverOpts.arch = arch;
-    driverOpts.optLevel = opt;
+    driverOpts.arch = compiled.arch;
+    driverOpts.optLevel = compiled.opt;
     driverOpts.linker = m_Options.linker;
     driverOpts.generator = m_Options.generator;
     driverOpts.target = m_Options.target;
-    driverOpts.output = exePath;
+    driverOpts.output = outPath;
     driverOpts.executablePath = m_Options.emuxPath;
     driverOpts.runtimeCacheDir = outDir / ".runtime";
     driverOpts.forceRebuild = true;
@@ -944,42 +952,65 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
         auto loaded = Config::Load(item.path);
         if (!loaded)
         {
-            result.passed = false;
-            result.message = "Could not load project config: " + item.path.string();
+            compiled.compileOk = false;
+            compiled.compileError = "Could not load project config: " + item.path.string();
             auto end = std::chrono::high_resolution_clock::now();
-            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
-            return result;
+            compiled.compileDurationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return compiled;
         }
         Config::Project project = *loaded;
-        project.arch = arch;
-        project.opt = opt;
+        project.arch = compiled.arch;
+        project.opt = compiled.opt;
         project.linker = m_Options.linker;
         project.generator = m_Options.generator;
         project.target = m_Options.target;
-        project.output = exePath;
+        project.output = outPath;
 
         std::unordered_set<std::string> visited;
         visited.insert(fs::absolute(item.path).lexically_normal().string());
         std::string depError;
         if (!CompilerDriver::ResolveProjectDependencies(project, visited, depError))
         {
-            result.passed = false;
-            result.message = "Project dependency error: " + depError;
+            compiled.compileOk = false;
+            compiled.compileError = "Project dependency error: " + depError;
             auto end = std::chrono::high_resolution_clock::now();
-            result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
-            return result;
+            compiled.compileDurationMs = std::chrono::duration<double, std::milli>(end - start).count();
+            return compiled;
         }
 
         compileSuccess = driver.CompileProject(project, compileDiags);
+
+        // Para testes de Build, o artefacto real pode ter extensao .a ou .exe
+        // diferente do outPath bruto (projetos staticos/PE).
+        if (compiled.kind == ExpectationKind::Build)
+        {
+            fs::path artifact = outPath;
+            artifact.replace_extension();
+            if (project.type == "static")
+            {
+                artifact += ".a";
+            }
+            else if (project.target != TargetFormat::Elf)
+            {
+                artifact += ".exe";
+            }
+            compiled.artifactPath = artifact;
+        }
+        else
+        {
+            compiled.artifactPath = outPath;
+        }
     }
     else
     {
-        compileSuccess = driver.CompileFile(item.path, exePath, compileDiags);
+        compileSuccess = driver.CompileFile(item.path, outPath, compileDiags);
+        compiled.artifactPath = outPath;
     }
 
-    if (!compileSuccess || compileDiags.HasErrors())
+    compiled.compileOk = compileSuccess && !compileDiags.HasErrors();
+
+    if (!compiled.compileOk)
     {
-        result.passed = false;
         std::string err;
         for (const auto& diag : compileDiags.All())
         {
@@ -990,13 +1021,49 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
             }
         }
         if (err.empty()) err = "Compilation failed";
-        result.message = "Compilation failed: " + err;
-        auto end = std::chrono::high_resolution_clock::now();
-        result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
-        return result;
+        compiled.compileError = err;
     }
 
-    // Executa o binario gerado
+    auto end = std::chrono::high_resolution_clock::now();
+    compiled.compileDurationMs = std::chrono::duration<double, std::milli>(end - start).count();
+    return compiled;
+}
+
+TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture arch, unsigned opt)
+{
+    // Compatibilidade: compila e executa em um unico passo, reusando
+    // CompileTest + ExecuteTest. Mede o tempo total (compilacao + execucao).
+    CompiledTest compiled = CompileTest(item);
+    if (!compiled.compileOk)
+    {
+        TestResult result;
+        result.name = item.name;
+        result.passed = false;
+        result.message = "Compilation failed: " + compiled.compileError;
+        result.durationMs = compiled.compileDurationMs;
+        return result;
+    }
+    TestResult res = ExecuteTest(item, arch, opt, compiled.artifactPath);
+    res.durationMs += compiled.compileDurationMs;
+    return res;
+}
+
+// Extrai apenas a parte de execucao de RunExecutionTest.
+// Recebe um artefacto ja compilado (artifactPath) e o executa com timeout
+// adequado (60s para trap, 10s para exit code). Limpa ficheiros temporarios
+// apos a execucao.
+TestResult TestRunner::ExecuteTest(const TestItem& item, Emux::Architecture arch, unsigned opt,
+                                   const std::filesystem::path& artifactPath)
+{
+    (void)arch;
+    (void)opt;
+
+    TestResult result;
+    result.name = item.name;
+
+    auto start = std::chrono::high_resolution_clock::now();
+
+#ifdef _WIN32
     std::string execCmd;
     if (m_Options.useWsl)
     {
@@ -1008,7 +1075,7 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
             else
                 execCmd += "-d " + m_Options.wslDistro + " ";
         }
-        const std::string linuxPath = "./" + exePath.generic_string();
+        const std::string linuxPath = "./" + artifactPath.generic_string();
         if (linuxPath.find(' ') != std::string::npos)
             execCmd += "-- \"" + linuxPath + "\"";
         else
@@ -1016,12 +1083,11 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     }
     else
     {
-        execCmd = "\"" + exePath.string() + "\"";
+        execCmd = "\"" + artifactPath.string() + "\"";
     }
 
-    // Testes de trap (divisao por zero, overflow, etc.) podem demorar mais
-    // para executar sob carga de paralelismo, pois a compilacao de varios
-    // modulos simultaneamente consome recursos do sistema.
+    // Testes de trap podem demorar mais para executar (execucao isolada na
+    // fase 2, sem competencia de compilacao paralela).
     DWORD execTimeoutMs = (item.directive.kind == ExpectationKind::Trap)
         ? 60000u
         : 10000u;
@@ -1031,9 +1097,9 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     // Remove executavel temporario e artefactos do driver (o cache .emux e o
     // .exir usam o caminho sem extensao, nao o nome do .exe).
     std::error_code ec;
-    fs::path artifactBase = exePath;
+    fs::path artifactBase = artifactPath;
     artifactBase.replace_extension();
-    fs::remove(exePath, ec);
+    fs::remove(artifactPath, ec);
     fs::remove(artifactBase.string() + ".exir", ec);
     fs::remove_all(artifactBase.string() + ".emux", ec);
 
@@ -1111,6 +1177,127 @@ TestResult TestRunner::RunExecutionTest(const TestItem& item, Emux::Architecture
     return result;
 }
 
+// Fase 1 (paralela): compila testes que geram binario (Build, ExitCode, Trap)
+// e analisa testes de Diagnostico, usando `jobs` threads. Guarda CompiledTest
+// para a fase 2 nos testes de ExitCode/Trap que compilarem com sucesso.
+int TestRunner::RunPhase1ParallelCompile(const std::vector<TestItem>& tests,
+                                         std::vector<TestResult>& diagResults,
+                                         std::vector<CompiledTest>& compiled,
+                                         std::vector<TestResult>& buildResults)
+{
+    unsigned jobs = m_Options.jobs > 0 ? m_Options.jobs : std::thread::hardware_concurrency();
+    if (jobs == 0) jobs = 4;
+
+    std::atomic<size_t> nextIndex{0};
+    std::mutex resultMutex;
+
+    auto worker = [&]()
+    {
+        while (true)
+        {
+            size_t idx = nextIndex.fetch_add(1);
+            if (idx >= tests.size())
+                break;
+
+            const auto& testItem = tests[idx];
+
+            if (testItem.directive.kind == ExpectationKind::Diagnostic)
+            {
+                // Testes de diagnostico de projeto (.json) sao validados pelo
+                // pipeline de build; testes .emx sao analisados in-process.
+                TestResult res;
+                if (testItem.path.extension() == ".json")
+                {
+                    const Emux::Architecture arch = testItem.directive.archs.empty()
+                        ? Emux::Architecture::X86_64 : testItem.directive.archs.front();
+                    const unsigned opt = testItem.directive.optLevels.empty() ? 0u : testItem.directive.optLevels.front();
+                    res = RunBuildTest(testItem, arch, opt);
+                }
+                else
+                {
+                    res = RunDiagnosticTest(testItem);
+                }
+                std::lock_guard<std::mutex> lock(resultMutex);
+                diagResults.push_back(res);
+            }
+            else if (testItem.directive.kind == ExpectationKind::Build)
+            {
+                CompiledTest ct = CompileTest(testItem);
+                TestResult res;
+                res.name = testItem.name;
+                res.durationMs = ct.compileDurationMs;
+                if (ct.compileOk)
+                {
+                    std::error_code ec;
+                    if (fs::exists(ct.artifactPath, ec))
+                    {
+                        res.passed = true;
+                        res.message = "Built " + ct.artifactPath.filename().string();
+                    }
+                    else
+                    {
+                        res.passed = false;
+                        res.message = "Build succeeded but artifact '" +
+                                      ct.artifactPath.filename().string() + "' was not produced";
+                    }
+                }
+                else
+                {
+                    res.passed = false;
+                    res.message = "Build failed: " + ct.compileError;
+                }
+                std::lock_guard<std::mutex> lock(resultMutex);
+                buildResults.push_back(res);
+            }
+            else // ExpectationKind::ExitCode ou ExpectationKind::Trap
+            {
+                CompiledTest ct = CompileTest(testItem);
+                if (ct.compileOk)
+                {
+                    std::lock_guard<std::mutex> lock(resultMutex);
+                    compiled.push_back(ct);
+                }
+                else
+                {
+                    TestResult res;
+                    res.name = testItem.name;
+                    res.passed = false;
+                    res.message = "Compilation failed: " + ct.compileError;
+                    res.durationMs = ct.compileDurationMs;
+                    std::lock_guard<std::mutex> lock(resultMutex);
+                    buildResults.push_back(res); // falha de compilacao na fase 1
+                }
+            }
+        }
+    };
+
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < jobs; ++i)
+    {
+        threads.emplace_back(worker);
+    }
+    for (auto& t : threads)
+    {
+        if (t.joinable())
+            t.join();
+    }
+
+    return 0;
+}
+
+// Fase 2 (sequencial): executa cada CompiledTest um por um (1 thread efetiva),
+// evitando que testes de trap excedam o timeout sob carga de paralelismo.
+int TestRunner::RunPhase2SequentialExecute(const std::vector<CompiledTest>& compiled,
+                                           std::vector<TestResult>& execResults)
+{
+    for (const auto& ct : compiled)
+    {
+        TestResult res = ExecuteTest(ct.item, ct.arch, ct.opt, ct.artifactPath);
+        execResults.push_back(res);
+    }
+    return 0;
+}
+
 TestResult TestRunner::RunSingleTest(const TestItem& item)
 {
     if (item.directive.kind == ExpectationKind::Diagnostic)
@@ -1172,55 +1359,49 @@ int TestRunner::Run()
         }
     }
 
-    unsigned jobs = m_Options.jobs > 0 ? m_Options.jobs : std::thread::hardware_concurrency();
-    if (jobs == 0) jobs = 4;
+    auto startTime = std::chrono::high_resolution_clock::now();
 
-    std::atomic<size_t> nextIndex{0};
+    // Fase 1 (paralela, `jobs` workers): compilacao de testes que geram
+    // binario (Build, ExitCode, Trap) e analise de testes de Diagnostico.
+    std::vector<TestResult> diagResults;
+    std::vector<TestResult> buildResults;
+    std::vector<CompiledTest> compiled;
+
+    RunPhase1ParallelCompile(tests, diagResults, compiled, buildResults);
+
+    // Fase 2 (sequencial, 1 thread): execucao dos artefactos compilados um
+    // por um, com timeout adequado (60s trap / 10s exit code).
+    std::vector<TestResult> execResults;
+    RunPhase2SequentialExecute(compiled, execResults);
+
+    // Agrega todos os resultados (diagnostico, build, execucao).
+    std::vector<TestResult> allResults;
+    allResults.reserve(diagResults.size() + buildResults.size() + execResults.size());
+    allResults.insert(allResults.end(), diagResults.begin(), diagResults.end());
+    allResults.insert(allResults.end(), buildResults.begin(), buildResults.end());
+    allResults.insert(allResults.end(), execResults.begin(), execResults.end());
+
     std::atomic<size_t> passedCount{0};
     std::atomic<size_t> failedCount{0};
     std::mutex printMutex;
 
-    auto startTime = std::chrono::high_resolution_clock::now();
-
-    auto worker = [&]()
+    for (const auto& res : allResults)
     {
-        while (true)
+        std::lock_guard<std::mutex> lock(printMutex);
+        if (res.passed)
         {
-            size_t idx = nextIndex.fetch_add(1);
-            if (idx >= tests.size())
-                break;
-
-            const auto& testItem = tests[idx];
-            TestResult res = RunSingleTest(testItem);
-
-            std::lock_guard<std::mutex> lock(printMutex);
-            if (res.passed)
-            {
-                ++passedCount;
-                std::cout << "  [PASS] " << res.name
-                          << " (" << res.message << ") ["
-                          << static_cast<int>(res.durationMs) << "ms]\n" << std::flush;
-            }
-            else
-            {
-                ++failedCount;
-                std::cout << "  [FAIL] " << res.name
-                          << ": " << res.message << " ["
-                          << static_cast<int>(res.durationMs) << "ms]\n" << std::flush;
-            }
+            ++passedCount;
+            std::cout << "  [PASS] " << res.name
+                      << " (" << res.message << ") ["
+                      << static_cast<int>(res.durationMs) << "ms]\n" << std::flush;
         }
-    };
-
-    std::vector<std::thread> threads;
-    for (unsigned i = 0; i < jobs; ++i)
-    {
-        threads.emplace_back(worker);
-    }
-
-    for (auto& t : threads)
-    {
-        if (t.joinable())
-            t.join();
+        else
+        {
+            ++failedCount;
+            std::cout << "  [FAIL] " << res.name
+                      << ": " << res.message << " ["
+                      << static_cast<int>(res.durationMs) << "ms]\n" << std::flush;
+        }
     }
 
     auto endTime = std::chrono::high_resolution_clock::now();
@@ -1230,7 +1411,7 @@ int TestRunner::Run()
     std::cout << "Summary: " << passedCount.load() << " passed, "
               << failedCount.load() << " failed of "
               << tests.size() << " tests.\n";
-    std::cout << "Completed in " << totalSeconds << "s using " << jobs << " parallel workers.\n";
+    std::cout << "Completed in " << totalSeconds << "s.\n";
     std::cout << "==================================================\n";
 
     Logger::SetQuiet(previousQuiet);
