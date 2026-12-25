@@ -25,7 +25,7 @@ em comptime sempre que possível e nenhum runtime oculto nem verificação de
 limites em execução. Uma ideia é removida daqui assim que a implementação fica
 completa e a suite fica verde (regra 1).
 
-5. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: pendente, adiada]
+1. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: pendente, adiada]
    - Erros e avisos podem ser ligados/desligados por atributo, por exemplo
      exigir que uma função não declare locais ou que use sempre ';'.
    - [[control]] marca uma função que manipula registadores como variáveis,
@@ -34,16 +34,8 @@ completa e a suite fica verde (regra 1).
    - Adiada em 2026-12-03: as alterações parciais de [[semicolons]],
      [[nowarn]] e [[werror]] foram abandonadas. A ideia continua por
      implementar na íntegra, incluindo [[control]].
-7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: concluída (parcial)]
-   - Multithreading, mutex e operações atómicas como operações da linguagem.
-   - Multithreading, mutex, atomic exchange e future<T> implementados (commit 25bb51c).
-   - O yield ainda precisa de trabalho adicional (não está completamente concluído).
-   - As restantes lacunas da ideia original (escrita larga via static_cast,
-     sizeof, comparações mistas, locais com âmbito de bloco, arrays como tipo
-     de elemento de bloco, prólogo frameless e templates de função) foram
-     implementadas e documentadas em docs/Decisions.md e docs/SyntaxAndFlow.md.
 
-11. libtcc para compilação de C embutida (stb_image, etc.) [criada: 2026-12-14 | estado: pendente]
+2. libtcc para compilação de C embutida (stb_image, etc.) [criada: 2026-12-14 | estado: pendente]
    - O `libtcc` (já linkado no emux via `emux::tinycc`) permanece disponível.
    - Objetivo: permitir que o emux compile/interpretar C em tempo de compilação
      para usar bibliotecas C header-only (ex.: `stb_image.h`, `stb_vorbis.h`,
@@ -55,76 +47,75 @@ completa e a suite fica verde (regra 1).
        `cimport stbi from "stb_image.h" rmpx "stbi_"`
        → símbolos expostos como `stbi::load` etc.
      Operadores de símbolo (não módulo): `rmpx`, `rmsx`, `regex`,
-     `addpx`, `addsx`. Sem operador: `stbi_load` fica como `stbi::stbi_load`.
+     `addpx`, `addsx`. Sem operador: `stbi_load fica como `stbi::stbi_load`.
    - `from … to … op` com duração de escopo (bloco → módulo → ficheiro):
        `from stbi_load to load`
        `from MeuModulo::x addsx oi_` → `MeuModulo::oi_x`
      Renomeia referência no escopo; nome interno é traduzido ao original.
    - Structs: apenas `replace` (substitui `:`). Sem herança real/vtable.
-     Métodos Go-style: `func (s: Struct) nome(args) ret { … }`,
-     receiver valor ou ponteiro.
+     Métodos Go-style: `func (s: Struct) nome(args) ret { … }`, receiver valor ou ponteiro.
    - Tabela de símbolos unificada (getter em SemanticContext/ModuleContext):
        nome_atual, nome_interno, SourceLocation, tipo, dados opcional.
      Conflito = erro. Mangled: `modulo_tipo_hash` ou `_e` + contagem.
    - Arquivos `.c` em `sources` (compilar com libtcc) e/ou `cimport`
      (interpretar/gerar interface). Mesmo `.c` pode estar em ambos.
    - Suporte a C Blocks (`c "…"` / `c { … }`) será removido.
-   - Exir V3.2: opcode `callptr`, `addr` retorna ponteiros de fun��es.
-     Ponteiros de fun��o com sintaxe `^(args) tipo` est�o implementados:
-     `&fun��o` devolve o endere�o da fun��o; `f(args)` chama indiretamente.
-     Arrays de function pointers `(^(args) tipo)[N]` ainda n�o implementados.
+   - Exir V3.2: opcode `callptr`, `addr` retorna ponteiros de funções.
+     Ponteiros de funções com sintaxe `^(args) tipo` estão implementados: `&função` devolve o endereço da função; `f(args)` chama indiretamente.
+     Arrays de function pointers `(^(args) tipo)[N]` ainda não implementados.
    - Requer: parser C real, tabela de símbolos unificada, interpretador de
      headers C, integração com TccLinker (reuso de TCCState).
    - O `TccRuntimeDir` (libs/tcc/include, libs/tcc/lib) já é distribuído com
      o emux; o trabalho é a ponte Emux ↔ libtcc.
-12. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
+
+3. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
    - Reescrever todo o frontend do Emux compiler em Emux.
    - Manter generator, linker ou qualquer coisa dependente de libs C++/C em C/C++.
    - Devido a complexidade da ideia, isso exige resolução de algumas ideias acima.
    - Essa reescrita complicará pois exigirá escrever estruturas que no C++ são
-     libs prontas (como vector).
-     - Talvez usar libs C.
+     libs prontas (como vector). Talvez usar libs C.
    - Enquanto facilitará BigInt e os tipos nativos/resolvíveis em comptime
      (poderão ser mais abrangentes).
 
-15. Representação explícita e projetos como módulos [criada: 2026-12-07 | estado: pendente]
-    - Representação explícita completa de módulo: símbolos públicos/privados,
-      externos necessários e interface hash por módulo.
-    - Projetos como módulos separados: hoje as dependências são fundidas em
-      sources; a separação por projeto entra com o grafo de projetos.
+4. Representação explícita e projetos como módulos [criada: 2026-12-07 | estado: pendente]
+   - Representação explícita completa de módulo: símbolos públicos/privados,
+     externos necessários e interface hash por módulo.
+   - Projetos como módulos separados: hoje as dependências são fundidas em
+     sources; a separação por projeto entra com o grafo de projetos.
 
-16. JobSystem para paralelismo de fases de compilacao [criada: 2026-12-14 | estado: pendente]
-    - O Parallel::For atual executa um corpo sobre indices usando ate N threads,
-      mas bloqueia ate todos terminarem (join no fim). Isso impede que modulos
-      independentes avancem para a proxima fase assim que terminam a sua;
-      todos esperam o modulo mais lento.
-    - Objetivo: substituir/ complementar o Parallel::For por um JobSystem com
-      fila de trabalhos e dependencias entre fases (frontend -> semantica ->
-      lowering -> otimizacao -> codegen -> link).
-    - Cada modulo e um trabalho; quando um modulo termina a fase N, fica
-      elegivel para a fase N+1 imediatamente, sem esperar os outros modulos
-      terminarem a fase N.
-    - Requer: grafo de dependencias entre fases, fila de trabalhos thread-safe,
-      contador de referencias para dependencias, e sinalizacao de conclusao.
-    - Isso melhora o tempo total de compilacao em projetos com muitos modulos
-      de tamanhos heterogeneos.
+5. JobSystem para paralelismo de fases de compilação [criada: 2026-12-14 | estado: pendente]
+   - O Parallel::For atual executa um corpo sobre indices usando até N threads, bloqueia até todos terminarem (join no fim). Isso impede que modulos independentes avancem para a proxima fase assim que terminam a sua; todos esperam o modulo mais lento.
+   - Objetivo: substituir/ complementar o Parallel::For por um JobSystem com fila de trabalhos e dependencias entre fases (frontend -> semântica -> lowering -> otimizacao -> codegen -> link).
+   - Cada módulo é um trabalho; quando um modulo termina a fase N, fica elegivel para a fase N+1 imediatamente, sem esperar os outros modulos terminarem a fase N.
+   - Requer: grafo de dependências entre fases, fila de trabalhos thread-safe, contador de referências para dependências, e sinalização de conclusão.
+   - Isso melhora o tempo total de compilação em projetos com muitos modulos de tamanhos heterogeneos.
 
-19. Refatoração do TestRunner: separar compilação paralela de execução sequencial [criada: 2026-12-16 | estado: pendente]
-    Problema: com --jobs N (padrão = hardware threads), vários testes são
-    compilados e executados simultaneamente. Testes de trap (divisão por zero,
-    overflow) executam UD2 e sob carga de paralelismo podem demorar mais que o
-    timeout de 10s de execução, causando "Execution timed out" falso.
-    Solução: dividir o TestRunner em duas fases:
-    Fase 1 (paralela): compilar todos os testes simultaneamente, gerando
-    os binários em disco.
-    Fase 2 (sequencial): executar cada binário um por um, verificando exit
-    code / trap / mensagens de erro.
-    Vantagem: mantém paralelismo na compilação (fase mais custosa) mas evita
-    sobrecarga na execução, eliminando timeouts em testes de trap.
-    Trade-off: execução sequencial soma os tempos de todos os testes (a
-    maioria é rápida, <1s); mantém todos os binários em disco simultaneamente
-    (pouco, poucos MB cada).
-    Estado: contornado temporariamente com timeout de 60s para testes Trap.
+6. Refatoração do TestRunner: separar compilação paralela de execução sequencial [criada: 2026-12-16 | estado: pendente]
+   Problema: com --jobs N (padrão = hardware threads), vários testes são compilados e executados simultaneamente. Testes de trap (divisão por zero, overflow) executam UD2 e sob carga de paralelismo podem demorar mais que o timeout de 10s de execução, causando "Execution timed out" falso.
+   Solução: dividir o TestRunner em duas fases:
+   Fase 1 (paralela): compilar todos os testes simultaneamente, gerando os binários em disco.
+   Fase 2 (sequencial): executar cada binário um por um, verificando exit code / trap / mensagens de erro.
+   Vantagem: mantém paralelismo na compilação (fase mais custosa) mas evita sobrecarga na execução, eliminando timeouts em testes de trap.
+   Trade-off: execução sequencial soma os tempos de todos os testes (a maioria é rápida, <1s); mantém todos os binários em disco simultaneamente (pouco, poucos MB cada).
+   Estado: contornado temporariamente com timeout de 60s para testes Trap.
+
+7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: concluída]
+   - Multithreading, mutex e operações atómicas como operações da linguagem.
+   - Multithreading, mutex, atomic exchange e future<T> implementados (commit 25bb51c).
+   - As restantes lacunas da ideia original (escrita larga via static_cast,
+     sizeof, comparações mistas, locais com âmbito de bloco, arrays como tipo
+     de elemento de bloco, prólogo frameless e templates de função) foram
+     implementadas e documentadas em docs/Decisions.md e docs/SyntaxAndFlow.md.
+
+8. Yield return, yield break e assíncronismo (geradores/iterators) [criada: 2026-12-25 | estado: pendente]
+   - O yield atual é apenas cooperative yield (SwitchToThread), sem valor de retorno
+   - Adicionar yield return <expr> para produzir valores em funções geradoras
+   - Adicionar yield break para término precoce de gerador
+   - Requer tipo Generator<T>, máquina de estados de suspensão/retomada
+   - Requer suporte em todos os 4 backends (X64, X86, AsmJitX64, AsmJitX86)
+   - Requer runtime para frames de gerador e protocolo de iterator (has_next/next)
+   - Alto esforço: novo framework de corrotinas/geradores do zero
+
 === Ordem de implementação ===
 
 === Ideias deprecadas ===
@@ -138,6 +129,3 @@ completa e a suite fica verde (regra 1).
 - "[[packed]] exige múltiplo de 8 bits". DEPRECADA: substituída pela proposta
   de structs da 0.8.0, em que [[packed]] remove todo o padding (u24 + u8 ocupa
   4 bytes).
-
-
-
