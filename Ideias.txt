@@ -34,8 +34,10 @@ completa e a suite fica verde (regra 1).
    - Adiada em 2026-12-03: as alterações parciais de [[semicolons]],
      [[nowarn]] e [[werror]] foram abandonadas. A ideia continua por
      implementar na íntegra, incluindo [[control]].
-7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: pendente]
+7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: concluída (parcial)]
    - Multithreading, mutex e operações atómicas como operações da linguagem.
+   - Multithreading, mutex, atomic exchange e future<T> implementados (commit 25bb51c).
+   - O yield ainda precisa de trabalho adicional (não está completamente concluído).
    - As restantes lacunas da ideia original (escrita larga via static_cast,
      sizeof, comparações mistas, locais com âmbito de bloco, arrays como tipo
      de elemento de bloco, prólogo frameless e templates de função) foram
