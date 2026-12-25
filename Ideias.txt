@@ -90,16 +90,7 @@ completa e a suite fica verde (regra 1).
    - Requer: grafo de dependências entre fases, fila de trabalhos thread-safe, contador de referências para dependências, e sinalização de conclusão.
    - Isso melhora o tempo total de compilação em projetos com muitos modulos de tamanhos heterogeneos.
 
-6. Refatoração do TestRunner: separar compilação paralela de execução sequencial [criada: 2026-12-16 | estado: pendente]
-   Problema: com --jobs N (padrão = hardware threads), vários testes são compilados e executados simultaneamente. Testes de trap (divisão por zero, overflow) executam UD2 e sob carga de paralelismo podem demorar mais que o timeout de 10s de execução, causando "Execution timed out" falso.
-   Solução: dividir o TestRunner em duas fases:
-   Fase 1 (paralela): compilar todos os testes simultaneamente, gerando os binários em disco.
-   Fase 2 (sequencial): executar cada binário um por um, verificando exit code / trap / mensagens de erro.
-   Vantagem: mantém paralelismo na compilação (fase mais custosa) mas evita sobrecarga na execução, eliminando timeouts em testes de trap.
-   Trade-off: execução sequencial soma os tempos de todos os testes (a maioria é rápida, <1s); mantém todos os binários em disco simultaneamente (pouco, poucos MB cada).
-   Estado: contornado temporariamente com timeout de 60s para testes Trap.
-
-7. Yield return, yield break e assíncronismo (geradores/iterators) [criada: 2026-12-25 | estado: pendente]
+6. Yield return, yield break e assíncronismo (geradores/iterators) [criada: 2026-12-25 | estado: pendente]
    - O yield atual é apenas cooperative yield (SwitchToThread), sem valor de retorno
    - Adicionar yield return <expr> para produzir valores em funções geradoras
    - Adicionar yield break para término precoce de gerador
