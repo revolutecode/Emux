@@ -99,15 +99,7 @@ completa e a suite fica verde (regra 1).
    Trade-off: execução sequencial soma os tempos de todos os testes (a maioria é rápida, <1s); mantém todos os binários em disco simultaneamente (pouco, poucos MB cada).
    Estado: contornado temporariamente com timeout de 60s para testes Trap.
 
-7. Multithreading, mutex e operações atómicas [criada: 2026-11-15 | estado: concluída]
-   - Multithreading, mutex e operações atómicas como operações da linguagem.
-   - Multithreading, mutex, atomic exchange e future<T> implementados (commit 25bb51c).
-   - As restantes lacunas da ideia original (escrita larga via static_cast,
-     sizeof, comparações mistas, locais com âmbito de bloco, arrays como tipo
-     de elemento de bloco, prólogo frameless e templates de função) foram
-     implementadas e documentadas em docs/Decisions.md e docs/SyntaxAndFlow.md.
-
-8. Yield return, yield break e assíncronismo (geradores/iterators) [criada: 2026-12-25 | estado: pendente]
+7. Yield return, yield break e assíncronismo (geradores/iterators) [criada: 2026-12-25 | estado: pendente]
    - O yield atual é apenas cooperative yield (SwitchToThread), sem valor de retorno
    - Adicionar yield return <expr> para produzir valores em funções geradoras
    - Adicionar yield break para término precoce de gerador
