@@ -1438,6 +1438,16 @@ bool CompilerDriver::ProcessCImports(
                 }
             }
 
+            // Mapa local de enums C (em C, enums tem largura de i32 por padrao).
+            std::unordered_set<std::string> cEnumNames;
+            for (const auto& en : interpretation->Enums)
+            {
+                if (!en.Name.empty())
+                {
+                    cEnumNames.insert(en.Name);
+                }
+            }
+
             // Mapa local de nome C (ex.: "Rect4") -> chave canonica Emux da struct.
             std::unordered_map<std::string, std::string> cStructKeys;
             for (const auto& str : interpretation->Structs)
@@ -1482,6 +1492,16 @@ bool CompilerDriver::ProcessCImports(
                         }
                         return base;
                     }
+                }
+
+                if (cEnumNames.contains(cur))
+                {
+                    Type base = Type::MakeSigned(32);
+                    for (int p = 0; p < ptrDepth; ++p)
+                    {
+                        base = Type::MakePointer(base, 64);
+                    }
+                    return base;
                 }
 
                 if (auto mapped = translator->MapTypeToEmux(cur))

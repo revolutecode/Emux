@@ -724,7 +724,7 @@ Token Lexer::ScanIdentifierOrKeyword()
     TokenType type = TokenType::Identifier;
 
     // Tipos primitivos (u8, i32, f64, q32.16, ...) continuam a ser
-    // identificadores: o TypeParser e que os interpreta a partir do texto.
+    // identificadores: o TypeExpressionParser e que os interpreta a partir do texto.
     // Isto evita colisoes com identificadores comuns como 'i2' ou 'b1'.
     for (const Keyword& keyword : kKeywords)
     {

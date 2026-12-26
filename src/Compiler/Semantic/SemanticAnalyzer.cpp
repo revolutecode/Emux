@@ -15,7 +15,6 @@
 #include <Emux/Compiler/AST/UnaryNode.hpp>
 #include <Emux/Compiler/AST/UsingNode.hpp>
 #include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
-#include <Emux/Compiler/Semantic/TypeParser.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Semantic/SemanticSupport.hpp>
 #include <Emux/Compiler/Semantic/SymbolTable.hpp>

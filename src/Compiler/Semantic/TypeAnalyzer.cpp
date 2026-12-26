@@ -26,7 +26,6 @@
 #include "Emux/Compiler/Module.hpp"
 #include "Emux/Compiler/Semantic/TypeContext.hpp"
 #include "Emux/Compiler/Semantic/TypeExpressionParser.hpp"
-#include "Emux/Compiler/Semantic/TypeParser.hpp"
 #include "Emux/Compiler/Semantic/SemanticSupport.hpp"
 
 #include <Emux/Compiler/Semantic/StructLayout.hpp>
@@ -75,9 +74,103 @@ namespace Emux
 namespace
 {
 
+// Resolve um tipo primitivo Emux diretamente a partir do identificador:
+// void, uN/UN, iN/IN, fN/FN, qN.S/QN.S e bN/BN.
+std::optional<Type> ParsePrimitiveType(std::string_view text)
+{
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+        text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+        text.remove_suffix(1);
+
+    if (text.empty()) return std::nullopt;
+    if (text == "void") return Type::MakeVoid();
+    if (text.size() < 2) return std::nullopt;
+
+    TypeKind kind = TypeKind::Invalid;
+    switch (text[0])
+    {
+        case 'u': case 'U': kind = TypeKind::Unsigned; break;
+        case 'i': case 'I': kind = TypeKind::Signed; break;
+        case 'f': case 'F': kind = TypeKind::Float; break;
+        case 'q': case 'Q': kind = TypeKind::Fixed; break;
+        case 'b': case 'B': kind = TypeKind::Buffer; break;
+        default: return std::nullopt;
+    }
+
+    std::uint64_t amount = 0;
+    std::uint64_t scale = 0;
+    std::string_view number = text.substr(1);
+
+    if (kind == TypeKind::Fixed)
+    {
+        const std::size_t dot = number.find('.');
+        if (dot == std::string_view::npos) return std::nullopt;
+
+        const std::string_view scaleText = number.substr(dot + 1);
+        number = number.substr(0, dot);
+        if (number.empty() || scaleText.empty()) return std::nullopt;
+
+        const auto scaleResult = std::from_chars(
+            scaleText.data(), scaleText.data() + scaleText.size(), scale);
+        if (scaleResult.ec != std::errc{} ||
+            scaleResult.ptr != scaleText.data() + scaleText.size())
+        {
+            return std::nullopt;
+        }
+    }
+
+    const auto amountResult = std::from_chars(
+        number.data(), number.data() + number.size(), amount);
+    if (amountResult.ec != std::errc{} ||
+        amountResult.ptr != number.data() + number.size() ||
+        amount == 0)
+    {
+        return std::nullopt;
+    }
+
+    const bool isBytes = std::isupper(static_cast<unsigned char>(text[0])) != 0;
+    constexpr std::uint64_t maxArithmeticBits = UINT32_MAX;
+    constexpr std::uint64_t maxBufferBits = 8ull * 1024 * 1024;
+
+    std::uint64_t bits = 0;
+    if (kind == TypeKind::Fixed && isBytes)
+    {
+        constexpr std::uint64_t maxByteComponent = maxArithmeticBits / 8;
+        if (amount > maxByteComponent || scale > maxByteComponent) return std::nullopt;
+        bits = amount * 8;
+        scale = scale * 8;
+    }
+    else
+    {
+        bits = isBytes ? amount * 8 : amount;
+    }
+
+    if (bits == 0) return std::nullopt;
+
+    switch (kind)
+    {
+        case TypeKind::Fixed:
+            if (bits > maxArithmeticBits || scale == 0 || scale >= bits) return std::nullopt;
+            return Type::MakeFixed(
+                static_cast<std::uint32_t>(bits),
+                static_cast<std::uint32_t>(scale));
+        case TypeKind::Buffer:
+            if (bits > maxBufferBits) return std::nullopt;
+            return Type{kind, static_cast<std::uint32_t>(bits)};
+        case TypeKind::Float:
+            if (bits < 16 || bits % 8 != 0 || bits > maxArithmeticBits) return std::nullopt;
+            return Type{kind, static_cast<std::uint32_t>(bits)};
+        default:
+            if (bits > maxArithmeticBits) return std::nullopt;
+            return Type{kind, static_cast<std::uint32_t>(bits)};
+    }
+}
+
 // Resolve apenas o que nao depende de nomes nem de comptime: primitivos,
-// ponteiros e arrays de tamanho literal sobre primitivos. Qualquer nome
-// (using, struct, template) devolve nullopt e fica diferido.
+// genericos embutidos (atomic/future), ponteiros, ponteiros de funcao e arrays
+// de tamanho literal sobre primitivos. Qualquer nome (using, struct, template)
+// devolve nullopt e fica diferido.
 std::optional<Type> ResolveObvious(
     const TypeExpression& expression,
     std::uint32_t pointerBits
@@ -86,10 +179,29 @@ std::optional<Type> ResolveObvious(
     switch (expression.Kind)
     {
         case TypeExpressionKind::Name:
-            return TypeParser::Parse(expression.Text, pointerBits);
+            return ParsePrimitiveType(expression.Text);
 
         case TypeExpressionKind::Generic:
-            return TypeParser::Parse(expression.Left->Text + expression.Text, pointerBits);
+        {
+            if (!expression.Left || expression.Left->Text.empty()) return std::nullopt;
+            std::string base = expression.Left->Text;
+            for (char& c : base)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if ((base == "future" || base == "atomic") &&
+                expression.Text.size() >= 2 &&
+                expression.Text.front() == '<' &&
+                expression.Text.back() == '>')
+            {
+                const TypeExpression innerExpr = TypeExpressionParser::Parse(
+                    std::string_view(expression.Text).substr(1, expression.Text.size() - 2));
+                const auto inner = ResolveObvious(innerExpr, pointerBits);
+                if (!inner || !inner->IsValid()) return std::nullopt;
+                return base == "future"
+                    ? Type::MakeFuture(*inner, pointerBits)
+                    : Type::MakeAtomic(*inner);
+            }
+            return std::nullopt;
+        }
 
         case TypeExpressionKind::Pointer:
         {
@@ -695,8 +807,22 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpression(
         case TypeExpressionKind::Generic:
         {
             if (!expr.Left || expr.Left->Text.empty()) return std::nullopt;
-            std::string fullText = expr.Left->Text + expr.Text;
-            return TypeParser::Parse(fullText, ctx.PointerBits);
+            std::string base = expr.Left->Text;
+            for (char& c : base)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if ((base == "future" || base == "atomic") &&
+                expr.Text.size() >= 2 && expr.Text.front() == '<' &&
+                expr.Text.back() == '>')
+            {
+                const TypeExpression innerExpr = TypeExpressionParser::Parse(
+                    std::string_view(expr.Text).substr(1, expr.Text.size() - 2));
+                const auto inner = ResolveTypeExpression(innerExpr, ctx);
+                if (!inner || !inner->IsValid()) return std::nullopt;
+                return base == "future"
+                    ? Type::MakeFuture(*inner, ctx.PointerBits)
+                    : Type::MakeAtomic(*inner);
+            }
+            return std::nullopt;
         }
 
         case TypeExpressionKind::Any:
@@ -1590,15 +1716,9 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpressionWithWidths(
         {
             if (!expr.Left || expr.Left->Text.empty()) return std::nullopt;
             std::string fullText = expr.Left->Text + expr.Text;
-            // Built-in generic types (e.g., atomic<T>) are resolved directly
-            // by TypeParser without recursing back into ResolveType.
-            if (auto builtin = TypeParser::Parse(fullText, ctx.PointerBits))
-                return builtin;
 
-            // O argumento pode ser um tipo nominal/array/agregado que o
-            // TypeParser nao conhece (ex.: future<Big>). Resolve-o pela
-            // arvore de tipos e reconstroi o generico embutido, evitando
-            // cair no ResolveType(fullText) que reentraria neste ramo.
+            // Genericos embutidos (future<T>, atomic<T>): resolve o argumento
+            // pela propria arvore de expressoes de tipo.
             std::string base = expr.Left->Text;
             for (char& c : base)
             {
@@ -2109,7 +2229,7 @@ std::optional<Type> TypeAnalyzer::ResolveType(
 
     if (!base.has_value())
     {
-        base = TypeParser::Parse(text, m_PointerBits);
+        base = ParsePrimitiveType(text);
     }
 
     if (!base.has_value() || !base->IsValid())

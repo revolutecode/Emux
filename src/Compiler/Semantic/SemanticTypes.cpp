@@ -18,7 +18,6 @@
 #include <Emux/Compiler/Semantic/TypeContext.hpp>
 #include <Emux/Compiler/Semantic/TypeExpression.hpp>
 #include <Emux/Compiler/Semantic/TypeExpressionParser.hpp>
-#include <Emux/Compiler/Semantic/TypeParser.hpp>
 #include <Emux/Compiler/Parser/Parser.hpp>
 #include <Emux/Compiler/Comptime/ComptimeValue.hpp>
 
