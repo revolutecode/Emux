@@ -834,6 +834,18 @@
       "targets": [
         "pe"
       ]
+    },
+    {
+      "name": "exec_array_auto",
+      "path": "src/exec/exec_array_auto.emx",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
+      "targets": [
+        "pe"
+      ]
     }
   ]
 }
