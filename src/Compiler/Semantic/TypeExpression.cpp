@@ -13,6 +13,14 @@ TypeExpression TypeExpression::MakeName(std::string text)
     return expression;
 }
 
+TypeExpression TypeExpression::MakeAny()
+{
+    TypeExpression expression;
+    expression.Kind = TypeExpressionKind::Any;
+    expression.Text = "auto";
+    return expression;
+}
+
 TypeExpression TypeExpression::MakeAnyWidth(std::string letter)
 {
     TypeExpression expression;
@@ -38,13 +46,24 @@ TypeExpression TypeExpression::MakePointer(TypeExpression pointee)
 }
 
 TypeExpression TypeExpression::MakeArray(TypeExpression element, std::string sizeText,
-    std::uint32_t count)
+    std::uint32_t count, ArraySizeKind sizeKind)
 {
     TypeExpression expression;
     expression.Kind = TypeExpressionKind::Array;
     expression.Left = std::make_shared<TypeExpression>(std::move(element));
     expression.Text = std::move(sizeText);
     expression.ArrayCount = count;
+    expression.ArrayKind = sizeKind;
+    return expression;
+}
+
+TypeExpression TypeExpression::MakeFunctionPointer(std::vector<TypeExpression> params,
+    TypeExpression returnType)
+{
+    TypeExpression expression;
+    expression.Kind = TypeExpressionKind::FunctionPointer;
+    expression.Params = std::move(params);
+    expression.Left = std::make_shared<TypeExpression>(std::move(returnType));
     return expression;
 }
 
@@ -103,6 +122,8 @@ std::string TypeExpression::ToString() const
     {
         case TypeExpressionKind::Name:
             return Text;
+        case TypeExpressionKind::Any:
+            return "auto";
         case TypeExpressionKind::AnyWidth:
             return Text + "(auto)";
         case TypeExpressionKind::Typeof:
@@ -110,7 +131,32 @@ std::string TypeExpression::ToString() const
         case TypeExpressionKind::Pointer:
             return left + "*";
         case TypeExpressionKind::Array:
-            return left + "[" + (ArrayCount != 0 ? std::to_string(ArrayCount) : Text) + "]";
+        {
+            std::string sizeStr;
+            switch (ArrayKind)
+            {
+                case ArraySizeKind::Auto:     sizeStr = "auto"; break;
+                case ArraySizeKind::Variadic: sizeStr = "..."; break;
+                case ArraySizeKind::Fixed:
+                    sizeStr = ArrayCount != 0 ? std::to_string(ArrayCount) : Text;
+                    break;
+                case ArraySizeKind::Expr:
+                    sizeStr = Text;
+                    break;
+            }
+            return left + "[" + sizeStr + "]";
+        }
+        case TypeExpressionKind::FunctionPointer:
+        {
+            std::string out = "^(";
+            for (std::size_t i = 0; i < Params.size(); ++i)
+            {
+                if (i > 0) out += ", ";
+                out += Params[i].ToString();
+            }
+            out += ") " + left;
+            return out;
+        }
         case TypeExpressionKind::Alternate:
             return "(" + left + " || " + right + ")";
         case TypeExpressionKind::Conditional:

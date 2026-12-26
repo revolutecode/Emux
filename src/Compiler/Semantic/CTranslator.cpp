@@ -1159,6 +1159,7 @@ std::optional<std::string> MapPrimitiveBase(const std::string& base)
     if (base == "uint32_t") return "u32";
     if (base == "int64_t" || base == "__int64") return "i64";
     if (base == "uint64_t") return "u64";
+    if (base == "va_list" || base == "__builtin_va_list" || base == "__gnuc_va_list") return "u8*";
 
     std::istringstream iss(base);
     std::string word;

@@ -266,6 +266,10 @@ bool ParseCount(std::string_view text, std::uint32_t& out)
     return true;
 }
 
+// Propaga (auto) recursivamente pela expressao de tipo:
+//   (i || u)(auto) -> i(auto) || u(auto)
+//   (cond ? i : u)(auto) -> cond ? i(auto) : u(auto)
+//   (i || u)[2](auto) -> (i(auto) || u(auto))[2]
 TypeExpression ApplyAutoWidth(TypeExpression expr)
 {
     if (expr.Kind == TypeExpressionKind::Name &&
@@ -280,7 +284,51 @@ TypeExpression ApplyAutoWidth(TypeExpression expr)
             ApplyAutoWidth(*expr.Left),
             ApplyAutoWidth(*expr.Right));
     }
+    if (expr.Kind == TypeExpressionKind::Conditional && expr.Left && expr.Right)
+    {
+        return TypeExpression::MakeConditional(
+            expr.Text,
+            ApplyAutoWidth(*expr.Left),
+            ApplyAutoWidth(*expr.Right));
+    }
+    if (expr.Kind == TypeExpressionKind::Where && expr.Left)
+    {
+        return TypeExpression::MakeWhere(ApplyAutoWidth(*expr.Left), expr.Text);
+    }
+    if (expr.Kind == TypeExpressionKind::Pointer && expr.Left)
+    {
+        return TypeExpression::MakePointer(ApplyAutoWidth(*expr.Left));
+    }
+    if (expr.Kind == TypeExpressionKind::Array && expr.Left)
+    {
+        return TypeExpression::MakeArray(
+            ApplyAutoWidth(*expr.Left), expr.Text, expr.ArrayCount, expr.ArrayKind);
+    }
     return expr;
+}
+
+// Encontra o '[' que fecha o ']' na ultima posicao, contando profundidade de
+// colchetes e ignorando literais entre aspas.
+std::size_t FindMatchingOpenBracket(std::string_view text)
+{
+    int depth = 0;
+    for (std::size_t i = text.size(); i > 0; --i)
+    {
+        const char c = text[i - 1];
+        if (c == ']')
+        {
+            ++depth;
+        }
+        else if (c == '[')
+        {
+            --depth;
+            if (depth == 0)
+            {
+                return i - 1;
+            }
+        }
+    }
+    return npos;
 }
 
 } // namespace
@@ -343,29 +391,99 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
         }
     }
 
+    // Ponteiro de funcao: ^(param1, param2, ...) retorno
+    // Tem precedencia menor que os sufixos '*' e '[...]', por isso:
+    //   ^(i32, i32) i32[2]   -> ponteiro de funcao que retorna i32[2]
+    //   (^(i32, i32) i32)[2] -> array de 2 ponteiros de funcao
+    if (text.front() == '^')
+    {
+        std::string_view rest = Trim(text.substr(1));
+        if (!rest.empty() && rest.front() == '(')
+        {
+            std::vector<TypeExpression> params;
+            int depth = 0;
+            std::size_t argStart = 1;
+            std::size_t closeParen = npos;
+
+            for (std::size_t i = 1; i < rest.size(); ++i)
+            {
+                const char c = rest[i];
+                if (c == '(' || c == '[' || c == '{')
+                {
+                    ++depth;
+                }
+                else if (c == ')' || c == ']' || c == '}')
+                {
+                    if (c == ')' && depth == 0)
+                    {
+                        closeParen = i;
+                        break;
+                    }
+                    if (depth > 0) --depth;
+                }
+                else if (c == ',' && depth == 0)
+                {
+                    const std::string_view argText = Trim(rest.substr(argStart, i - argStart));
+                    if (!argText.empty())
+                    {
+                        params.push_back(Parse(argText));
+                    }
+                    argStart = i + 1;
+                }
+            }
+
+            if (closeParen != npos)
+            {
+                const std::string_view lastArg = Trim(rest.substr(argStart, closeParen - argStart));
+                if (!lastArg.empty())
+                {
+                    params.push_back(Parse(lastArg));
+                }
+                const std::string_view retText = Trim(rest.substr(closeParen + 1));
+                if (!retText.empty())
+                {
+                    return TypeExpression::MakeFunctionPointer(
+                        std::move(params), Parse(retText));
+                }
+            }
+        }
+    }
+
     // Sufixos de ponteiro/array antes do tipo generico para aceitar
-    // atomic<T>*, future<atomic<T>>[N], etc.
+    // atomic<T>*, future<atomic<T>>[N], (i32 || u32)[...], auto[...], etc.
     // <expr>*
     if (text.back() == '*')
     {
         return TypeExpression::MakePointer(Parse(text.substr(0, text.size() - 1)));
     }
 
-    // <expr>[N] ou <expr>[expr-de-tamanho]
+    // <expr>[N], <expr>[expr], <expr>[auto] ou <expr>[...]
     if (text.back() == ']')
     {
-        const std::size_t bracket = text.find_last_of('[');
+        const std::size_t bracket = FindMatchingOpenBracket(text);
         if (bracket != npos && bracket > 0)
         {
             const std::string_view sizeText = Trim(
                 text.substr(bracket + 1, text.size() - bracket - 2));
+            TypeExpression element = Parse(text.substr(0, bracket));
+            if (sizeText == "...")
+            {
+                return TypeExpression::MakeArray(
+                    std::move(element), "...", 0, ArraySizeKind::Variadic);
+            }
+            if (EqualsIgnoreCase(sizeText, "auto"))
+            {
+                return TypeExpression::MakeArray(
+                    std::move(element), "auto", 0, ArraySizeKind::Auto);
+            }
             std::uint32_t count = 0;
             if (!sizeText.empty() && ParseCount(sizeText, count))
             {
-                return TypeExpression::MakeArray(Parse(text.substr(0, bracket)), {}, count);
+                return TypeExpression::MakeArray(
+                    std::move(element), {}, count, ArraySizeKind::Fixed);
             }
             return TypeExpression::MakeArray(
-                Parse(text.substr(0, bracket)), std::string(sizeText));
+                std::move(element), std::string(sizeText), 0, ArraySizeKind::Expr);
         }
     }
 
@@ -375,17 +493,26 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
         const std::size_t lt = text.find('<');
         if (lt != npos && text.back() == '>')
         {
-            int depth = 0;
+            int angleDepth = 0;
+            int parenDepth = 0;
             bool topLevel = true;
-            for (std::size_t i = 0; i < text.size(); ++i)
+            for (std::size_t i = lt; i < text.size(); ++i)
             {
                 const char c = text[i];
-                if (c == '<') ++depth;
-                else if (c == '>') { --depth; if (depth == 0 && i + 1 < text.size()) { topLevel = false; break; } }
-                else if (c == '(' || c == '[' || c == '{') ++depth;
-                else if (c == ')' || c == ']' || c == '}') --depth;
+                if (c == '(' || c == '[' || c == '{') ++parenDepth;
+                else if (c == ')' || c == ']' || c == '}') { if (parenDepth > 0) --parenDepth; }
+                else if (parenDepth == 0 && c == '<') ++angleDepth;
+                else if (parenDepth == 0 && c == '>')
+                {
+                    --angleDepth;
+                    if (angleDepth == 0 && i + 1 < text.size())
+                    {
+                        topLevel = false;
+                        break;
+                    }
+                }
             }
-            if (topLevel && depth == 0)
+            if (topLevel && angleDepth == 0 && parenDepth == 0)
             {
                 std::string baseName = std::string(Trim(text.substr(0, lt)));
                 std::string argsText = "<" + std::string(Trim(text.substr(lt + 1, text.size() - lt - 2))) + ">";
@@ -414,6 +541,12 @@ TypeExpression TypeExpressionParser::Parse(std::string_view text)
             return TypeExpression::MakeTypeof(
                 std::string(Trim(text.substr(open + 1, text.size() - open - 2))));
         }
+    }
+
+    // auto puro: qualquer tipo (inferencia / pack heterogeneo auto[...]).
+    if (EqualsIgnoreCase(text, "auto"))
+    {
+        return TypeExpression::MakeAny();
     }
 
     // u(auto), i(auto), ...

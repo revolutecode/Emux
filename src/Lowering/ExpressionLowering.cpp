@@ -2752,6 +2752,22 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
         case NodeType::MemberAccess:
         {
             auto& member = static_cast<MemberAccessNode&>(node);
+            if (!member.Children.empty() && member.Children[0] &&
+                member.FieldName.Text == "length")
+            {
+                Type baseTy = member.Children[0]->EvaluatedType;
+                if (baseTy.IsPointer() && baseTy.Pointee())
+                {
+                    baseTy = *baseTy.Pointee();
+                }
+                if (baseTy.IsArray())
+                {
+                    return ExprResult{
+                        Exir::Value::MakeConstant(
+                            baseTy.ElementCount, Exir::Type::MakeUnsigned(64)),
+                        false };
+                }
+            }
             ExprResult addr = GetAddress(node, ctx);
 
             Type fieldTy = member.EvaluatedType;

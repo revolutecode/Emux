@@ -24,7 +24,7 @@ global Start() i32 {
     if (r != 42) { return 2 }
 
     // Array de ponteiros de funcao
-    local table : ^(i32) i32[2]
+    local table : (^(i32) i32)[2]
     table[0] = &double_it
     table[1] = &triple_it
 

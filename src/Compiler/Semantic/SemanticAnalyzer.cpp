@@ -203,6 +203,15 @@ Type SemanticAnalyzer::AnalyzeMember(
     {
         baseType = *baseType.Pointee();
     }
+
+    // Propriedade .length para arrays: devolve o numero de elementos (u64).
+    if (baseType.IsArray() && node.FieldName.Text == "length")
+    {
+        node.EvaluatedType = Type::MakeUnsigned(64);
+        node.FoldedValue = BigInt::FromUInt64(baseType.ElementCount);
+        return node.EvaluatedType;
+    }
+
     const StructInfo* info = FindStruct(baseType);
 
     if (!info || !info->LaidOut)
@@ -5698,18 +5707,44 @@ Type SemanticAnalyzer::AnalyzeExpression(
                 case ConcurrencyKind::ThreadSpawn:
                 {
                     // thread f(args): analisa a chamada de funcao; retorno e future<T>.
+                    // Suporta tanto chamada direta (thread func(args)) quanto indireta
+                    // via ponteiro de funcao (thread fp(args)).
                     if (node.Children.size() >= 1 && node.Children[0])
                     {
                         Type calleeType = AnalyzeExpression(*node.Children[0]);
-                        
-                        // Se a chamada e uma FunctionCallNode, extrai o tipo de retorno para criar future<T>
-                        if (node.Children[0]->GetType() == NodeType::FunctionCall)
+
+                        // Detecta chamada indireta via ponteiro de funcao.
+                        auto* callNode = static_cast<FunctionCallNode*>(node.Children[0].get());
+                        bool isIndirect = false;
+                        Type fpTy;
+                        if (callNode && node.Children[0]->GetType() == NodeType::FunctionCall)
                         {
-                            // O tipo de retorno da funcao ja foi resolvido durante AnalyzeExpression
-                            // O tipo da expressao de chamada e o tipo de retorno da funcao
-                            Type returnType = calleeType;
-                            
-                            // Se a funcao retorna void, future<void> nao faz sentido - diagnosticar
+                            if (callNode->IsIndirectCall && callNode->CalleeBase)
+                            {
+                                // Callee e uma expressao (ex.: table[0](args)).
+                                fpTy = callNode->CalleeBase->EvaluatedType;
+                                isIndirect = fpTy.IsValid() && fpTy.IsFunctionPointer();
+                            }
+                            else if (!callNode->Name.Text.empty())
+                            {
+                                // Variavel pelo nome: procura na tabela de variaveis.
+                                auto varIt = m_Semantic.Variables.find(callNode->Name.Text);
+                                if (varIt != m_Semantic.Variables.end() && varIt->second.IsFunctionPointer())
+                                {
+                                    fpTy = varIt->second;
+                                    isIndirect = true;
+                                }
+                            }
+                        }
+
+                        Type returnType;
+                        if (isIndirect)
+                        {
+                            // thread fp(args): extrai retorno e parametros do tipo FunctionPointer.
+                            returnType = fpTy.SubType && fpTy.SubType->IsValid()
+                                ? *fpTy.SubType
+                                : Type::MakeVoid();
+
                             if (returnType.IsVoid())
                             {
                                 m_Diagnostics.Add(
@@ -5719,12 +5754,65 @@ Type SemanticAnalyzer::AnalyzeExpression(
                                 );
                                 return Type::MakeVoid();
                             }
-                            
-                            // O tipo da expressao thread f(args) e future<T>
-                            Type futureType = Type::MakeFuture(returnType, m_PointerBits);
-                            node.EvaluatedType = futureType;
-                            return futureType;
+
+                            // Validar contagem e tipos de argumentos contra o ponteiro de funcao.
+                            const auto& fpParamTypes = fpTy.ParamTypes;
+                            std::uint32_t argCount = static_cast<std::uint32_t>(callNode->Children.size());
+                            if (argCount != static_cast<std::uint32_t>(fpParamTypes.size()))
+                            {
+                                m_Diagnostics.Add(
+                                    DiagnosticLevel::Error,
+                                    node.GetLocation(),
+                                    "Thread function pointer expects " +
+                                    std::to_string(fpParamTypes.size()) +
+                                    " arguments, got " + std::to_string(argCount) + "."
+                                );
+                                return Type::MakeVoid();
+                            }
+
+                            for (std::uint32_t i = 0; i < argCount; ++i)
+                            {
+                                if (!callNode->Children[i])
+                                {
+                                    continue;
+                                }
+                                Type argType = AnalyzeExpression(*callNode->Children[i]);
+                                const Type& paramTy = fpParamTypes[i];
+                                if (!argType.IsValid() ||
+                                    !(argType.CanAssignFrom(paramTy) || paramTy.CanAssignFrom(argType)))
+                                {
+                                    m_Diagnostics.Add(
+                                        DiagnosticLevel::Error,
+                                        node.GetLocation(),
+                                        "Thread function pointer argument " +
+                                        std::to_string(i) +
+                                        " must be assignable to '" + paramTy.DisplayName() +
+                                        "', got '" + argType.DisplayName() + "'."
+                                    );
+                                    return Type::MakeVoid();
+                                }
+                            }
                         }
+                        else
+                        {
+                            // Chamada direta por nome: comportamento existente.
+                            returnType = calleeType;
+
+                            if (returnType.IsVoid())
+                            {
+                                m_Diagnostics.Add(
+                                    DiagnosticLevel::Error,
+                                    node.GetLocation(),
+                                    "Thread function cannot return void; use a function that returns a value for future<T>."
+                                );
+                                return Type::MakeVoid();
+                            }
+                        }
+
+                        // O tipo da expressao thread f(args) ou thread fp(args) e future<T>.
+                        Type futureType = Type::MakeFuture(returnType, m_PointerBits);
+                        node.EvaluatedType = futureType;
+                        return futureType;
                     }
                     break;
                 }

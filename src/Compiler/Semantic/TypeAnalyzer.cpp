@@ -123,6 +123,23 @@ std::optional<Type> ResolveObvious(
             return Type::MakeArray(*element, expression.ArrayCount);
         }
 
+        case TypeExpressionKind::FunctionPointer:
+        {
+            if (!expression.Left) return std::nullopt;
+            std::vector<Type> params;
+            params.reserve(expression.Params.size());
+            for (const TypeExpression& p : expression.Params)
+            {
+                const auto resolved = ResolveObvious(p, pointerBits);
+                if (!resolved || !resolved->IsValid()) return std::nullopt;
+                params.push_back(*resolved);
+            }
+            const auto ret = ResolveObvious(*expression.Left, pointerBits);
+            if (!ret || !ret->IsValid()) return std::nullopt;
+            return Type::MakeFunctionPointer(*ret, params, pointerBits);
+        }
+
+        case TypeExpressionKind::Any:
         case TypeExpressionKind::AnyWidth:
         case TypeExpressionKind::Typeof:
         case TypeExpressionKind::Alternate:
@@ -682,6 +699,27 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpression(
             return TypeParser::Parse(fullText, ctx.PointerBits);
         }
 
+        case TypeExpressionKind::Any:
+        {
+            return std::nullopt;
+        }
+
+        case TypeExpressionKind::FunctionPointer:
+        {
+            if (!expr.Left) return std::nullopt;
+            std::vector<Type> params;
+            params.reserve(expr.Params.size());
+            for (const TypeExpression& p : expr.Params)
+            {
+                const auto resolved = ResolveTypeExpression(p, ctx);
+                if (!resolved || !resolved->IsValid()) return std::nullopt;
+                params.push_back(*resolved);
+            }
+            const auto ret = ResolveTypeExpression(*expr.Left, ctx);
+            if (!ret || !ret->IsValid()) return std::nullopt;
+            return Type::MakeFunctionPointer(*ret, params, ctx.PointerBits);
+        }
+
         case TypeExpressionKind::AnyWidth:
         {
             if (ctx.InferredWidths && !expr.Text.empty())
@@ -772,6 +810,11 @@ bool TypeAnalyzer::MatchesTypePattern(
 {
     if (!concrete.IsValid()) return false;
 
+    if (pattern.Kind == TypeExpressionKind::Any)
+    {
+        return true;
+    }
+
     if (pattern.Kind == TypeExpressionKind::AnyWidth)
     {
         if (pattern.Text.empty()) return false;
@@ -783,6 +826,31 @@ bool TypeAnalyzer::MatchesTypePattern(
     {
         return (pattern.Left && MatchesTypePattern(concrete, *pattern.Left, ctx)) ||
             (pattern.Right && MatchesTypePattern(concrete, *pattern.Right, ctx));
+    }
+
+    if (pattern.Kind == TypeExpressionKind::Pointer)
+    {
+        const Type repr = concrete.Representation();
+        if (!repr.IsPointer() || !repr.SubType || !pattern.Left) return false;
+        return MatchesTypePattern(*repr.SubType, *pattern.Left, ctx);
+    }
+
+    if (pattern.Kind == TypeExpressionKind::Array)
+    {
+        const Type repr = concrete.Representation();
+        if (!repr.IsArray() || !repr.SubType || !pattern.Left) return false;
+        if (pattern.ArrayKind == ArraySizeKind::Fixed &&
+            pattern.ArrayCount > 0 &&
+            repr.ElementCount != pattern.ArrayCount)
+        {
+            return false;
+        }
+        return MatchesTypePattern(*repr.SubType, *pattern.Left, ctx);
+    }
+
+    if (pattern.Kind == TypeExpressionKind::Where)
+    {
+        return pattern.Left && MatchesTypePattern(concrete, *pattern.Left, ctx);
     }
 
     if (pattern.Kind == TypeExpressionKind::Name && ctx.ResolveName)
@@ -1466,6 +1534,27 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpressionWithWidths(
 {
     switch (expr.Kind)
     {
+        case TypeExpressionKind::Any:
+        {
+            return std::nullopt;
+        }
+
+        case TypeExpressionKind::FunctionPointer:
+        {
+            if (!expr.Left) return std::nullopt;
+            std::vector<Type> params;
+            params.reserve(expr.Params.size());
+            for (const TypeExpression& p : expr.Params)
+            {
+                const auto resolved = ResolveTypeExpressionWithWidths(p, ctx);
+                if (!resolved || !resolved->IsValid()) return std::nullopt;
+                params.push_back(*resolved);
+            }
+            const auto ret = ResolveTypeExpressionWithWidths(*expr.Left, ctx);
+            if (!ret || !ret->IsValid()) return std::nullopt;
+            return Type::MakeFunctionPointer(*ret, params, ctx.PointerBits);
+        }
+
         case TypeExpressionKind::AnyWidth:
         {
             if (expr.Text.empty()) return std::nullopt;
