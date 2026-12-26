@@ -305,8 +305,11 @@ O `project.json` lista os dois ficheiros em `sources`:
   - **Win64**: um argumento `float`/`double` passado em registo GP é também
     copiado para o registo XMM correspondente (`movq xmm<i>, <reg>`) para que
     o callee (`va_arg`) o encontre em XMM;
-  - **System V AMD64**: `AL` é definido com o número de registos XMM usados
-    antes da chamada.
+  - **System V AMD64**: o codegen apenas define `AL`/`eax` com a contagem de
+    argumentos `float`/`double` (`sysvXmmUsed`); não carrega esses valores
+    para XMM (todos os argumentos vão para registos GP). Assim, chamadas C
+    variádicas com `float`/`double` em SysV não estão ABI-corretas nem são
+    garantidas (ver §5).
 - Um argumento `float` numa chamada C variádica é aceite; o diagnóstico
   genérico de ABI nativa que recusa `float` para funções importadas não se
   aplica quando `IsVariadic` está ativo.
@@ -359,6 +362,10 @@ promovido a `f64` e o `i16` a `i32` antes de chegar ao `va_arg`).
 - **Interop C variádica**:
   - apenas funções C importadas via `cimport`; funções Emux não declaram
     `...`;
-  - apenas backends x64;
+  - apenas backends x64; o único teste (`project_c_variadic`) é PE/Win64;
+  - em **System V AMD64**, o codegen só define `AL` com a contagem de
+    argumentos `float`/`double` (`sysvXmmUsed`) e não os carrega para XMM
+    (todos os argumentos vão para GP); chamadas C variádicas com
+    `float`/`double` em SysV não estão ABI-corretas/garantidas nem testadas;
   - as promoções padrão aplicadas limitam-se a `f32 → f64` e inteiros com
     menos de 32 bits → `i32`/`u32`.

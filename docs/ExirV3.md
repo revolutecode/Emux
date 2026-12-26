@@ -294,7 +294,7 @@ Todo Bloco Básico termina obrigatoriamente com um terminador (`br`, `cbr`,
   conversão (`trunc`/`zext`/`sext`/`conv`) para conformar os argumentos à
   assinatura da função de destino.
 - **Convenções**: `cdecl`, `stdcall`, `fastcall`. Em x64 a convenção é aceite mas não altera o código gerado; em x86 determina registos e limpeza da pilha.
-- **Variádica C**: `Extra->IsVariadic` marca chamadas a funções C com `...` importadas via `cimport`. O lowering aplica as promoções padrão (`f32` → `f64`, inteiros com menos de 32 bits → `i32`/`u32`); nos backends x64 o codegen usa a ABI variádica (Win64: `float`/`double` também em XMM; System V: `AL` = número de XMM usados). Nos backends x86 o campo não é tratado. Ver [Variadics.md](Variadics.md).
+- **Variádica C**: `Extra->IsVariadic` marca chamadas a funções C com `...` importadas via `cimport`. O lowering aplica as promoções padrão (`f32` → `f64`, inteiros com menos de 32 bits → `i32`/`u32`); nos backends x64 o codegen usa a ABI variádica (Win64: `float`/`double` também em XMM; System V: apenas `AL` = contagem de `float`/`double`, sem carregar XMM, pelo que `float`/`double` em SysV não é garantido). Nos backends x86 o campo não é tratado. Ver [Variadics.md](Variadics.md).
 
 #### `call_ptr`
 - **Sintaxe**: `%dst = call_ptr <TRet> %callee_ptr (<T1> %arg1, ...)`

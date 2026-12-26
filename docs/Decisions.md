@@ -2616,8 +2616,10 @@ de versao/object_format).
   `u8*` e o `CompilerDriver` propaga `IsVariadic` para `FunctionSignature`. O
   lowering aplica promocoes padrao (`f32`->`f64`, inteiros <32 bits ->
   `i32`/`u32`) e marca `InstructionExtra::IsVariadic`; os geradores x64 tratam
-  a ABI variadica (Win64: `float`/`double` tambem em XMM; SysV: `AL` = numero
-  de XMM usados). O backend x86 nao implementa o marcador.
+  a ABI variadica (Win64: `float`/`double` tambem em XMM; SysV: apenas `AL` =
+  contagem de `float`/`double`, sem carregar XMM — todos os argumentos vao
+  para GP, pelo que `float`/`double` em SysV nao e garantido e so Win64/PE
+  esta testado). O backend x86 nao implementa o marcador.
 - `Parser`: dois blocos `Ellipsis` registram `ExpandedArgIndices` em
   `ParseTemplateCall` e `ParseFunctionCall`; no ramo `thread`, um callee
   `VariableCall` passa por `ParsePostfix`, permitindo `thread table[0](args)`

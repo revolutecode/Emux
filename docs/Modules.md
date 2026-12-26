@@ -187,8 +187,8 @@ Já implementado nesta fase:
   traduz declarações C e expõe-nas no módulo Emux (por exemplo
   `Mod::funcao`). Funções C declaradas com `...` são marcadas com
   `FunctionSignature::IsVariadic` e podem ser chamadas em Emux com as
-  promoções padrão de C; a ABI variádica é suportada nos backends x64. Ver
-  [Variadics.md](Variadics.md).
+  promoções padrão de C; a ABI variádica x64 está validada em Win64/PE
+  (em SysV com `float`/`double` é limitação atual; ver [Variadics.md](Variadics.md)).
 - **Limitação de packs homogéneos entre módulos**:
   `FunctionSignature::VariadicElementType` não é incluído em
   `SerializeSignature`/`DeserializeSignature` em `SymbolTable.cpp`, pelo que
