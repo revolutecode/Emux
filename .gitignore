@@ -3,3 +3,4 @@ build/
 tests/out/
 tmp_run/
 *.emux/
+.opencode/

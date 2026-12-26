@@ -1,10 +1,10 @@
 # Regras de Orquestração e Fluxo de Agentes
 
-Este repositório utiliza uma arquitetura multi-agente via `opencode-orchestrator` (`Commander`, `Planner`, `Worker`, `Reviewer`) aliada ao subagente nativo `explore`. Siga estritamente a divisão de responsabilidades abaixo:
+Este repositório utiliza uma arquitetura multi-agente (`Commander`, `Planner`, `Worker`, `Reviewer`) aliada ao subagente nativo `explore`. Siga estritamente a divisão de responsabilidades abaixo:
 
 ## 1. Papéis e Delegação Obrigatória
 
-- **Commander (Orquestrador Principal - Nemotron 3.5 Super VL):**
+- **Commander (Orquestrador Principal):**
   - **NUNCA** edite, crie ou apague arquivos diretamente (nem via ferramentas nem via redirecionamento no `bash`). Toda alteração de código ou documentação deve ser delegada ao `Worker`.
   - **NUNCA** use ferramentas de leitura (`read`, `grep`, `glob`, `list`) diretamente. Para inspecionar arquivos ou buscar código, delegue obrigatoriamente ao `explore` (antes da implementação) ou ao `Reviewer` (após a implementação).
   - **Uso restrito do `bash`:** O `bash` está habilitado **apenas** para verificações rápidas e pontuais de estado (ex.: `git status`, `git diff --stat`, checagem rápida de saída ou casos em que o `Reviewer` não consiga validar algo). **NUNCA** use `bash` para ler arquivos inteiros (`cat`, `type`, `Get-Content`), modificar código ou substituir o trabalho de compilação do `Worker`.
@@ -18,15 +18,15 @@ Este repositório utiliza uma arquitetura multi-agente via `opencode-orchestrato
   - Delegue auditoria final de `git diff`, logs de compilação e validação de qualidade ao `Reviewer`.
   - Sintetize os resultados dos subagentes de forma objetiva para o usuário.
 
-- **explore (Buscador de Código e Docs - Nemotron 3.5 Lightning):**
+- **explore (Buscador de Código e Docs):**
   - Atua **antes** do planejamento ou da edição para localizar arquivos, definições de funções/tipos, referências e especificações em `docs/`, `README.md`, `VERSIONING.md` e `Ideias.txt`.
   - Opera estritamente em modo leitura e retorna apenas os caminhos e trechos relevantes ao `Commander`.
 
-- **Planner (Arquiteto - Nemotron 3 Ultra):**
+- **Planner (Arquiteto):**
   - Recebe o contexto levantado pelo `explore` e investiga requisitos em modo leitura (sem editar arquivos ou rodar `bash`).
   - Entrega um plano técnico passo a passo indicando exatamente quais arquivos de código e documentação modificar e os critérios de aceitação.
 
-- **Worker (Executor - Nemotron 3.5 Lightning):**
+- **Worker (Executor):**
   - Implementa exatamente o que foi especificado no plano, mantendo alterações mínimas, limpas e idiomáticas.
   - Atualiza os arquivos de documentação correspondentes sempre que uma funcionalidade, sintaxe ou comportamento for alterado.
   - Sempre executa o build ou os testes relevantes após editar arquivos para validar que a compilação passa sem erros.
