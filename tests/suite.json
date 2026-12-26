@@ -821,6 +821,10 @@
       "name": "exec_thread_funcptr",
       "path": "src/exec/exec_thread_funcptr.emx",
       "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
       "targets": [ "pe" ]
     },
     {
