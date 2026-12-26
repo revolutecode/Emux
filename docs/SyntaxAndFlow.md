@@ -116,6 +116,16 @@ global Start() i32 {
   Atributos de parâmetro precedem o nome:
   `global F([[restrict]] p : Pair) i32`.
 - A declaração `Tipo nome` (tipo primeiro) não é aceite.
+- Um parâmetro final pode ser um **pack variádico**:
+  - `nums : T[...]` (pack homogéneo, `T` concreto) recebe zero ou mais
+    argumentos do tipo `T`, acessíveis por `nums[i]` e `nums.length` em
+    runtime;
+  - `args : P[...]` com um padrão `P` (ex.: `auto[...]`, `(i32 || u32)[...]`)
+    é um pack expandido em tempo de compilação.
+  Só o último parâmetro pode ser pack. Os detalhes, a ABI e o repasse
+  `args...` estão em [Variadics.md](Variadics.md).
+- Funções variádicas no estilo C (`...`) existem apenas na interop via
+  `cimport` (ver [Variadics.md](Variadics.md)).
 
 ### 2.2 Funções genéricas (templates)
 
@@ -141,6 +151,9 @@ global Start() i32 {
 ```
 
 - A sintaxe usa apenas `<...>`; colchetes (`Nome[T]`) **não** são templates.
+- Um parâmetro `P[...]` cujo elemento é um padrão (ex.: `auto[...]`,
+  `(i32 || u32)[...]`) instancia implicitamente um template e expande os
+  argumentos em tempo de compilação; ver [Variadics.md](Variadics.md).
 - Os argumentos de tipo são resolvidos no local da chamada. `T`, `T*` e `T[N]`
   são aceites como tipos concretos dentro do template.
 - Instâncias com tipos diferentes são funções distintas: `Soma<i32>` e

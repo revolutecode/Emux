@@ -338,3 +338,79 @@ sobe para 22 (o 21 introduziu o ponteiro oculto para structs grandes/arrays e o
 - Aritmética de ponteiros:
   - `ptr + n` e `ptr - n`: avança ou retrocede $n$ elementos proporcionais a `sizeof(T)`.
   - `ptr1 - ptr2`: calcula a distância em número de elementos entre dois ponteiros do mesmo tipo.
+
+---
+
+## 5. Arrays Tipados (`T[N]`, `T[auto]`, VLA e `.length`)
+
+### Arrays fixos e `T[auto]`
+
+Arrays tipados `T[N]` têm um número fixo de elementos. A propriedade `.length`
+devolve o número de elementos como `u64` em tempo de compilação (é dobrada
+para um literal). Com `T[auto]`, o tamanho é inferido do inicializador:
+
+```emux
+[Main]
+
+global Start() i32 {
+    local nums : i32[auto] = { 10, 20, 30, 40 }
+    if (nums.length != 4) { return 1 }
+
+    local sum : i32 = nums[0] + nums[1] + nums[2] + nums[3]
+    if (sum != 100) { return 2 }
+
+    local copy : i32[auto] = nums
+    if (copy.length != 4) { return 3 }
+    if (copy[3] != 40) { return 4 }
+
+    return 42
+}
+```
+
+- `i32[auto]` infere `4` elementos a partir do literal agregado
+  `{ 10, 20, 30, 40 }` e, na cópia, a partir do tipo `i32[4]` de `nums`.
+- Sem inicializador, o diagnóstico é
+  `Array '<nome>' with 'auto' size requires an initializer.`
+- Se o inicializador não permitir inferir uma contagem positiva, o diagnóstico
+  é `Cannot infer array size for '<nome>' from initializer.`
+- O teste de referência é `tests/src/exec/exec_array_auto.emx` (`-O0` e `-O2`,
+  exit 42).
+
+### VLAs (`T[expr]`) e `.length`
+
+Um array local declarado com uma expressão inteira como tamanho é um VLA:
+`local buf : i32[n]`. O tipo da variável é rebaixado para `i32*` e o `Lowering`
+emite `alloca` para `n * sizeof(i32)` bytes, guardando o ponteiro no slot
+local. O VLA só é permitido em `local` dentro de funções com frame:
+
+- um VLA fora de `local` produz
+  `Variable-length array '<nome>' is only allowed for 'local' variables.`;
+- num `[[frame(off)]]` produz
+  `Variable-length array '<nome>' cannot be used in a [[frame(off)]] function.`;
+- uma expressão de tamanho não inteira produz
+  `VLA size expression must have integer type, but got '<tipo>'.`
+
+O `.length` de um VLA é um valor `u64` em runtime, guardado num slot local
+próprio:
+
+```emux
+global check_vla(n : i32) i32 {
+    local buf : i32[n]
+    if (buf.length != n) { return 0 }
+    buf[0] = 7
+    buf[n - 1] = 35
+    return buf[0] + buf[n - 1]
+}
+```
+
+O mesmo mecanismo de comprimento é usado pelo parâmetro de pack homogéneo
+`T[...]` (ver [Variadics.md](Variadics.md)).
+
+### Resumo
+
+| Tipo | `.length` | Quando é conhecido |
+|---|---|---|
+| `T[N]` | `u64` (literal) | tempo de compilação |
+| `T[auto]` (inferido para `T[N]`) | `u64` (literal) | tempo de compilação |
+| VLA `T[expr]` | `u64` (runtime) | guardado na frame |
+| Pack homogéneo `T[...]` | `u64` (runtime) | parâmetro oculto `u64` |

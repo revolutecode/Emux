@@ -183,6 +183,17 @@ Já implementado nesta fase:
   yet" até ser implementado. O tipo `interface` designa módulos Emux que são
   injetados no projeto consumidor; só é válido como dependência, pelo que a
   compilação direta produz um erro de configuração explícito.
+- **Interop C via `cimport` e variádicas C**: `cimport Mod from "ficheiro.c"`
+  traduz declarações C e expõe-nas no módulo Emux (por exemplo
+  `Mod::funcao`). Funções C declaradas com `...` são marcadas com
+  `FunctionSignature::IsVariadic` e podem ser chamadas em Emux com as
+  promoções padrão de C; a ABI variádica é suportada nos backends x64. Ver
+  [Variadics.md](Variadics.md).
+- **Limitação de packs homogéneos entre módulos**:
+  `FunctionSignature::VariadicElementType` não é incluído em
+  `SerializeSignature`/`DeserializeSignature` em `SymbolTable.cpp`, pelo que
+  não há garantia de suporte de packs homogéneos `T[...]` entre
+  módulos/cache. Ver [Variadics.md](Variadics.md).
 
 ## 9. Exemplo completo
 

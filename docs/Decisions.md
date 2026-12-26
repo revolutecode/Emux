@@ -2583,3 +2583,60 @@ de versao/object_format).
   `atomic_*`), `README.md` (modulos/ciclos, paridade AsmJit sem contagem fixa,
   destaque de exchange) e `VERSIONING.md` (limite historico de larguras). Sem
   bump de versao/object_format.
+
+=== 2026-12-26: variadicas, repasse de packs, arrays T[auto] e interop C variadica ===
+
+- Variadicas homogeneas `T[...]`: o ultimo parametro pode declarar um pack de
+  argumentos do mesmo tipo concreto `T`. A semantica converte o parametro em
+  `T*`, registra `FunctionSignature::VariadicElementType` e marca o nome como
+  VLA para `.length`; o `Lowering` acrescenta um parametro oculto `u64` com a
+  contagem (`<nome>__len`) logo apos o ponteiro; o chamador converte/coage os
+  extras para `T`, materializa-os contiguamente na stack do chamador e passa
+  `(ptr, contagem)` ou `(0, 0)` sem extras. Diagnostico para pack fora do fim:
+  `Variadic parameter '<p>' must be the last parameter of '<f>'.`
+- Packs variadicos por padrao: quando o elemento de `T[...]` e um padrao
+  (`auto`, `A || B`, classes de largura livre, `where`/condicional/restricao,
+  ponteiro/array de padrao), a funcao passa a ser um template implicito. Cada
+  chamada valida o argumento contra `MatchesTypePattern`, instancia um clone
+  concreto no modulo dono e expande o pack em parametros `args__0`, `args__1`,
+  ...; `RewritePackAccesses` troca `args.length` por um literal, `args[k]` por
+  `args__k` (so indice literal dentro do pack) e expande `args...` em chamadas
+  normais/de template (indices em `ExpandedArgIndices`). `if` com comparacao de
+  literais (ex.: `args.length == 2`) preenche `IfNode::ComptimeTaken`;
+  semantica e lowering analisam/baixam apenas o ramo escolhido. Os testes
+  cobrem `auto[...]` e `(i32 || u32)[...]`; `i(auto)[...]` nao e anunciado como
+  suportado por falta de teste.
+- `T[auto]`: a declaracao de variavel infere a contagem do inicializador
+  (literal agregado ou array); sem inicializador ou sem contagem positiva ha
+  diagnostico explicito. `.length` devolve `u64` dobrado em comptime para
+  arrays fixos e `u64` em runtime para VLAs (`m_VlaVariables`/
+  `vlaLengthSlots`).
+- Interop C variadica: `CTranslator` reconhece `...` em declaracoes C
+  (`IsVariadic`), mapeia `va_list`/`__builtin_va_list`/`__gnuc_va_list` para
+  `u8*` e o `CompilerDriver` propaga `IsVariadic` para `FunctionSignature`. O
+  lowering aplica promocoes padrao (`f32`->`f64`, inteiros <32 bits ->
+  `i32`/`u32`) e marca `InstructionExtra::IsVariadic`; os geradores x64 tratam
+  a ABI variadica (Win64: `float`/`double` tambem em XMM; SysV: `AL` = numero
+  de XMM usados). O backend x86 nao implementa o marcador.
+- `Parser`: dois blocos `Ellipsis` registram `ExpandedArgIndices` em
+  `ParseTemplateCall` e `ParseFunctionCall`; no ramo `thread`, um callee
+  `VariableCall` passa por `ParsePostfix`, permitindo `thread table[0](args)`
+  (chamada indireta por elemento de array de ponteiros de funcao). Removido o
+  include obsoleto de `TypeParser.hpp` em `Parser.cpp`.
+- Array de ponteiros de funcao: a sintaxe correta e `(^(args) tipo)[N]`; o
+  parser le `^(args) tipo[N]` como funcao que devolve `tipo[N]`. Corrigida a
+  documentacao em `docs/FunctionPointers.md` e adicionados exemplos de
+  `table[0](args)` e `thread table[0](args)` em `Concurrency.md`/
+  `FunctionPointers.md`.
+- Limitacoes conhecidas: `FunctionSignature::VariadicElementType` nao e
+  serializado por `SerializeSignature`/`DeserializeSignature` (e `TypeToByte`
+  so cobre escalares basicos), pelo que packs homogeneos nao tem suporte
+  garantido entre modulos/cache; `T[...]` homogeneo so pode ser o ultimo
+  parametro; C variadico depende de `cimport` e dos backends x64.
+- Testes novos: `exec_variadic_homogeneous`, `exec_variadic_pattern` (`-O0` e
+  `-O2`), `project_c_variadic`, `exec_array_auto` (`-O0` e `-O2`),
+  `exec_thread_funcptr` e `exec_thread_direct` (`-O0` e `-O2`).
+- Documentacao: novo `docs/Variadics.md`; atualizados `README.md`,
+  `docs/SyntaxAndFlow.md`, `docs/TypesAndMemory.md`, `docs/Modules.md`,
+  `docs/FunctionPointers.md`, `docs/Concurrency.md`, `docs/ExirV3.md`,
+  `CHANGELOG.md` e `VERSIONING.md`. Sem bump de versao/object_format (22).

@@ -360,3 +360,13 @@ e publica os binários da tag.
   copiar/carregar o resultado. Entrou na árvore de trabalho sobre `0.9.0` sem
   bump de versão nem de `object_format` (22): a gramática da Exir, o layout
   `.emo` e a ABI das funções Emux não mudaram.
+- Variádicas e arrays (sobre `0.9.0`, sem bump): packs homogéneos `T[...]`
+  (ABI interna `(T*, u64)`), packs por padrão (`auto[...]`,
+  `(i32 || u32)[...]`) com repasse `args...`, `T[auto]` com `.length`,
+  `.length` em VLAs e interop C variádica via `cimport` em x64. Entrou na
+  árvore de trabalho sem bump de versão nem de `object_format` (22): não há
+  alteração da gramática Exir, do layout `.emo` nem da ABI das funções Emux
+  existentes; `version.json` mantém `compiler: 0.9.0` e `object_format: 22`.
+  Limitação conhecida: `FunctionSignature::VariadicElementType` não é
+  serializado por `SerializeSignature`/`DeserializeSignature`, pelo que packs
+  homogéneos não têm suporte garantido entre módulos/cache.
