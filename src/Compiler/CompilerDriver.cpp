@@ -1646,6 +1646,7 @@ bool CompilerDriver::ProcessCImports(
                 FunctionSignature sig;
                 sig.ReturnType = retType;
                 sig.ParameterTypes = paramTypes;
+                sig.IsVariadic = func.IsVariadic;
                 sig.CallingConvention = Abi::Cdecl;
                 sig.Location = func.Location;
                 sig.IsExported = true;

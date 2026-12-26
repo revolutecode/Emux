@@ -130,6 +130,7 @@ void ValidateModuleCalls(
         }
 
         const FunctionSignature& functionSignature = it->second;
+        const bool isCVariadic = functionSignature.IsVariadic;
         const bool isVariadic = functionSignature.VariadicElementType.has_value();
         std::size_t numberOfParams = functionSignature.ParameterTypes.size();
         const std::size_t fixedParams = isVariadic && numberOfParams > 0
@@ -140,7 +141,7 @@ void ValidateModuleCalls(
         {
             std::size_t numberOfParamsReceived = signature.ParameterTypes.size();
 
-            if (isVariadic)
+            if (isVariadic || isCVariadic)
             {
                 if (numberOfParamsReceived < fixedParams)
                 {
@@ -166,7 +167,9 @@ void ValidateModuleCalls(
                 break;
             }
 
-            const std::size_t checkCount = isVariadic ? numberOfParamsReceived : numberOfParams;
+            const std::size_t checkCount = isVariadic
+                ? numberOfParamsReceived
+                : (isCVariadic ? numberOfParams : numberOfParams);
             for (size_t i = 0; i < checkCount; ++i)
             {
                 const Type& left = signature.ParameterTypes[i];

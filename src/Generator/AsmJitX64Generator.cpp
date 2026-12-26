@@ -1172,6 +1172,10 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
         EMUX_ASM(e.Asm->sub(x86::rsp, imm(reserved)));
     }
 
+    static const x86::Vec win64XmmRegs[4] = { x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3 };
+    const bool isVariadic = inst.Extra->IsVariadic;
+    std::uint8_t sysvXmmUsed = 0;
+
     for (std::size_t i = 0; i < count; ++i)
     {
         const Exir::Value& argument = arguments[i];
@@ -1186,6 +1190,18 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
         if (i < static_cast<std::size_t>(argRegCount))
         {
             EmitOperand(e, argument, type, argRegs[i], slots);
+            if (isVariadic && type.IsFloat())
+            {
+                if (!isSysV)
+                {
+                    // Win64 variadico: float/double precisa estar em GP e XMM.
+                    EMUX_ASM(e.Asm->movq(win64XmmRegs[i], argRegs[i]));
+                }
+                else if (sysvXmmUsed < 8)
+                {
+                    ++sysvXmmUsed;
+                }
+            }
             continue;
         }
 
@@ -1195,6 +1211,12 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
         EMUX_ASM(e.Asm->mov(
             Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
             x86::rax));
+    }
+
+    if (isVariadic && isSysV)
+    {
+        // System V AMD64 variadico: AL indica o numero de registradores XMM usados.
+        EMUX_ASM(e.Asm->mov(x86::eax, imm(sysvXmmUsed)));
     }
 
     EMUX_ASM(e.Asm->call(GetExternal(e, inst.Extra->Text)));

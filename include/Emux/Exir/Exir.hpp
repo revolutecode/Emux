@@ -158,6 +158,7 @@ struct Value
 struct InstructionExtra
 {
     bool IsVolatile = false;
+    bool IsVariadic = false;
     Abi CallConv = Abi::Cdecl;
     std::string Text;             // Simbolo de call, texto de inline asm ou label
     std::vector<Value> Arguments; // Argumentos excedentes de chamadas ou casos de switch

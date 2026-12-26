@@ -359,6 +359,7 @@ struct Declarator
     SourceLocation Location;
     std::uint32_t PointerDepth = 0;
     bool HasParams = false;
+    bool IsVariadic = false;
     bool IsFunctionPointer = false;
     bool IsArray = false;
     std::vector<Parameter> Params;
@@ -775,8 +776,9 @@ private:
         return type;
     }
 
-    std::vector<Parameter> ParseParameters()
+    std::vector<Parameter> ParseParameters(bool* outVariadic = nullptr)
     {
+        if (outVariadic) *outVariadic = false;
         std::vector<Parameter> params;
         if (!Accept("("))
         {
@@ -788,6 +790,7 @@ private:
         {
             if (Is("..."))
             {
+                if (outVariadic) *outVariadic = true;
                 Advance();
                 Accept(",");
                 continue;
@@ -833,7 +836,9 @@ private:
             if (Is("("))
             {
                 decl.HasParams = true;
-                decl.Params = ParseParameters();
+                bool isVar = false;
+                decl.Params = ParseParameters(&isVar);
+                decl.IsVariadic = isVar;
                 continue;
             }
             if (Is("["))
@@ -1042,6 +1047,7 @@ private:
                 TranslatedFunction fn;
                 fn.Name = decl.Name;
                 fn.ReturnType = CombineType(spec, decl, false);
+                fn.IsVariadic = decl.IsVariadic;
                 fn.Location = decl.Location;
                 for (const auto& p : decl.Params)
                 {

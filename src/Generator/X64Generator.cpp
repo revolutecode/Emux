@@ -957,6 +957,9 @@ void X64Generator::EmitInstruction(
                 out << "    sub rsp, " << reserved << "\n";
             }
 
+            const bool isVariadic = inst.Extra->IsVariadic;
+            std::uint8_t sysvXmmUsed = 0;
+
             for (std::size_t i = 0; i < count; ++i)
             {
                 const Exir::Value& argument = coerced[i];
@@ -973,6 +976,18 @@ void X64Generator::EmitInstruction(
                 if (i < static_cast<std::size_t>(argRegCount))
                 {
                     EmitOperand(out, argument, type, argRegs[i], slots);
+                    if (isVariadic && type.IsFloat())
+                    {
+                        if (!isSysV)
+                        {
+                            // Win64 variadico: float/double precisa estar em GP e XMM.
+                            out << "    movq xmm" << i << ", " << argRegs[i] << "\n";
+                        }
+                        else if (sysvXmmUsed < 8)
+                        {
+                            ++sysvXmmUsed;
+                        }
+                    }
                     continue;
                 }
 
@@ -982,6 +997,12 @@ void X64Generator::EmitInstruction(
                     static_cast<std::uint32_t>(8 * (i - argRegCount));
                 EmitOperand(out, argument, type, "rax", slots);
                 out << "    mov qword [rsp + " << stackOffset << "], rax\n";
+            }
+
+            if (isVariadic && isSysV)
+            {
+                // System V AMD64 variadico: AL indica o numero de registradores XMM usados.
+                out << "    mov eax, " << static_cast<unsigned>(sysvXmmUsed) << "\n";
             }
 
             out << "    call " << inst.Extra->Text << "\n";

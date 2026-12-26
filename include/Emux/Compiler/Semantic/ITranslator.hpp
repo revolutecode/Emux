@@ -22,6 +22,7 @@ struct TranslatedFunction
     std::string ReturnType;
     std::vector<std::string> ParameterTypes;
     std::vector<std::string> ParameterNames;
+    bool IsVariadic = false;
     SourceLocation Location;
 };
 

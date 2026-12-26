@@ -2012,6 +2012,7 @@ void SemanticAnalyzer::DeclareFunction(
         .ParameterTypes = {},
         .ParameterRestricted = {},
         .VariadicElementType = std::nullopt,
+        .IsVariadic = false,
         .CallingConvention = AttributeAbi(function.Attrs),
         .Location = function.Name.Location,
         .IsExported = function.IsExported
@@ -3697,7 +3698,9 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
             continue;
         }
 
-        if ((type.IsFloat() || type.IsFixed()) && m_Semantic.Imports.contains(name))
+        const bool isCVariadicImport = functionSignature && functionSignature->IsVariadic;
+        if ((type.IsFloat() || type.IsFixed()) && m_Semantic.Imports.contains(name) &&
+            !(isCVariadicImport && type.IsFloat()))
         {
             // A ABI nativa passa float/ponto fixo em xmm; so a ABI interna do
             // Emux usa registadores inteiros (ou ponteiros para tipos largos).

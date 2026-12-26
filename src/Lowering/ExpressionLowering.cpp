@@ -2243,6 +2243,31 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
                 arg = Coerce(arg, paramTy, ctx);
             }
         }
+        else if (signature && signature->IsVariadic)
+        {
+            // Promocoes padrao de argumentos variadicos em C:
+            //   float (f32) -> double (f64)
+            //   inteiros < 32 bits -> i32 (com sinal) ou u32 (sem sinal)
+            const Type actualTy = FromExirType(arg.Val.Ty);
+            if (actualTy.IsFloat() && actualTy.Bits < 64)
+            {
+                const std::uint32_t convId = ctx.NewTempId();
+                Exir::Instruction convInst;
+                convInst.Op = Exir::OpCode::Conv;
+                convInst.ResultTy = Exir::Type::MakeFloat(64);
+                convInst.DstId = convId;
+                convInst.Operands[0] = arg.Val;
+                ctx.Emit(std::move(convInst));
+                arg = ExprResult{ Exir::Value::MakeTemp(convId, Exir::Type::MakeFloat(64)), false };
+            }
+            else if (actualTy.IsInteger() && actualTy.Bits < 32)
+            {
+                arg = Coerce(
+                    arg,
+                    actualTy.IsSigned() ? Type::MakeSigned(32) : Type::MakeUnsigned(32),
+                    ctx);
+            }
+        }
 
         args.push_back(arg.Val);
     }
@@ -2361,6 +2386,7 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
     inst.Extra = std::make_unique<Exir::InstructionExtra>();
     inst.Extra->Text = callee;
     inst.Extra->Arguments = std::move(args);
+    inst.Extra->IsVariadic = signature ? signature->IsVariadic : false;
     inst.Extra->CallConv = signature ? signature->CallingConvention : Abi::Cdecl;
 
     // O simbolo final (ja resolvido para o import, quando aplicavel) e o que

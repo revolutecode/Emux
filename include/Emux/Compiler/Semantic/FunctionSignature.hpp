@@ -21,6 +21,8 @@ struct FunctionSignature
     // Quando definido, o ultimo parametro e um pack variadico homogeneo T[...]
     // passado na ABI como (T*, u64 length).
     std::optional<Type> VariadicElementType;
+    // Verdadeiro para funcoes variadicas estilo C (...) importadas via cimport.
+    bool IsVariadic = false;
     Abi CallingConvention = Abi::Cdecl;
     SourceLocation Location;
     bool IsExported = true;

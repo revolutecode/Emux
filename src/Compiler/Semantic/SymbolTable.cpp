@@ -306,6 +306,7 @@ std::vector<std::uint8_t> SerializeSignature(const FunctionSignature& sig)
         data.push_back(TypeToByte(p));
     }
     data.push_back(TypeToByte(sig.ReturnType));
+    data.push_back(sig.IsVariadic ? 1u : 0u);
     return data;
 }
 
@@ -314,7 +315,7 @@ std::optional<FunctionSignature> DeserializeSignature(const std::vector<std::uin
     if (data.empty()) return std::nullopt;
 
     std::size_t nParams = data[0];
-    if (data.size() < nParams + 1) return std::nullopt;
+    if (data.size() < nParams + 2) return std::nullopt;
 
     FunctionSignature sig;
     sig.ParameterTypes.reserve(nParams);
@@ -323,6 +324,10 @@ std::optional<FunctionSignature> DeserializeSignature(const std::vector<std::uin
         sig.ParameterTypes.push_back(ByteToType(data[1 + i]));
     }
     sig.ReturnType = ByteToType(data[1 + nParams]);
+    if (data.size() > nParams + 2)
+    {
+        sig.IsVariadic = data[2 + nParams] != 0;
+    }
     sig.CallingConvention = Abi::Cdecl;
     sig.IsExported = true;
 
