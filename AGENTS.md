@@ -33,7 +33,7 @@ Este repositório utiliza uma arquitetura multi-agente (`Commander`, `Planner`, 
   - **Proibição de espera ociosa:** Nunca utilize comandos como `sleep` ou `Start-Sleep` em scripts ou terminal para "aguardar" outros agentes.
   - Se encontrar bloqueios arquiteturais fora do escopo da tarefa, reporta ao `Commander` em vez de improvisar mudanças globais.
 
-- **Reviewer (Auditor Final - Nemotron 3.5 Lightning):**
+- **Reviewer (Auditor Final):**
   - Atua **após** o `Worker` finalizar uma etapa para analisar `git diff`, saídas de compilação, logs de erro e consistência da documentação.
   - Verifica bugs, regressões e aderência ao plano original, retornando apenas pontos acionáveis ao `Commander`.
 
