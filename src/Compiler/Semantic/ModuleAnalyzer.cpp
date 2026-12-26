@@ -130,13 +130,31 @@ void ValidateModuleCalls(
         }
 
         const FunctionSignature& functionSignature = it->second;
+        const bool isVariadic = functionSignature.VariadicElementType.has_value();
         std::size_t numberOfParams = functionSignature.ParameterTypes.size();
+        const std::size_t fixedParams = isVariadic && numberOfParams > 0
+            ? numberOfParams - 1
+            : numberOfParams;
 
         for (const FunctionCallSignature& signature : signatures)
         {
             std::size_t numberOfParamsReceived = signature.ParameterTypes.size();
 
-            if (numberOfParams != numberOfParamsReceived)
+            if (isVariadic)
+            {
+                if (numberOfParamsReceived < fixedParams)
+                {
+                    diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        signature.Location,
+                        "Function '" +
+                        name + "' expects at least " + std::to_string(fixedParams) +
+                        " argument(s), but received " + std::to_string(numberOfParamsReceived)
+                    );
+                    break;
+                }
+            }
+            else if (numberOfParams != numberOfParamsReceived)
             {
                 diagnostics.Add(
                     DiagnosticLevel::Error,
@@ -148,10 +166,13 @@ void ValidateModuleCalls(
                 break;
             }
 
-            for (size_t i = 0; i < numberOfParams; ++i)
+            const std::size_t checkCount = isVariadic ? numberOfParamsReceived : numberOfParams;
+            for (size_t i = 0; i < checkCount; ++i)
             {
                 const Type& left = signature.ParameterTypes[i];
-                const Type& right = functionSignature.ParameterTypes[i];
+                const Type& right = (isVariadic && i >= fixedParams)
+                    ? *functionSignature.VariadicElementType
+                    : functionSignature.ParameterTypes[i];
 
                 if (!left.IsValid() || !right.IsValid()) continue;
 

@@ -203,12 +203,25 @@ Type SemanticAnalyzer::AnalyzeMember(
         baseType = *baseType.Pointee();
     }
 
-    // Propriedade .length para arrays: devolve o numero de elementos (u64).
+    // Propriedade .length para arrays fixos: devolve o numero de elementos (u64).
     if (baseType.IsArray() && node.FieldName.Text == "length")
     {
         node.EvaluatedType = Type::MakeUnsigned(64);
         node.FoldedValue = BigInt::FromUInt64(baseType.ElementCount);
         return node.EvaluatedType;
+    }
+
+    // Propriedade .length para VLAs e parametros variadicos T[...]: valor em runtime (u64).
+    if (node.FieldName.Text == "length" &&
+        node.Children[0]->GetType() == NodeType::VariableCall)
+    {
+        const std::string& varName =
+            static_cast<const VariableCallNode&>(*node.Children[0]).Name.Text;
+        if (m_VlaVariables.contains(varName))
+        {
+            node.EvaluatedType = Type::MakeUnsigned(64);
+            return node.EvaluatedType;
+        }
     }
 
     const StructInfo* info = FindStruct(baseType);
@@ -256,6 +269,49 @@ bool SemanticAnalyzer::AnalyzeAggregate(
     const Type& structType
 )
 {
+    // Inicializador agregado para arrays: { e0, e1, ... }
+    if (structType.IsArray() && structType.SubType)
+    {
+        node.EvaluatedType = structType;
+        if (node.Children.size() > structType.ElementCount)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                node.GetLocation(),
+                "Array initializer has " + std::to_string(node.Children.size()) +
+                " element(s) but array has capacity " +
+                std::to_string(structType.ElementCount) + "."
+            );
+            return false;
+        }
+
+        const Type& elemTy = *structType.SubType;
+        const std::uint32_t elemBytes = elemTy.GetByteSize();
+        bool ok = true;
+        node.FieldOffsets.clear();
+        node.FieldTypes.clear();
+
+        for (std::size_t i = 0; i < node.Children.size(); ++i)
+        {
+            Node& element = *node.Children[i];
+            node.FieldOffsets.push_back(static_cast<std::uint32_t>(i) * elemBytes);
+            node.FieldTypes.push_back(elemTy);
+
+            if (element.GetType() == NodeType::Aggregate)
+            {
+                ok = AnalyzeAggregate(static_cast<AggregateNode&>(element), elemTy) && ok;
+                continue;
+            }
+
+            const Type elemInitTy = AnalyzeExpression(element);
+            if (!elemInitTy.IsValid())
+            {
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
     const StructInfo* info = FindStruct(structType);
     if (!info || !info->LaidOut)
     {
@@ -1014,7 +1070,53 @@ void SemanticAnalyzer::AnalyzeDeclaration(
     {
         const TypeExpression expr = TypeExpressionParser::Parse(variable.Type.Text);
         if (expr.Kind == TypeExpressionKind::Array && expr.Left &&
-            expr.ArrayCount == 0 && !expr.Text.empty())
+            expr.ArrayKind == ArraySizeKind::Auto)
+        {
+            const auto elemType = TypeAnalyzer::ResolveTypeExpression(
+                *expr.Left, m_TypeAnalyzer.MakeTypeResolverContext(ScopePrefixOf(name)));
+            if (elemType && elemType->IsValid())
+            {
+                std::uint32_t inferredCount = 0;
+                Node* init = (!variable.Children.empty() && variable.Children[0])
+                    ? variable.Children[0].get()
+                    : nullptr;
+                if (!init)
+                {
+                    m_Diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        variable.Type.Location,
+                        "Array '" + name + "' with 'auto' size requires an initializer."
+                    );
+                }
+                else if (init->GetType() == NodeType::Aggregate)
+                {
+                    inferredCount = static_cast<std::uint32_t>(init->Children.size());
+                }
+                else
+                {
+                    const Type initTy = AnalyzeExpression(*init);
+                    if (initTy.IsArray())
+                    {
+                        inferredCount = initTy.ElementCount;
+                    }
+                }
+
+                if (inferredCount > 0)
+                {
+                    type = Type::MakeArray(*elemType, inferredCount);
+                }
+                else if (init)
+                {
+                    m_Diagnostics.Add(
+                        DiagnosticLevel::Error,
+                        variable.Type.Location,
+                        "Cannot infer array size for '" + name + "' from initializer."
+                    );
+                }
+            }
+        }
+        else if (expr.Kind == TypeExpressionKind::Array && expr.Left &&
+            expr.ArrayKind == ArraySizeKind::Expr && !expr.Text.empty())
         {
             const auto elemType = TypeAnalyzer::ResolveTypeExpression(
                 *expr.Left, m_TypeAnalyzer.MakeTypeResolverContext(ScopePrefixOf(name)));
@@ -1045,6 +1147,7 @@ void SemanticAnalyzer::AnalyzeDeclaration(
                         variable.VlaCountExpr = std::move(vlaExpr);
                         variable.VlaElementBytes = elemType->GetByteSize();
                         type = Type::MakePointer(*elemType, m_PointerBits);
+                        m_VlaVariables.insert(name);
                     }
                     else if (countTy.IsValid())
                     {
@@ -1378,6 +1481,25 @@ void SemanticAnalyzer::ValidateInitializer(
             "Struct '" + name +
             "' must be left zeroed or initialized from a compatible struct."
         );
+        return;
+    }
+
+    if (type.IsArray() && init->GetType() == NodeType::Aggregate)
+    {
+        if (!isLocal)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                init->GetLocation(),
+                "Global array '" + name +
+                "' cannot take an aggregate initializer; declare it without an "
+                "initializer (zeroed) and assign the elements at runtime."
+            );
+        }
+        else
+        {
+            AnalyzeAggregate(static_cast<AggregateNode&>(*init), type);
+        }
         return;
     }
 
@@ -1889,6 +2011,7 @@ void SemanticAnalyzer::DeclareFunction(
         .ReturnType = funcRetType,
         .ParameterTypes = {},
         .ParameterRestricted = {},
+        .VariadicElementType = std::nullopt,
         .CallingConvention = AttributeAbi(function.Attrs),
         .Location = function.Name.Location,
         .IsExported = function.IsExported
@@ -1939,6 +2062,33 @@ void SemanticAnalyzer::DeclareFunction(
                 });
         }
         Type parameterType = Type::MakeInvalid();
+
+        if(!ptype.has_value() || !ptype->IsValid())
+        {
+            const TypeExpression pExpr = TypeExpressionParser::Parse(param.Type.Text);
+            if (pExpr.Kind == TypeExpressionKind::Array && pExpr.Left &&
+                pExpr.ArrayKind == ArraySizeKind::Variadic)
+            {
+                const auto elemTy = TypeAnalyzer::ResolveTypeExpression(
+                    *pExpr.Left, m_TypeAnalyzer.MakeTypeResolverContext(ptypeScope));
+                if (elemTy && elemTy->IsValid())
+                {
+                    if (&param != &function.Parameters.back())
+                    {
+                        m_Diagnostics.Add(
+                            DiagnosticLevel::Error,
+                            param.Type.Location,
+                            "Variadic parameter '" + pname + "' must be the last parameter of '" + name + "'."
+                        );
+                    }
+                    else
+                    {
+                        ptype = Type::MakePointer(*elemTy, m_PointerBits);
+                        signature.VariadicElementType = *elemTy;
+                    }
+                }
+            }
+        }
 
         if(!ptype.has_value() || !ptype->IsValid())
         {
@@ -2163,6 +2313,14 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
                 : std::nullopt
         );
         m_Semantic.Variables.insert_or_assign(key, param.EvaluatedType);
+
+        // Parametro variadico homogeneo T[...]: permite .length no corpo.
+        const TypeExpression pExpr = TypeExpressionParser::Parse(param.Type.Text);
+        if (pExpr.Kind == TypeExpressionKind::Array &&
+            pExpr.ArrayKind == ArraySizeKind::Variadic)
+        {
+            m_VlaVariables.insert(key);
+        }
     }
 
     for (auto& child : function.Children)
@@ -2177,6 +2335,7 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
         m_Semantic.Variables.erase(local);
         m_Semantic.ConstVariables.erase(local);
         m_Semantic.RestrictedBuffers.erase(local);
+        m_VlaVariables.erase(local);
     }
 
     m_BodyLocals.clear();
@@ -2184,6 +2343,7 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
 
     for (auto it = parameterVariables.rbegin(); it != parameterVariables.rend(); ++it)
     {
+        m_VlaVariables.erase(it->first);
         if (it->second.has_value())
         {
             m_Semantic.Variables.insert_or_assign(it->first, *it->second);

@@ -391,6 +391,7 @@ private:
     // Nomes escopados dos 'local' declarados no corpo em analise; saem do
     // ambito quando AnalyzeFunctionBody termina, como os parametros.
     std::vector<std::string> m_BodyLocals;
+    std::unordered_set<std::string> m_VlaVariables;
 
     // Tipos concretos por nome de parametro durante a declaracao de uma
     // instancia: permite que cada parametro b(auto) infira o seu proprio

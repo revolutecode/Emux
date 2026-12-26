@@ -5,6 +5,7 @@
 
 #include <Emux/Compiler/SourceLocation.hpp>
 
+#include <optional>
 #include <vector>
 
 namespace Emux
@@ -17,6 +18,9 @@ struct FunctionSignature
     // [[restrict]] por parametro; por omissao, usings restritos mantem a
     // restricao e tipos anonimos usam semelhanca estrutural.
     std::vector<bool> ParameterRestricted;
+    // Quando definido, o ultimo parametro e um pack variadico homogeneo T[...]
+    // passado na ABI como (T*, u64 length).
+    std::optional<Type> VariadicElementType;
     Abi CallingConvention = Abi::Cdecl;
     SourceLocation Location;
     bool IsExported = true;

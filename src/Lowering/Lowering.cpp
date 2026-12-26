@@ -20,6 +20,7 @@
 #include "Emux/Utilities/NumericLiteral.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
 #include "Emux/Compiler/Semantic/SemanticSupport.hpp"
+#include "Emux/Compiler/Semantic/TypeExpressionParser.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -540,6 +541,39 @@ void Lowering::LowerDeclaration(const DeclarationNode& node)
             storeInst.Operands[0] = Exir::Value::MakeTemp(allocaId, ptrTy);
             storeInst.Operands[1] = dst;
             m_Context->Emit(std::move(storeInst));
+
+            // Guarda a contagem em runtime num slot local u64 para .length.
+            const std::uint32_t lenSlotId = m_Context->localCounter++;
+            const Exir::Type lenTy = Exir::Type::MakeUnsigned(64);
+            Exir::LocalSlot lenSlot;
+            lenSlot.Id = lenSlotId;
+            lenSlot.Name = "__vla_len_" + std::to_string(lenSlotId);
+            lenSlot.Ty = lenTy;
+            lenSlot.ByteSize = 8;
+            m_Context->CurrentFunction->Locals.push_back(std::move(lenSlot));
+
+            const Exir::Value lenDst = EmitAddress(
+                *m_Context,
+                Exir::Value::MakeLocal(lenSlotId, lenTy),
+                Type::MakeUnsigned(64));
+            Exir::Value lenVal = countRes.Val;
+            if (lenVal.Ty != lenTy)
+            {
+                lenVal = ExpressionLowering::Coerce(countRes, Type::MakeUnsigned(64), *m_Context).Val;
+            }
+            Exir::Instruction storeLen;
+            storeLen.Op = Exir::OpCode::Store;
+            storeLen.ResultTy = lenTy;
+            storeLen.Operands[0] = lenVal;
+            storeLen.Operands[1] = lenDst;
+            m_Context->Emit(std::move(storeLen));
+
+            m_Context->vlaLengthSlots[node.Name.Text] = lenSlotId;
+            const auto sep = node.Name.Text.rfind("::");
+            if (sep != std::string::npos)
+            {
+                m_Context->vlaLengthSlots[node.Name.Text.substr(sep + 2)] = lenSlotId;
+            }
             return;
         }
 
@@ -831,6 +865,35 @@ void Lowering::LowerFunction(const FunctionNode& node)
 
         params.push_back(ParamAbi{
             paramName, scopedName, moduleScopedName, frontTy, slotId, byPointer });
+
+        // Parametro variadico homogeneo T[...]: acrescenta o parametro oculto
+        // de contagem (u64) imediatamente apos o ponteiro T*.
+        const TypeExpression pExpr = TypeExpressionParser::Parse(param.Type.Text);
+        if (pExpr.Kind == TypeExpressionKind::Array &&
+            pExpr.ArrayKind == ArraySizeKind::Variadic)
+        {
+            const std::uint32_t lenSlotId = m_Context->localCounter++;
+            const Exir::Type lenTy = Exir::Type::MakeUnsigned(64);
+
+            Exir::LocalSlot lenSlot;
+            lenSlot.Id = lenSlotId;
+            lenSlot.Name = paramName + "__len";
+            lenSlot.Ty = lenTy;
+            lenSlot.ByteSize = 8;
+            func->Locals.push_back(std::move(lenSlot));
+
+            Exir::Parameter lenParam;
+            lenParam.Name = paramName + "__len";
+            lenParam.Ty = lenTy;
+            func->Parameters.push_back(std::move(lenParam));
+
+            m_Context->vlaLengthSlots[paramName] = lenSlotId;
+            m_Context->vlaLengthSlots[scopedName] = lenSlotId;
+            if (!moduleScopedName.empty())
+            {
+                m_Context->vlaLengthSlots[moduleScopedName] = lenSlotId;
+            }
+        }
     }
 
     // Associa os nomes do frontend ao slot que o corpo deve usar. Nos

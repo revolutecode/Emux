@@ -51,6 +51,7 @@ public:
         functionSignatures.clear();
         localSlotIds.clear();
         localTypes.clear();
+        vlaLengthSlots.clear();
         globalIds.clear();
         externGlobalIds.clear();
         externalGlobalIdSet.clear();
@@ -419,6 +420,10 @@ public:
         return text;
     }
 
+    // Mapeia nome de VLA ou parametro variadico T[...] -> LocalSlot u64
+    // que guarda o numero de elementos em tempo de execucao (.length).
+    std::unordered_map<std::string, std::uint32_t> vlaLengthSlots;
+
     void ResetFunction()
     {
         funcName.clear();
@@ -433,6 +438,7 @@ public:
         currentLocation.Column = 0;
         localSlotIds.clear();
         localTypes.clear();
+        vlaLengthSlots.clear();
         loopStack.clear();
         currentSretSlot.reset();
         currentSretBytes = 0;

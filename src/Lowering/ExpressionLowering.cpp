@@ -2187,7 +2187,14 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
     }
 
     std::vector<Exir::Value> args;
-    for (std::size_t i = 0; i < node.Children.size(); ++i)
+    const bool isHomogeneousVariadic =
+        signature && signature->VariadicElementType.has_value() &&
+        !signature->ParameterTypes.empty();
+    const std::size_t fixedArgCount = isHomogeneousVariadic
+        ? signature->ParameterTypes.size() - 1
+        : node.Children.size();
+
+    for (std::size_t i = 0; i < fixedArgCount && i < node.Children.size(); ++i)
     {
         const auto& argNode = node.Children[i];
         ExprResult arg = GetValue(*argNode, ctx);
@@ -2238,6 +2245,77 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         }
 
         args.push_back(arg.Val);
+    }
+
+    // Variadica homogenea T[...]: materializa os argumentos extras numa regiao
+    // contigua na stack do chamador e passa (ptr, length).
+    if (isHomogeneousVariadic)
+    {
+        const Type& elemTy = *signature->VariadicElementType;
+        const std::uint32_t elemBytes = elemTy.GetByteSize() > 0 ? elemTy.GetByteSize() : 1u;
+        const std::size_t varCount = node.Children.size() > fixedArgCount
+            ? node.Children.size() - fixedArgCount
+            : 0;
+        const Exir::Type elemPtrTy = ToExirPointer(elemTy, ctx.pointerBits);
+        const Exir::Type lenTy = Exir::Type::MakeUnsigned(64);
+
+        if (varCount == 0)
+        {
+            args.push_back(Exir::Value::MakeConstant(0, elemPtrTy));
+            args.push_back(Exir::Value::MakeConstant(0, lenTy));
+        }
+        else
+        {
+            const std::uint32_t regionSlot =
+                ctx.NewRegionLocal(static_cast<std::uint32_t>(varCount) * elemBytes);
+            const std::uint32_t addrId = ctx.NewTempId();
+            Exir::Instruction addrInst;
+            addrInst.Op = Exir::OpCode::Addr;
+            addrInst.ResultTy = elemPtrTy;
+            addrInst.DstId = addrId;
+            addrInst.Operands[0] = Exir::Value::MakeLocal(
+                regionSlot, ToExirType(Type::MakeUnsigned(8)));
+            ctx.Emit(std::move(addrInst));
+            const Exir::Value basePtr = Exir::Value::MakeTemp(addrId, elemPtrTy);
+
+            for (std::size_t k = 0; k < varCount; ++k)
+            {
+                const auto& argNode = node.Children[fixedArgCount + k];
+                ExprResult arg = GetValue(*argNode, ctx);
+                if (arg.Val.Ty != ToExirType(elemTy) && !IsAggregateValue(elemTy))
+                {
+                    arg = Coerce(arg, elemTy, ctx);
+                }
+
+                Exir::Value slotPtr = basePtr;
+                if (k > 0)
+                {
+                    slotPtr = EmitGep(
+                        ExprResult{ basePtr, false },
+                        ExprResult{ Exir::Value::MakeConstant(k, Exir::Type::MakeUnsigned(ctx.pointerBits)), false },
+                        elemBytes,
+                        Type::MakePointer(elemTy, ctx.pointerBits),
+                        ctx).Val;
+                }
+
+                if (IsAggregateValue(elemTy))
+                {
+                    EmitRegionCopy(ctx, slotPtr, arg.Val, elemBytes);
+                }
+                else
+                {
+                    Exir::Instruction st;
+                    st.Op = Exir::OpCode::Store;
+                    st.ResultTy = ToExirType(elemTy);
+                    st.Operands[0] = arg.Val;
+                    st.Operands[1] = slotPtr;
+                    ctx.Emit(std::move(st));
+                }
+            }
+
+            args.push_back(basePtr);
+            args.push_back(Exir::Value::MakeConstant(varCount, lenTy));
+        }
     }
 
     // Retorno oculto (ABI C): o chamador reserva uma regiao propria na frame e
@@ -2766,6 +2844,42 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                         Exir::Value::MakeConstant(
                             baseTy.ElementCount, Exir::Type::MakeUnsigned(64)),
                         false };
+                }
+                if (member.Children[0]->GetType() == NodeType::VariableCall)
+                {
+                    const std::string& varName =
+                        static_cast<const VariableCallNode&>(*member.Children[0]).Name.Text;
+                    auto it = ctx.vlaLengthSlots.find(varName);
+                    if (it == ctx.vlaLengthSlots.end())
+                    {
+                        const auto sep = varName.rfind("::");
+                        if (sep != std::string::npos)
+                        {
+                            it = ctx.vlaLengthSlots.find(varName.substr(sep + 2));
+                        }
+                    }
+                    if (it != ctx.vlaLengthSlots.end())
+                    {
+                        const Exir::Type lenTy = Exir::Type::MakeUnsigned(64);
+                        const Exir::Type lenPtrTy = Exir::Type::MakePointer(lenTy, ctx.pointerBits);
+                        const std::uint32_t addrId = ctx.NewTempId();
+                        Exir::Instruction addrInst;
+                        addrInst.Op = Exir::OpCode::Addr;
+                        addrInst.ResultTy = lenPtrTy;
+                        addrInst.DstId = addrId;
+                        addrInst.Operands[0] = Exir::Value::MakeLocal(it->second, lenTy);
+                        ctx.Emit(std::move(addrInst));
+
+                        const std::uint32_t loadId = ctx.NewTempId();
+                        Exir::Instruction loadInst;
+                        loadInst.Op = Exir::OpCode::Load;
+                        loadInst.ResultTy = lenTy;
+                        loadInst.DstId = loadId;
+                        loadInst.Operands[0] = Exir::Value::MakeTemp(addrId, lenPtrTy);
+                        ctx.Emit(std::move(loadInst));
+
+                        return ExprResult{ Exir::Value::MakeTemp(loadId, lenTy), false };
+                    }
                 }
             }
             ExprResult addr = GetAddress(node, ctx);
