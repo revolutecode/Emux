@@ -87,4 +87,14 @@ bool CompileCToObjectFile(
     std::string* outError = nullptr
 );
 
+// Pre-processa um arquivo C/header usando libtcc (TCC_OUTPUT_PREPROCESS),
+// expandindo macros (#define), condicionais (#ifdef) e #include.
+bool PreprocessCFile(
+    const std::filesystem::path& sourcePath,
+    const std::vector<std::filesystem::path>& includeDirs,
+    const std::filesystem::path& tccRuntimeDir,
+    std::string& outPreprocessed,
+    std::string* outError = nullptr
+);
+
 } // namespace Emux

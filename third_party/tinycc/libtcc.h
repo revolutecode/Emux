@@ -71,6 +71,9 @@ LIBTCCAPI int tcc_set_output_type(TCCState *s, int output_type);
 #define TCC_OUTPUT_OBJ      3 /* object file */
 #define TCC_OUTPUT_PREPROCESS 5 /* only preprocess */
 
+/* set output FILE* stream for TCC_OUTPUT_PREPROCESS (defaults to stdout) */
+LIBTCCAPI void tcc_set_ppfp(TCCState *s, void *fp);
+
 /* equivalent to -Lpath option */
 LIBTCCAPI int tcc_add_library_path(TCCState *s, const char *pathname);
 

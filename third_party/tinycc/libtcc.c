@@ -916,6 +916,11 @@ LIBTCCAPI TCCState *tcc_new(void)
     return s;
 }
 
+LIBTCCAPI void tcc_set_ppfp(TCCState *s, void *fp)
+{
+    if (s) s->ppfp = fp ? (FILE *)fp : stdout;
+}
+
 LIBTCCAPI void tcc_delete(TCCState *s1)
 {
     /* free sections */

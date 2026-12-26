@@ -883,6 +883,7 @@ int BuiltinLinker::Link(const LinkRequest& request)
     {
         const std::filesystem::path defDir = request.TccRuntimeDir / "lib";
         LoadDefFile(defDir / "kernel32.def", "kernel32.dll", exportToDll);
+        LoadDefFile(defDir / "msvcrt.def", "msvcrt.dll", exportToDll);
         for (const std::string& lib : request.Libraries)
         {
             const std::string base = StripLibSuffix(lib);

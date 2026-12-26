@@ -231,16 +231,6 @@ bool CompileCToObjectFile(
         tcc_add_include_path(state, includeDir.string().c_str());
     }
 
-    // Tal como o TccLinker, disponibiliza o stub alloca para VLAs no objeto.
-    const std::filesystem::path allocaSource = tccRuntimeDir / "lib" / "alloca.S";
-    if (std::filesystem::exists(allocaSource) &&
-        tcc_add_file(state, allocaSource.string().c_str()) != 0)
-    {
-        tcc_delete(state);
-        if (outError) *outError = log.empty() ? "TccCompiler: could not add the tcc alloca stub.\n" : log;
-        return false;
-    }
-
     // Todos os blocos sao compilados no mesmo estado TCC, tal como o
     // TccLinker faz em memoria: simbolos de um bloco ficam visiveis nos
     // seguintes. O resultado e um unico objeto relocavel.
@@ -266,6 +256,88 @@ bool CompileCToObjectFile(
     (void)codeBlocks;
     (void)outputPath;
     (void)tccRuntimeDir;
+    if (outError) *outError = "TccCompiler: libtcc is only available on Windows in this phase.\n";
+    return false;
+#endif
+}
+
+bool PreprocessCFile(
+    const std::filesystem::path& sourcePath,
+    const std::vector<std::filesystem::path>& includeDirs,
+    const std::filesystem::path& tccRuntimeDir,
+    std::string& outPreprocessed,
+    std::string* outError
+)
+{
+#ifdef _WIN32
+    std::string log;
+    TCCState* state = tcc_new();
+    if (!state)
+    {
+        if (outError) *outError = "TccCompiler: could not create a TinyCC state for preprocessing.\n";
+        return false;
+    }
+
+    tcc_set_error_func(state, &log, CollectError);
+    tcc_set_lib_path(state, tccRuntimeDir.string().c_str());
+
+    if (tcc_set_output_type(state, TCC_OUTPUT_PREPROCESS) != 0)
+    {
+        tcc_delete(state);
+        if (outError) *outError = log.empty() ? "TccCompiler: could not configure TinyCC for preprocessing.\n" : log;
+        return false;
+    }
+
+    for (const std::filesystem::path& includeDir : includeDirs)
+    {
+        if (includeDir.empty()) continue;
+        tcc_add_include_path(state, includeDir.string().c_str());
+    }
+
+    std::error_code ec;
+    const std::filesystem::path tempPath =
+        std::filesystem::temp_directory_path(ec) /
+        ("emux_pp_" + std::to_string(std::hash<std::string>{}(sourcePath.string())) + ".i");
+    FILE* ppFile = std::fopen(tempPath.string().c_str(), "wb");
+    if (!ppFile)
+    {
+        tcc_delete(state);
+        if (outError) *outError = "TccCompiler: could not open temporary file for preprocessing.\n";
+        return false;
+    }
+
+    tcc_set_ppfp(state, ppFile);
+    const int rc = tcc_add_file(state, sourcePath.string().c_str());
+    std::fflush(ppFile);
+    std::fclose(ppFile);
+    tcc_delete(state);
+
+    if (rc != 0)
+    {
+        std::filesystem::remove(tempPath, ec);
+        if (outError) *outError = log.empty() ? "TccCompiler: preprocessing failed.\n" : log;
+        return false;
+    }
+
+    std::ifstream in(tempPath, std::ios::in | std::ios::binary);
+    if (!in)
+    {
+        std::filesystem::remove(tempPath, ec);
+        if (outError) *outError = "TccCompiler: could not read preprocessed output.\n";
+        return false;
+    }
+
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    outPreprocessed = ss.str();
+    in.close();
+    std::filesystem::remove(tempPath, ec);
+    return true;
+#else
+    (void)sourcePath;
+    (void)includeDirs;
+    (void)tccRuntimeDir;
+    (void)outPreprocessed;
     if (outError) *outError = "TccCompiler: libtcc is only available on Windows in this phase.\n";
     return false;
 #endif

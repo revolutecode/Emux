@@ -1106,8 +1106,8 @@ bool CompilerDriver::RunSemantic(
 namespace
 {
 
-// Converte uma string de tipo Emux (ex.: "i32", "u64", "f32", "u8*") para um
-// objeto Type. Devolve u64 se o tipo nao for reconhecido.
+// Converte uma string de tipo Emux (ex.: "i32", "u64", "f32", "u8*", "u8**")
+// para um objeto Type. Devolve u64 se o tipo nao for reconhecido.
 Type StringToEmuxType(std::string_view typeStr)
 {
     std::string t{std::string(typeStr)};
@@ -1116,15 +1116,17 @@ Type StringToEmuxType(std::string_view typeStr)
     if (first == std::string::npos) return Type::MakeUnsigned(64);
     t = t.substr(first, last - first + 1);
 
-    bool isPtr = false;
-    if (!t.empty() && t.back() == '*')
+    int ptrDepth = 0;
+    while (!t.empty() && t.back() == '*')
     {
-        isPtr = true;
+        ++ptrDepth;
         t.pop_back();
         first = t.find_first_not_of(" \t");
         last = t.find_last_not_of(" \t");
         if (first != std::string::npos)
             t = t.substr(first, last - first + 1);
+        else
+            t.clear();
     }
 
     Type base;
@@ -1141,11 +1143,49 @@ Type StringToEmuxType(std::string_view typeStr)
     else if (t == "f64") base = Type::MakeFloat(64);
     else base = Type::MakeUnsigned(64);
 
-    if (isPtr)
+    for (int i = 0; i < ptrDepth; ++i)
     {
-        return Type::MakePointer(base, 64);
+        base = Type::MakePointer(base, 64);
     }
     return base;
+}
+
+std::uint32_t CNaturalFieldAlign(const Type& ty, const SemanticContext& sem)
+{
+    if (const StructInfo* st = FindStruct(sem, ty))
+    {
+        return st->Align > 0 ? st->Align : 1u;
+    }
+    const std::uint32_t bits = ty.IsArray() && ty.SubType ? ty.SubType->Bits : ty.Bits;
+    if (bits <= 8) return 1;
+    if (bits <= 16) return 2;
+    if (bits <= 32) return 4;
+    return 8;
+}
+
+std::uint32_t CRoundUpTo(std::uint32_t value, std::uint32_t align)
+{
+    if (align <= 1) return value;
+    return ((value + align - 1) / align) * align;
+}
+
+std::string StripCTypeQualifiers(std::string_view raw)
+{
+    std::istringstream iss{std::string(raw)};
+    std::string word;
+    std::string out;
+    while (iss >> word)
+    {
+        if (word == "const" || word == "volatile" || word == "restrict" ||
+            word == "__restrict" || word == "__restrict__" ||
+            word == "struct" || word == "union" || word == "enum")
+        {
+            continue;
+        }
+        if (!out.empty()) out.push_back(' ');
+        out += word;
+    }
+    return out;
 }
 
 // Aplica a cadeia de operadores de cimport (rmpx/rmsx/regex/addpx/addsx) ao
@@ -1353,9 +1393,29 @@ bool CompilerDriver::ProcessCImports(
                 }
             }
 
-            // Traduz o header C usando o tradutor C (via interface ITranslator).
+            // Pre-processa o header C via libtcc (expande #include, #define e
+            // #ifdef) antes de entregar ao CTranslator. Se o pre-processamento
+            // falhar, faz fallback para o parse direto do arquivo original.
             std::string err;
-            auto interpretation = translator->Translate(resolvedPath, &err);
+            std::optional<TranslationResult> interpretation;
+            std::vector<fs::path> ppIncludeDirs = module.Frontend.Project.include;
+            if (!resolvedPath.parent_path().empty())
+            {
+                ppIncludeDirs.push_back(resolvedPath.parent_path());
+            }
+            const fs::path tccRuntimeDir =
+                ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
+            std::string preprocessed;
+            std::string ppErr;
+            if (PreprocessCFile(resolvedPath, ppIncludeDirs, tccRuntimeDir, preprocessed, &ppErr))
+            {
+                interpretation = translator->TranslateString(
+                    preprocessed, resolvedPath.filename().string(), &err);
+            }
+            else
+            {
+                interpretation = translator->Translate(resolvedPath, &err);
+            }
             if (!interpretation)
             {
                 diagnostics.Add(
@@ -1367,7 +1427,147 @@ bool CompilerDriver::ProcessCImports(
                 return false;
             }
 
-            // Registra cada funcao extraida na tabela de simbolos unificada.
+            // 1. Coleta typedefs simples do header/arquivo C para resolver
+            // aliases como 'typedef struct foo foo;'.
+            std::unordered_map<std::string, std::string> cTypedefs;
+            for (const auto& td : interpretation->Typedefs)
+            {
+                if (!td.Alias.empty() && !td.TargetType.empty())
+                {
+                    cTypedefs[td.Alias] = td.TargetType;
+                }
+            }
+
+            // Mapa local de nome C (ex.: "Rect4") -> chave canonica Emux da struct.
+            std::unordered_map<std::string, std::string> cStructKeys;
+            for (const auto& str : interpretation->Structs)
+            {
+                if (str.Name.empty()) continue;
+                std::string exposedName = str.Name;
+                if (!ApplyCImportOperators(exposedName, cimport.Operators, str.Location, diagnostics))
+                {
+                    return false;
+                }
+                const std::string qualifiedName = cimport.ModuleName + "::" + exposedName;
+                cStructKeys[str.Name] = qualifiedName;
+            }
+
+            auto resolveCType = [&](std::string_view rawType) -> std::optional<Type>
+            {
+                std::string cur = StripCTypeQualifiers(rawType);
+                for (int depth = 0; depth < 8; ++depth)
+                {
+                    auto tdIt = cTypedefs.find(cur);
+                    if (tdIt == cTypedefs.end()) break;
+                    cur = StripCTypeQualifiers(tdIt->second);
+                }
+
+                int ptrDepth = 0;
+                while (!cur.empty() && cur.back() == '*')
+                {
+                    ++ptrDepth;
+                    cur.pop_back();
+                    cur = StripCTypeQualifiers(cur);
+                }
+
+                if (auto stIt = cStructKeys.find(cur); stIt != cStructKeys.end())
+                {
+                    if (auto rIt = module.Semantic.ResolvedTypes.find(stIt->second);
+                        rIt != module.Semantic.ResolvedTypes.end() && rIt->second.IsValid())
+                    {
+                        Type base = rIt->second;
+                        for (int p = 0; p < ptrDepth; ++p)
+                        {
+                            base = Type::MakePointer(base, 64);
+                        }
+                        return base;
+                    }
+                }
+
+                if (auto mapped = translator->MapTypeToEmux(cur))
+                {
+                    Type base = StringToEmuxType(*mapped);
+                    for (int p = 0; p < ptrDepth; ++p)
+                    {
+                        base = Type::MakePointer(base, 64);
+                    }
+                    return base;
+                }
+                if (ptrDepth > 0)
+                {
+                    Type base = Type::MakeUnsigned(8);
+                    for (int p = 0; p < ptrDepth; ++p)
+                    {
+                        base = Type::MakePointer(base, 64);
+                    }
+                    return base;
+                }
+                return std::nullopt;
+            };
+
+            // 2. Registra structs extraidas ANTES das funcoes, calculando o
+            // layout C natural (alinhamento = maxFieldAlign) para que funcoes
+            // que recebem ou devolvem structs por valor usem a ABI correta.
+            for (const auto& str : interpretation->Structs)
+            {
+                if (str.Name.empty()) continue;
+                std::string exposedName = str.Name;
+                if (!ApplyCImportOperators(exposedName, cimport.Operators, str.Location, diagnostics))
+                {
+                    return false;
+                }
+
+                const std::string qualifiedName = cimport.ModuleName + "::" + exposedName;
+
+                StructInfo info;
+                info.Name = qualifiedName;
+                std::uint32_t offset = 0;
+                std::uint32_t maxAlign = 1;
+                bool layoutOk = !str.Fields.empty();
+
+                for (const auto& [fieldName, fieldTypeStr] : str.Fields)
+                {
+                    auto fieldTyOpt = resolveCType(fieldTypeStr);
+                    if (!fieldTyOpt || !fieldTyOpt->IsValid() || fieldTyOpt->IsVoid())
+                    {
+                        layoutOk = false;
+                        break;
+                    }
+                    const std::uint32_t fieldAlign = CNaturalFieldAlign(*fieldTyOpt, module.Semantic);
+                    maxAlign = std::max(maxAlign, fieldAlign);
+                    offset = CRoundUpTo(offset, fieldAlign);
+
+                    StructField f;
+                    f.Name = fieldName;
+                    f.Ty = *fieldTyOpt;
+                    f.OffsetBytes = offset;
+                    info.Fields.push_back(std::move(f));
+
+                    offset += fieldTyOpt->GetByteSize();
+                }
+
+                if (layoutOk)
+                {
+                    info.Align = maxAlign;
+                    info.SizeBytes = CRoundUpTo(offset, maxAlign);
+                    info.LaidOut = true;
+                    info.IsExported = true;
+                    const Type structTy = Type::MakeNominal(
+                        qualifiedName, Type::MakeBuffer(info.SizeBytes * 8));
+                    module.Semantic.Structs[qualifiedName] = std::move(info);
+                    module.Semantic.ResolvedTypes[qualifiedName] = structTy;
+                }
+
+                SymbolEntry entry;
+                entry.current_name = exposedName;
+                entry.internal_name = str.Name;
+                entry.location = str.Location;
+                entry.kind = SymbolKind::Struct;
+                entry.is_exported = true;
+                module.Semantic.Symbols.insert(module.Name, entry);
+            }
+
+            // 3. Registra cada funcao extraida na tabela de simbolos unificada.
             // O current_name e o nome qualificado: Modulo::FuncaoC
             // (ex: Math::add), pois o parser agora suporta '::'.
             for (const auto& func : interpretation->Functions)
@@ -1387,9 +1587,9 @@ bool CompilerDriver::ProcessCImports(
                 entry.kind = SymbolKind::Function;
                 entry.is_exported = true;
 
-                // Converte tipos C para Emux usando o tradutor.
-                auto retTypeOpt = translator->MapTypeToEmux(func.ReturnType);
-                Type retType = StringToEmuxType(retTypeOpt ? *retTypeOpt : "u64");
+                // Converte tipos C para Emux (incluindo structs C registradas acima).
+                auto retTypeOpt = resolveCType(func.ReturnType);
+                Type retType = retTypeOpt ? *retTypeOpt : Type::MakeUnsigned(64);
                 if (!retTypeOpt)
                 {
                     diagnostics.Add(
@@ -1404,10 +1604,10 @@ bool CompilerDriver::ProcessCImports(
                 std::vector<Type> paramTypes;
                 for (const auto& paramTypeStr : func.ParameterTypes)
                 {
-                    auto paramTypeOpt = translator->MapTypeToEmux(paramTypeStr);
+                    auto paramTypeOpt = resolveCType(paramTypeStr);
                     if (paramTypeOpt)
                     {
-                        paramTypes.push_back(StringToEmuxType(*paramTypeOpt));
+                        paramTypes.push_back(*paramTypeOpt);
                     }
                     else
                     {
@@ -1465,28 +1665,6 @@ bool CompilerDriver::ProcessCImports(
                     .ParameterTypes = sig.ParameterTypes,
                     .Location = func.Location,
                 });
-            }
-
-            // Registra structs extraidas.
-            for (const auto& str : interpretation->Structs)
-            {
-                std::string exposedName = str.Name;
-                if (!ApplyCImportOperators(exposedName, cimport.Operators, str.Location, diagnostics))
-                {
-                    return false;
-                }
-
-                SymbolEntry entry;
-                entry.current_name = exposedName;
-                entry.internal_name = str.Name;
-                entry.location = str.Location;
-                entry.kind = SymbolKind::Struct;
-                entry.is_exported = true;
-
-                if (!module.Semantic.Symbols.insert(module.Name, entry))
-                {
-                    continue;
-                }
             }
         }
     }
@@ -2046,6 +2224,34 @@ bool CompilerDriver::RunLink(
     const fs::path linkLog = layout.LinkDir / "link.log";
     LinkRequest request;
     request.Objects = objects;
+    // Adiciona objetos .o gerados a partir de fontes .c em 'sources'
+    // (compilados separadamente em CompileProject via libtcc), um por um.
+    for (const fs::path& source : project.sources)
+    {
+        const std::string ext = source.extension().string();
+        if (ext == ".c" || ext == ".C")
+        {
+            const fs::path cObjectPath = layout.ObjDir / (source.filename().string() + ".o");
+            if (project.target == TargetFormat::Elf)
+            {
+                request.Objects.push_back(cObjectPath);
+            }
+            else
+            {
+                // Os objetos Emux para PE sao COFF; converte o objeto ELF produzido
+                // pelo TinyCC para COFF antes de entregar ao linker.
+                const fs::path coffObjectPath = layout.LinkDir / (source.filename().string() + ".coff.obj");
+                std::string convertError;
+                if (!ConvertElfObjectFileToCoff(cObjectPath, coffObjectPath, convertError))
+                {
+                    diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
+                        "Could not convert project C object to COFF: " + convertError);
+                    return false;
+                }
+                request.Objects.push_back(coffObjectPath);
+            }
+        }
+    }
     request.Output = layout.ExePath;
     request.LogPath = linkLog;
     request.Arch = project.arch;
@@ -2176,29 +2382,14 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
     if (!AggregateModules(project, sourceModules, modules, diagnostics)) return false;
     if (diagnostics.HasErrors()) return false;
 
-    // Arquivos .c em 'sources' entram no objeto C como unidades de traducao
-    // independentes do frontend Emux (compiladas pelo libtcc no link).
+    // Arquivos .c em 'sources' sao unidades de traducao diretas: nao sao
+    // injetados como CCode num unico modulo. Eles sao compilados como objetos
+    // .o separados (veja abaixo, apos a criacao do layout) e ligados via
+    // request.Objects. Apenas headers via cimport seguem o fluxo de CCode.
     if (!cSources.empty())
     {
-        for (const fs::path& cSource : cSources)
-        {
-            std::ifstream cFile(cSource, std::ios::in | std::ios::binary);
-            if (!cFile)
-            {
-                diagnostics.Add(
-                    DiagnosticCode::E0400_CodegenError,
-                    DiagnosticLevel::Fatal,
-                    SourceLocation{},
-                    "Could not read C source file '" + cSource.string() + "'."
-                );
-                return false;
-            }
-            std::stringstream cBuffer;
-            cBuffer << cFile.rdbuf();
-            modules.front().CCode.push_back(
-                "#line 1 \"" + cSource.generic_string() + "\"\n" + cBuffer.str()
-            );
-        }
+        // Nao ha injecao aqui; a compilacao ocorre mais abaixo, quando
+        // 'layout.ObjDir' ja esta disponivel.
     }
 
     // A traducao C e uma etapa opcional: so corre quando existe pelo menos
@@ -2231,6 +2422,58 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
 
     BuildLayout layout;
     if (!PrepareBuildLayout(project, projectInterface, modules, layout, diagnostics)) return false;
+
+    // Compila cada .c em 'sources' como um objeto .o separado via libtcc.
+    // Cada fonte e uma unidade de traducao independente: um objeto por arquivo,
+    // colocado em layout.ObjDir com nome baseado no ficheiro fonte (ex.: foo.c.o).
+    if (!cSources.empty())
+    {
+        // Diretorios de include: do projeto mais o diretorio de cada fonte .c.
+        std::vector<fs::path> cIncludeDirs = project.include;
+        for (const fs::path& source : cSources)
+        {
+            cIncludeDirs.push_back(source.parent_path());
+        }
+
+        const fs::path tccRuntimeDir =
+            ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
+
+        for (const fs::path& cSource : cSources)
+        {
+            std::ifstream cFile(cSource, std::ios::in | std::ios::binary);
+            if (!cFile)
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Fatal,
+                    SourceLocation{},
+                    "Could not read C source file '" + cSource.string() + "'."
+                );
+                return false;
+            }
+            std::stringstream cBuffer;
+            cBuffer << cFile.rdbuf();
+
+            const fs::path objectPath = layout.ObjDir / (cSource.filename().string() + ".o");
+            std::string cError;
+            if (!CompileCToObjectFile(
+                    { cBuffer.str() },
+                    cIncludeDirs,
+                    objectPath,
+                    tccRuntimeDir,
+                    &cError))
+            {
+                diagnostics.Add(
+                    DiagnosticCode::E0400_CodegenError,
+                    DiagnosticLevel::Fatal,
+                    SourceLocation{},
+                    "Could not compile C source file '" + cSource.string() + "': " + cError
+                );
+                return false;
+            }
+        }
+    }
+
     if (m_Options.dumpAst) DumpAstSidecar(layout.Base, modules);
     if (!RunLowering(modules, project, jobs, diagnostics)) return false;
 

@@ -1119,10 +1119,12 @@ void TypeAnalyzer::ComputeStructLayout(
         return;
     }
 
-    const std::uint32_t nativeWord = m_PointerBits / 8;
+    // Em C (Win64 / System V AMD64 / i386), o alinhamento natural de uma struct
+    // e o maior alinhamento entre os seus campos — sem piso na palavra nativa.
+    // [[packed]] forca alinhamento 1 (equivalente a #pragma pack(1)).
     const std::uint32_t structAlign = alignOverride != 0
         ? alignOverride
-        : (packed ? 1 : std::max(maxFieldAlign, nativeWord));
+        : (packed ? 1 : maxFieldAlign);
 
     info.Fields = std::move(fields);
     info.Align = structAlign;

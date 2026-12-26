@@ -1274,7 +1274,41 @@ ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx)
     const std::uint32_t ptrBits = ctx.pointerBits;
     const std::uint32_t ptrBytes = ptrBits / 8;
 
-    const Type returnType = callNode->EvaluatedType;
+    // Detecta chamada indireta via ponteiro de funcao.
+    bool isPtrCall = false;
+    Type fpTy;
+    if (callNode->IsIndirectCall && callNode->CalleeBase)
+    {
+        fpTy = callNode->CalleeBase->EvaluatedType;
+        if (fpTy.IsFunctionPointer()) isPtrCall = true;
+    }
+    else if (!callNode->Name.Text.empty())
+    {
+        // First, check if the name refers to a local variable with function pointer type.
+        if (ctx.FindLocalSlot(callNode->Name.Text).has_value())
+        {
+            fpTy = ctx.FindLocalType(callNode->Name.Text);
+            if (fpTy.IsValid() && fpTy.IsFunctionPointer())
+            {
+                isPtrCall = true;
+            }
+        }
+
+        // Fall back to global/type lookup if local check didn't find a function pointer.
+        if (!isPtrCall)
+        {
+            std::optional<Type> fpTyOpt = ctx.LookupType(callNode->Name.Text);
+            if (fpTyOpt.has_value() && fpTyOpt->IsFunctionPointer())
+            {
+                fpTy = *fpTyOpt;
+                isPtrCall = true;
+            }
+        }
+    }
+
+    const Type returnType = isPtrCall
+        ? (fpTy.SubType && fpTy.SubType->IsValid() ? *fpTy.SubType : Type::MakeVoid())
+        : callNode->EvaluatedType;
     if (!returnType.IsValid() || returnType.IsVoid())
     {
         return ExprResult{ Exir::Value::MakeNone(), false };
@@ -1303,8 +1337,12 @@ ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx)
     const std::uint32_t slotBase = ((2u * ptrBytes) + 7u) & ~std::uint32_t{ 7 };
     const std::uint32_t argCount =
         static_cast<std::uint32_t>(callNode->Children.size());
+    // Chamadas indiretas reservam um slot extra no estado para o ponteiro da
+    // funcao, capturado no contexto do chamador.
+    const std::uint32_t calleeSlotOffset = slotBase + argCount * 8u;
+    const std::uint32_t extraSlots = isPtrCall ? 1u : 0u;
     std::uint32_t dataOffset =
-        (slotBase + argCount * 8u + 7u) & ~std::uint32_t{ 7 };
+        (slotBase + (argCount + extraSlots) * 8u + 7u) & ~std::uint32_t{ 7 };
     std::vector<ThreadSpawnArg> spawnArgs;
     spawnArgs.reserve(callNode->Children.size());
 
@@ -1320,6 +1358,10 @@ ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx)
         if (signature && i < signature->ParameterTypes.size())
         {
             paramTy = signature->ParameterTypes[i];
+        }
+        else if (isPtrCall && i < fpTy.ParamTypes.size())
+        {
+            paramTy = fpTy.ParamTypes[i];
         }
         if (!paramTy.IsValid())
         {
@@ -1447,6 +1489,90 @@ ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx)
         }
     }
 
+    // 2b. Para chamadas indiretas, captura o ponteiro da funcao no contexto do
+    // chamador (antes de trocar para o thunk, onde os slots locais sao outros)
+    // e guarda-o no estado da thread.
+    if (isPtrCall)
+    {
+        Exir::Value callerCalleePtr;
+
+        if (!callNode->Name.Text.empty())
+        {
+            std::optional<std::uint32_t> slotOpt =
+                ctx.FindLocalSlot(callNode->Name.Text);
+            if (slotOpt.has_value())
+            {
+                const std::uint32_t slotId = *slotOpt;
+                const Type ty = ctx.FindLocalType(callNode->Name.Text).IsValid()
+                    ? ctx.FindLocalType(callNode->Name.Text)
+                    : fpTy;
+
+                const std::uint32_t addrId = ctx.NewTempId();
+                Exir::Instruction addrInst;
+                addrInst.Op = Exir::OpCode::Addr;
+                addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+                addrInst.DstId = addrId;
+                addrInst.Operands[0] = Exir::Value::MakeLocal(
+                    slotId, ToExirType(ty));
+                ctx.Emit(std::move(addrInst));
+
+                const std::uint32_t valId = ctx.NewTempId();
+                Exir::Instruction loadInst;
+                loadInst.Op = Exir::OpCode::Load;
+                loadInst.ResultTy = Exir::Type::MakePointer(
+                    Exir::Type::MakeVoid(), ctx.pointerBits);
+                loadInst.DstId = valId;
+                loadInst.Operands[0] = Exir::Value::MakeTemp(
+                    addrId, addrInst.ResultTy);
+                ctx.Emit(std::move(loadInst));
+
+                callerCalleePtr = Exir::Value::MakeTemp(
+                    valId, loadInst.ResultTy);
+            }
+            else
+            {
+                const std::uint32_t globalId =
+                    ctx.FindOrImportGlobal(callNode->Name.Text).value_or(0);
+                const Type ty = fpTy;
+
+                const std::uint32_t addrId = ctx.NewTempId();
+                Exir::Instruction addrInst;
+                addrInst.Op = Exir::OpCode::Addr;
+                addrInst.ResultTy = ToExirPointer(ty, ctx.pointerBits);
+                addrInst.DstId = addrId;
+                addrInst.Operands[0] = ctx.MakeGlobalValue(globalId, ty);
+                ctx.Emit(std::move(addrInst));
+
+                const std::uint32_t valId = ctx.NewTempId();
+                Exir::Instruction loadInst;
+                loadInst.Op = Exir::OpCode::Load;
+                loadInst.ResultTy = Exir::Type::MakePointer(
+                    Exir::Type::MakeVoid(), ctx.pointerBits);
+                loadInst.DstId = valId;
+                loadInst.Operands[0] = Exir::Value::MakeTemp(
+                    addrId, addrInst.ResultTy);
+                ctx.Emit(std::move(loadInst));
+
+                callerCalleePtr = Exir::Value::MakeTemp(
+                    valId, loadInst.ResultTy);
+            }
+        }
+        else if (callNode->IsIndirectCall && callNode->CalleeBase)
+        {
+            ExprResult calleeVal = GetValue(*callNode->CalleeBase, ctx);
+            callerCalleePtr = calleeVal.Val;
+        }
+
+        const Exir::Value calleeAddr = EmitByteOffsetAddr(
+            statePtr, calleeSlotOffset, usizeTy, ptrTy, ctx);
+        Exir::Instruction storeCallee;
+        storeCallee.Op = Exir::OpCode::Store;
+        storeCallee.ResultTy = callerCalleePtr.Ty;
+        storeCallee.Operands[0] = callerCalleePtr;
+        storeCallee.Operands[1] = calleeAddr;
+        ctx.Emit(std::move(storeCallee));
+    }
+
     // 3. Gera o thunk que a thread executa: carrega os argumentos do estado,
     // chama a funcao alvo, guarda o resultado em state[1] e devolve 0.
     const std::string modulePart = ctx.CurrentModule && !ctx.CurrentModule->Name.empty()
@@ -1527,31 +1653,63 @@ ExprResult LowerThreadSpawn(const ConcurrencyNode& node, LoweringContext& ctx)
         callArgs.push_back(Exir::Value::MakeTemp(loadId, arg.IrTy));
     }
 
-    // Retorno oculto (agregados e escalares largos): o alvo escreve na area
-    // de resultado do estado e state[1] guarda o ponteiro para essa area.
+    // Retorno oculto (ABI C): o alvo recebe o ponteiro como 1o argumento
+    // (rcx em Win64, rdi em SysV, [esp+4] em i386), escreve na area de
+    // resultado do estado e devolve o mesmo ponteiro em rax.
     Exir::Value hiddenResultPtr;
     if (hiddenRet)
     {
         hiddenResultPtr = EmitByteOffsetAddr(
             thunkStatePtr, resultOffset, usizeTy, ptrTy, ctx);
-        callArgs.push_back(hiddenResultPtr);
+        callArgs.insert(callArgs.begin(), hiddenResultPtr);
     }
 
     const Exir::Type targetResultTy = hiddenRet
-        ? Exir::Type::MakeVoid()
+        ? ptrTy
         : (carrierRet ? carrierIrTy : retIrTy);
-    const std::uint32_t targetCallId = hiddenRet ? 0u : ctx.NewTempId();
+    const std::uint32_t targetCallId = ctx.NewTempId();
     Exir::Instruction targetCall;
-    targetCall.Op = Exir::OpCode::Call;
     targetCall.ResultTy = targetResultTy;
     targetCall.DstId = targetCallId;
-    targetCall.Extra = std::make_unique<Exir::InstructionExtra>();
-    targetCall.Extra->Text = callee;
-    targetCall.Extra->Arguments = std::move(callArgs);
-    targetCall.Extra->CallConv =
-        signature ? signature->CallingConvention : Abi::Cdecl;
+    targetCall.ResultTy = targetResultTy;
+    targetCall.DstId = targetCallId;
+
+    if (isPtrCall)
+    {
+        // Carrega o ponteiro da funcao capturado no chamador a partir do estado
+        // da thread (nao pode ser resolvido aqui: os slots locais do thunk sao
+        // outros).
+        const Exir::Value calleeAddr = EmitByteOffsetAddr(
+            thunkStatePtr, calleeSlotOffset, usizeTy, ptrTy, ctx);
+        const std::uint32_t calleeLoadId = ctx.NewTempId();
+        Exir::Instruction calleeLoad;
+        calleeLoad.Op = Exir::OpCode::Load;
+        calleeLoad.ResultTy = Exir::Type::MakePointer(
+            Exir::Type::MakeVoid(), ctx.pointerBits);
+        calleeLoad.DstId = calleeLoadId;
+        calleeLoad.Operands[0] = calleeAddr;
+        ctx.Emit(std::move(calleeLoad));
+
+        targetCall.Op = Exir::OpCode::CallPtr;
+        targetCall.Operands[0] = Exir::Value::MakeTemp(
+            calleeLoadId, calleeLoad.ResultTy);
+        targetCall.Extra = std::make_unique<Exir::InstructionExtra>();
+        targetCall.Extra->Arguments = std::move(callArgs);
+        // Nao insere em calledFunctions: o alvo e um valor em tempo de execucao.
+    }
+    else
+    {
+        // Chamada direta por nome: comportamento existente.
+        targetCall.Op = Exir::OpCode::Call;
+        targetCall.Extra = std::make_unique<Exir::InstructionExtra>();
+        targetCall.Extra->Text = callee;
+        targetCall.Extra->Arguments = std::move(callArgs);
+        targetCall.Extra->CallConv =
+            signature ? signature->CallingConvention : Abi::Cdecl;
+        ctx.calledFunctions.insert(callee);
+    }
+
     ctx.Emit(std::move(targetCall));
-    ctx.calledFunctions.insert(callee);
 
     // state[1] = resultado (inline) ou ponteiro para o resultado (indireto).
     const Exir::Value resultAddr = EmitByteOffsetAddr(
@@ -2082,33 +2240,33 @@ ExprResult LowerFunctionCall(FunctionCallNode& node, LoweringContext& ctx)
         args.push_back(arg.Val);
     }
 
-    // Retorno oculto: o chamador reserva uma regiao propria na frame e passa o
-    // seu endereco como ultimo argumento. A regiao fica acessivel depois da
-    // chamada como qualquer bloco (endereco do primeiro byte).
+    // Retorno oculto (ABI C): o chamador reserva uma regiao propria na frame e
+    // passa o seu endereco como PRIMEIRO argumento (rcx/rdi/[esp+4]).
     std::uint32_t sretSlotId = 0;
+    const Exir::Type sretPtrTy = Exir::Type::MakePointer(
+        Exir::Type::MakeUnsigned(8), ctx.pointerBits);
     if (hiddenRet)
     {
         sretSlotId = ctx.NewRegionLocal(node.EvaluatedType.GetByteSize());
 
-        const Type ptrTy = Type::MakePointer(Type::MakeUnsigned(8), ctx.pointerBits);
         const std::uint32_t addrId = ctx.NewTempId();
         Exir::Instruction addrInst;
         addrInst.Op = Exir::OpCode::Addr;
-        addrInst.ResultTy = ToExirType(ptrTy);
+        addrInst.ResultTy = sretPtrTy;
         addrInst.DstId = addrId;
         addrInst.Operands[0] = Exir::Value::MakeLocal(
             sretSlotId, ToExirType(Type::MakeUnsigned(8)));
         ctx.Emit(std::move(addrInst));
 
-        args.push_back(Exir::Value::MakeTemp(addrId, addrInst.ResultTy));
+        args.insert(args.begin(), Exir::Value::MakeTemp(addrId, addrInst.ResultTy));
     }
 
-    const bool noResult = node.EvaluatedType.IsVoid() || hiddenRet;
+    const bool noResult = node.EvaluatedType.IsVoid();
     const std::uint32_t dstId = noResult ? 0 : ctx.NewTempId();
     Exir::Instruction inst;
     inst.Op = Exir::OpCode::Call;
     inst.ResultTy = hiddenRet
-        ? Exir::Type::MakeVoid()
+        ? sretPtrTy
         : ToExirType(carrierRet ? retCarrier : node.EvaluatedType);
     inst.DstId = dstId;
 

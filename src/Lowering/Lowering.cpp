@@ -703,10 +703,14 @@ void Lowering::LowerFunction(const FunctionNode& node)
     // structs maiores e arrays usam o ponteiro oculto (sret) fornecido pelo
     // chamador, pelo que a funcao devolve void na IR. O tipo do frontend fica
     // so na semantica e no acesso aos campos/elementos.
+    const Exir::Type sretPtrTy = Exir::Type::MakePointer(
+        Exir::Type::MakeUnsigned(8), m_Context->pointerBits);
     const bool hiddenRet = ExpressionLowering::AbiUsesPointer(
         node.EvaluatedType, m_Context->pointerBits);
+    // ABI C (Win64 / SysV / i386): quando o retorno usa sret, o ponteiro e o
+    // primeiro parametro oculto (rcx/rdi/[esp+4]) e tambem e devolvido em rax.
     func->ReturnType = hiddenRet
-        ? Exir::Type::MakeVoid()
+        ? sretPtrTy
         : ToExirType(
             ExpressionLowering::IsStructValue(node.EvaluatedType)
                 ? ExpressionLowering::StructCarrier(m_Context->pointerBits)
@@ -766,6 +770,29 @@ void Lowering::LowerFunction(const FunctionNode& node)
     };
     std::vector<ParamAbi> params;
 
+    // Parametro oculto de retorno (ABI C): fica ANTES dos parametros do
+    // utilizador (rcx em Win64, rdi em SysV, [esp+4] em i386).
+    if (hiddenRet)
+    {
+        const std::uint32_t slotId = m_Context->localCounter++;
+
+        Exir::LocalSlot slot;
+        slot.Id = slotId;
+        slot.Name = "__sret";
+        slot.Ty = sretPtrTy;
+        slot.ByteSize = m_Context->pointerBits / 8;
+        func->Locals.push_back(std::move(slot));
+
+        Exir::Parameter p;
+        p.Name = "__sret";
+        p.Ty = sretPtrTy;
+        func->Parameters.push_back(std::move(p));
+
+        m_Context->currentSretSlot = slotId;
+        m_Context->currentSretBytes = node.EvaluatedType.GetByteSize();
+        m_Context->currentSretType = node.EvaluatedType;
+    }
+
     for (const auto& param : node.Parameters)
     {
         const std::string paramName = param.Name.Text;
@@ -804,31 +831,6 @@ void Lowering::LowerFunction(const FunctionNode& node)
 
         params.push_back(ParamAbi{
             paramName, scopedName, moduleScopedName, frontTy, slotId, byPointer });
-    }
-
-    // Parametro oculto de retorno: fica depois dos parametros do utilizador
-    // para que o chamador o possa acrescentar no fim da lista de argumentos.
-    if (hiddenRet)
-    {
-        const std::uint32_t slotId = m_Context->localCounter++;
-        const Exir::Type ptrTy = Exir::Type::MakePointer(
-            Exir::Type::MakeUnsigned(8), m_Context->pointerBits);
-
-        Exir::LocalSlot slot;
-        slot.Id = slotId;
-        slot.Name = "__sret";
-        slot.Ty = ptrTy;
-        slot.ByteSize = m_Context->pointerBits / 8;
-        func->Locals.push_back(std::move(slot));
-
-        Exir::Parameter p;
-        p.Name = "__sret";
-        p.Ty = ptrTy;
-        func->Parameters.push_back(std::move(p));
-
-        m_Context->currentSretSlot = slotId;
-        m_Context->currentSretBytes = node.EvaluatedType.GetByteSize();
-        m_Context->currentSretType = node.EvaluatedType;
     }
 
     // Associa os nomes do frontend ao slot que o corpo deve usar. Nos
@@ -1345,6 +1347,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
             {
                 elemType = Type::MakeUnsigned(8);
             }
+            m_Context->localTypes[name] = elemType;
 
             addr = EmitAddress(
                 *m_Context,
@@ -1367,6 +1370,7 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
             {
                 elemType = Type::MakeUnsigned(8);
             }
+            m_Context->localTypes[name] = elemType;
 
             const std::uint32_t globalId = m_Context->FindOrImportGlobal(name).value_or(0);
             addr = EmitAddress(
@@ -1503,6 +1507,9 @@ void Lowering::LowerReturn(const ReturnNode& node)
             ExpressionLowering::EmitRegionCopy(
                 *m_Context, dst, src, m_Context->currentSretBytes);
 
+            // ABI C: funcoes com sret devolvem o proprio ponteiro sret em rax.
+            retInst.ResultTy = dst.Ty;
+            retInst.Operands[0] = dst;
             m_Context->Emit(std::move(retInst));
             return;
         }

@@ -46,11 +46,22 @@ inline bool IsAggregateValue(const Type& type)
     return IsStructValue(type) || IsArrayValue(type) || type.IsBuffer();
 }
 
-// Agregados que nao cabem na palavra nativa viajam por ponteiro oculto:
-// o chamador passa uma copia propria (byval) e o retorno usa o ponteiro do
-// chamador (sret). Structs ate a palavra mantem o carrier inteiro; arrays usam
-// sempre o caminho por ponteiro para nao dependerem do carrier.
-// Buffers crus usam sempre o caminho por ponteiro oculto (copia byval/sret).
+// Agregados por valor seguem a regra C (Win64): structs cujo tamanho seja
+// potencia de dois ate a palavra nativa (1, 2, 4 ou 8 bytes em x64; 1, 2 ou 4
+// em x86) viajam no carrier inteiro; structs de tamanho nao-potencia-de-dois
+// (3, 5, 6, 7 bytes) ou maiores que a palavra, bem como arrays e buffers crus,
+// viajam por ponteiro oculto (byval nos parametros, sret no retorno como 1o
+// parametro oculto).
+inline bool IsRegisterSizedAggregate(std::uint32_t bytes, std::uint32_t pointerBits)
+{
+    const std::uint32_t maxBytes = pointerBits / 8;
+    if (bytes == 0 || bytes > maxBytes)
+    {
+        return false;
+    }
+    return (bytes & (bytes - 1)) == 0;
+}
+
 inline bool AggregateUsesPointer(const Type& type, std::uint32_t pointerBits)
 {
     if (!IsAggregateValue(type))
@@ -68,7 +79,7 @@ inline bool AggregateUsesPointer(const Type& type, std::uint32_t pointerBits)
         return true;
     }
 
-    return type.GetByteSize() > pointerBits / 8;
+    return !IsRegisterSizedAggregate(type.GetByteSize(), pointerBits);
 }
 
 inline Type StructCarrier(std::uint32_t pointerBits)
