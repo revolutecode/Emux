@@ -1,0 +1,15 @@
+// case: thread direta com funcao global
+[Main]
+
+global Add(a : i32, b : i32) i32 {
+    return a + b
+}
+
+global Start() i32 {
+    local fut : future<i32>
+    local r : i32
+    fut = thread Add(2, 3)
+    r = fut.join()
+    if (r != 5) { return 1 }
+    return 42
+}

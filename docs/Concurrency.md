@@ -51,6 +51,16 @@ global Start() i32 {
 - `thread f(args)` avalia os argumentos, aloca um estado de future, cria uma
   thread de sistema e devolve `future<T>`, onde `T` é o retorno de `f`. Os
   argumentos são copiados para o estado antes de lançar a thread.
+- O callee pode ser uma função direta (`thread soma(41, 1)`), uma variável
+  ponteiro de função (`thread fp(2, 3)`) ou um elemento de array de ponteiros
+  de função (`thread table[0](10, 20)`). O tipo de retorno de `future<T>` vem
+  do tipo de retorno da função/ponteiro. O parser aplica `ParsePostfix` ao
+  callee no ramo de `thread`, pelo que `table[0](args)` produz uma chamada
+  indireta e o codegen usa `CallPtr`. O teste
+  `tests/src/exec/exec_thread_funcptr.emx` cobre `thread fp` e
+  `thread table[0]`; `tests/src/exec/exec_thread_direct_test.emx` cobre o
+  spawn direto (`thread Add(2, 3)`). Ver
+  [FunctionPointers.md](FunctionPointers.md).
 - `future<T>.join()` espera que a thread termine, fecha o handle, devolve o
   resultado e **liberta o estado**. O future fica consumido: uma segunda
   chamada a `.join()` ou `.try_join()` sobre o mesmo future é inválida.

@@ -57,15 +57,31 @@ f = &outra_funcao
 
 ### Arrays de ponteiros de função
 
-Escreve-se o sufixo `[N]` depois do tipo de retorno (`^(args) tipo[N]`); o
-tipo resultante é um array de N ponteiros de função:
+O tipo de ponteiro de função tem de ser parentizado antes do sufixo `[N]`:
+`(^(args) tipo)[N]` é um array de `N` ponteiros de função.
 
 ```emux
-local table : ^(i32) i32[2]
+local table : (^(i32) i32)[2]
 table[0] = &double_it
 table[1] = &triple_it
 local r : i32 = table[0](7)   // chamada indireta pelo elemento
 ```
+
+O sufixo `[N]` aplicado diretamente ao retorno (`^(args) tipo[N]`) é lido pelo
+parser como um ponteiro para função que devolve `tipo[N]`, não como um array
+de ponteiros de função. O teste `tests/src/exec/exec_funcptr_array.emx` cobre o
+array e a chamada indireta pelo elemento.
+
+O mesmo se aplica a `thread`:
+
+```emux
+local table : (^(i32, i32) i32)[2]
+table[0] = &Add
+table[1] = &Mul
+local fut : future<i32> = thread table[0](10, 20)
+```
+
+Ver [Concurrency.md](Concurrency.md) e `tests/src/exec/exec_thread_funcptr.emx`.
 
 ## Templates Implícitos
 
@@ -140,9 +156,9 @@ Quatro geradores (x64/x86 NASM, AsmJit x64/x86):
 
 - Inicializador de ponteiro de função em globais não é suportado
   (`Global::InitialData` só tem bytes sem relocações).
-- A sintaxe parentizada `(^(args) tipo)[N]` não é aceite; para arrays use o
-  sufixo `[N]` directamente no tipo de retorno (`^(args) tipo[N]`), como no
-  exemplo acima.
+- A sintaxe de array exige parênteses: `(^(args) tipo)[N]`. Sem parênteses,
+  `^(args) tipo[N]` é interpretado como um ponteiro para função que devolve
+  `tipo[N]`.
 - Nenhuma verificação de tipo em chamada indireta.
 
 ## Exemplo

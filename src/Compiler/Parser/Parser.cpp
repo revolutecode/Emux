@@ -2586,9 +2586,17 @@ std::unique_ptr<Node> Parser::ParsePrimary()
             );
             return nullptr;
         }
-
         auto calleeExpr = std::move(tempContainer->Children.back());
         tempContainer->Children.pop_back();
+
+        // Se o callee for uma VariavelCall (ex.: 'table' de 'table[0](args)'),
+        // executa ParsePostfix para tratar sufixos [indice] e (args),
+        // produzindo um FunctionCallNode (chamada indireta).
+        if (calleeExpr &&
+            calleeExpr->GetType() == NodeType::VariableCall)
+        {
+            calleeExpr = ParsePostfix(std::move(calleeExpr));
+        }
 
         if (calleeExpr &&
             calleeExpr->GetType() == NodeType::VariableCall &&

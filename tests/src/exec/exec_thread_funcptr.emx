@@ -1,0 +1,37 @@
+// case: thread_funcptr - thread com ponteiro de funcao (indireto) via thread fp(args)
+
+[Main]
+
+global Add(a : i32, b : i32) i32 {
+    return a + b
+}
+
+global Mul(a : i32, b : i32) i32 {
+    return a * b
+}
+
+global Start() i32 {
+    local fp : ^(i32, i32) i32
+    local fut : future<i32>
+    local r : i32
+
+    fp = &Add
+    fut = thread fp(2, 3)
+    r = fut.join()
+    if (r != 5) { return 1 }
+
+    fp = &Mul
+    fut = thread fp(4, 6)
+    r = fut.join()
+    if (r != 24) { return 2 }
+
+    // Chamada indireta via array de ponteiros de funcao
+    local table : (^(i32, i32) i32)[2]
+    table[0] = &Add
+    table[1] = &Mul
+    fut = thread table[0](10, 20)
+    r = fut.join()
+    if (r != 30) { return 3 }
+
+    return 42
+}
