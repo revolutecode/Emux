@@ -983,8 +983,12 @@ bool TypeAnalyzer::MatchesTypePattern(
     {
         if (const auto expanded = ctx.ResolveName(pattern.Text); expanded && expanded->IsValid())
         {
-            const TypeExpression expandedExpr = TypeExpressionParser::Parse(expanded->Name);
-            return MatchesTypePattern(concrete, expandedExpr, ctx);
+            if (!expanded->Name.empty() && expanded->Name != pattern.Text)
+            {
+                const TypeExpression expandedExpr = TypeExpressionParser::Parse(expanded->Name);
+                return MatchesTypePattern(concrete, expandedExpr, ctx);
+            }
+            return concrete == *expanded;
         }
     }
 

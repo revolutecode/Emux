@@ -60,6 +60,9 @@ public:
     // .join() ou .try_join(). O lowering emite Call para runtime helper.
     bool IsFutureMethod = false;
     FutureMethod FutureMethodKind = FutureMethod::None;
+
+    // Indices de argumentos escritos com expansao de pack variadico (ex.: foo(args...)).
+    std::vector<std::size_t> ExpandedArgIndices;
 };
 
 } // namespace Emux

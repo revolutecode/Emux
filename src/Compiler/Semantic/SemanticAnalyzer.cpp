@@ -1851,6 +1851,237 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
     return variable.EvaluatedType;
 }
 
+namespace
+{
+
+bool IsTypeExpressionPattern(const TypeExpression& expr)
+{
+    switch (expr.Kind)
+    {
+        case TypeExpressionKind::Any:
+        case TypeExpressionKind::AnyWidth:
+        case TypeExpressionKind::Alternate:
+        case TypeExpressionKind::Conditional:
+        case TypeExpressionKind::Where:
+        case TypeExpressionKind::Constraint:
+            return true;
+        case TypeExpressionKind::Pointer:
+        case TypeExpressionKind::Array:
+            return expr.Left && IsTypeExpressionPattern(*expr.Left);
+        default:
+            return false;
+    }
+}
+
+bool IsPatternVariadicParam(const FunctionParameter& param)
+{
+    const TypeExpression expr = TypeExpressionParser::Parse(param.Type.Text);
+    return expr.Kind == TypeExpressionKind::Array &&
+        expr.ArrayKind == ArraySizeKind::Variadic &&
+        expr.Left && IsTypeExpressionPattern(*expr.Left);
+}
+
+bool SignatureHasPatternVariadic(const FunctionNode& fn)
+{
+    return !fn.Parameters.empty() && IsPatternVariadicParam(fn.Parameters.back());
+}
+
+bool IsPackVarName(const std::string& candidate, const std::string& packName)
+{
+    if (candidate == packName) return true;
+    return candidate.size() > packName.size() + 2 &&
+        candidate.compare(candidate.size() - packName.size(), packName.size(), packName) == 0 &&
+        candidate.compare(candidate.size() - packName.size() - 2, 2, "::") == 0;
+}
+
+void RewritePackAccesses(NodePtr& slot, const std::string& packName, std::size_t packCount)
+{
+    if (!slot) return;
+
+    if (slot->GetType() == NodeType::MemberAccess)
+    {
+        auto& member = static_cast<MemberAccessNode&>(*slot);
+        if (!member.Children.empty() && member.Children[0] &&
+            member.Children[0]->GetType() == NodeType::VariableCall &&
+            IsPackVarName(static_cast<const VariableCallNode&>(*member.Children[0]).Name.Text, packName) &&
+            member.FieldName.Text == "length")
+        {
+            Token tok;
+            tok.Type = TokenType::Number;
+            tok.Text = std::to_string(packCount);
+            tok.Location = member.GetLocation();
+            slot = std::make_unique<LiteralNode>(tok, member.GetLocation());
+            return;
+        }
+    }
+    else if (slot->GetType() == NodeType::Index)
+    {
+        auto& idx = static_cast<IndexNode&>(*slot);
+        if (idx.Children.size() >= 2 && idx.Children[0] && idx.Children[1] &&
+            idx.Children[0]->GetType() == NodeType::VariableCall &&
+            IsPackVarName(static_cast<const VariableCallNode&>(*idx.Children[0]).Name.Text, packName) &&
+            idx.Children[1]->GetType() == NodeType::Literal)
+        {
+            const auto& lit = static_cast<const LiteralNode&>(*idx.Children[1]);
+            if (lit.Value.Type == TokenType::Number)
+            {
+                std::size_t k = 0;
+                const auto res = std::from_chars(
+                    lit.Value.Text.data(),
+                    lit.Value.Text.data() + lit.Value.Text.size(),
+                    k);
+                if (res.ec == std::errc{} &&
+                    res.ptr == lit.Value.Text.data() + lit.Value.Text.size() &&
+                    k < packCount)
+                {
+                    const std::string& origName =
+                        static_cast<const VariableCallNode&>(*idx.Children[0]).Name.Text;
+                    const auto sep = origName.rfind("::");
+                    const std::string prefix = sep != std::string::npos
+                        ? origName.substr(0, sep + 2)
+                        : std::string{};
+                    Token tok;
+                    tok.Type = TokenType::Identifier;
+                    tok.Text = prefix + packName + "__" + std::to_string(k);
+                    tok.Location = idx.GetLocation();
+                    slot = std::make_unique<VariableCallNode>(tok, idx.GetLocation());
+                    return;
+                }
+            }
+        }
+    }
+
+    switch (slot->GetType())
+    {
+        case NodeType::Block:
+        {
+            auto& b = static_cast<BlockNode&>(*slot);
+            for (auto& s : b.Statements) RewritePackAccesses(s, packName, packCount);
+            break;
+        }
+        case NodeType::If:
+        {
+            auto& n = static_cast<IfNode&>(*slot);
+            RewritePackAccesses(n.Condition, packName, packCount);
+
+            // Fold de comparacao constante (ex.: args.length == 2) para
+            // evitar analisar/emitir ramos mortos com args[k] fora do pack.
+            if (n.Condition && n.Condition->GetType() == NodeType::Binary &&
+                n.Condition->Children.size() >= 2 &&
+                n.Condition->Children[0] && n.Condition->Children[1] &&
+                n.Condition->Children[0]->GetType() == NodeType::Literal &&
+                n.Condition->Children[1]->GetType() == NodeType::Literal)
+            {
+                const auto& lTok = static_cast<const LiteralNode&>(*n.Condition->Children[0]).Value;
+                const auto& rTok = static_cast<const LiteralNode&>(*n.Condition->Children[1]).Value;
+                if (lTok.Type == TokenType::Number && rTok.Type == TokenType::Number)
+                {
+                    std::uint64_t lv = 0, rv = 0;
+                    const auto lr = std::from_chars(lTok.Text.data(), lTok.Text.data() + lTok.Text.size(), lv);
+                    const auto rr = std::from_chars(rTok.Text.data(), rTok.Text.data() + rTok.Text.size(), rv);
+                    if (lr.ec == std::errc{} && lr.ptr == lTok.Text.data() + lTok.Text.size() &&
+                        rr.ec == std::errc{} && rr.ptr == rTok.Text.data() + rTok.Text.size())
+                    {
+                        const auto op = static_cast<const BinaryNode&>(*n.Condition).Operation;
+                        std::optional<bool> taken;
+                        switch (op)
+                        {
+                            case BinaryOperation::Eq: taken = (lv == rv); break;
+                            case BinaryOperation::Ne: taken = (lv != rv); break;
+                            case BinaryOperation::Lt: taken = (lv <  rv); break;
+                            case BinaryOperation::Le: taken = (lv <= rv); break;
+                            case BinaryOperation::Gt: taken = (lv >  rv); break;
+                            case BinaryOperation::Ge: taken = (lv >= rv); break;
+                            default: break;
+                        }
+                        if (taken.has_value())
+                        {
+                            n.ComptimeTaken = *taken;
+                            if (*taken) RewritePackAccesses(n.Then, packName, packCount);
+                            else        RewritePackAccesses(n.Else, packName, packCount);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            RewritePackAccesses(n.Then, packName, packCount);
+            RewritePackAccesses(n.Else, packName, packCount);
+            break;
+        }
+        case NodeType::While:
+        {
+            auto& n = static_cast<WhileNode&>(*slot);
+            RewritePackAccesses(n.Condition, packName, packCount);
+            RewritePackAccesses(n.Body, packName, packCount);
+            break;
+        }
+        case NodeType::For:
+        {
+            auto& n = static_cast<ForNode&>(*slot);
+            RewritePackAccesses(n.Init, packName, packCount);
+            RewritePackAccesses(n.Condition, packName, packCount);
+            RewritePackAccesses(n.Step, packName, packCount);
+            RewritePackAccesses(n.Body, packName, packCount);
+            break;
+        }
+        case NodeType::FunctionCall:
+        {
+            auto& call = static_cast<FunctionCallNode&>(*slot);
+            if (!call.ExpandedArgIndices.empty())
+            {
+                std::vector<NodePtr> newChildren;
+                std::vector<std::size_t> newExpanded;
+                newChildren.reserve(call.Children.size() + packCount);
+                for (std::size_t i = 0; i < call.Children.size(); ++i)
+                {
+                    const bool isExpanded = std::find(
+                        call.ExpandedArgIndices.begin(),
+                        call.ExpandedArgIndices.end(),
+                        i) != call.ExpandedArgIndices.end();
+                    if (isExpanded && call.Children[i] &&
+                        call.Children[i]->GetType() == NodeType::VariableCall &&
+                        IsPackVarName(static_cast<const VariableCallNode&>(*call.Children[i]).Name.Text, packName))
+                    {
+                        const std::string& origName =
+                            static_cast<const VariableCallNode&>(*call.Children[i]).Name.Text;
+                        const auto sep = origName.rfind("::");
+                        const std::string prefix = sep != std::string::npos
+                            ? origName.substr(0, sep + 2)
+                            : std::string{};
+                        const SourceLocation loc = call.Children[i]->GetLocation();
+                        for (std::size_t k = 0; k < packCount; ++k)
+                        {
+                            Token tok;
+                            tok.Type = TokenType::Identifier;
+                            tok.Text = prefix + packName + "__" + std::to_string(k);
+                            tok.Location = loc;
+                            newChildren.push_back(std::make_unique<VariableCallNode>(tok, loc));
+                        }
+                    }
+                    else
+                    {
+                        if (isExpanded) newExpanded.push_back(newChildren.size());
+                        newChildren.push_back(std::move(call.Children[i]));
+                    }
+                }
+                call.Children = std::move(newChildren);
+                call.ExpandedArgIndices = std::move(newExpanded);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
+    for (auto& child : slot->Children)
+    {
+        RewritePackAccesses(child, packName, packCount);
+    }
+}
+
+} // namespace
+
 void SemanticAnalyzer::DeclareFunction(
     FunctionNode& function,
     const std::string& typeScope
@@ -1884,7 +2115,7 @@ void SemanticAnalyzer::DeclareFunction(
     const bool implicitTemplate =
         !function.IsTemplate() &&
         !function.IsTemplateInstance &&
-        SignatureHasAnyWidth(function);
+        (SignatureHasAnyWidth(function) || SignatureHasPatternVariadic(function));
 
     if (function.IsTemplate() || implicitTemplate)
     {
@@ -2623,6 +2854,145 @@ bool SemanticAnalyzer::InstantiateImplicitTemplate(
             info.OwnerModule + "' and is not accessible here."
         );
         return false;
+    }
+
+    if (SignatureHasPatternVariadic(generic))
+    {
+        const std::size_t fixedCount = generic.Parameters.size() - 1;
+        if (argumentTypes.size() < fixedCount)
+        {
+            m_Diagnostics.Add(
+                DiagnosticLevel::Error,
+                function.GetLocation(),
+                "Variadic generic function '" + baseName + "' expects at least " +
+                std::to_string(fixedCount) + " argument(s), got " +
+                std::to_string(argumentTypes.size()) + "."
+            );
+            return false;
+        }
+
+        const FunctionParameter& varParam = generic.Parameters.back();
+        const TypeExpression varExpr = TypeExpressionParser::Parse(varParam.Type.Text);
+        const auto resolveCtx = m_TypeAnalyzer.MakeTypeResolverContext(ScopePrefixOf(baseName));
+
+        std::vector<Type> packTypes;
+        packTypes.reserve(argumentTypes.size() - fixedCount);
+        for (std::size_t i = fixedCount; i < argumentTypes.size(); ++i)
+        {
+            if (!argumentTypes[i].IsValid()) return false;
+            if (!TypeAnalyzer::MatchesTypePattern(argumentTypes[i], *varExpr.Left, resolveCtx))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "Argument " + std::to_string(i + 1) + " of variadic function '" + baseName +
+                    "' with type '" + argumentTypes[i].DisplayName() +
+                    "' does not match pattern '" + varExpr.Left->ToString() + "'."
+                );
+                return false;
+            }
+            packTypes.push_back(argumentTypes[i]);
+        }
+
+        std::unordered_map<char, Type> widths;
+        std::vector<Type> mangleTypes;
+        for (std::size_t i = 0; i < fixedCount; ++i)
+        {
+            if (!argumentTypes[i].IsValid()) return false;
+            const TypeExpression pattern = TypeExpressionParser::Parse(generic.Parameters[i].Type.Text);
+            if (ContainsAnyWidth(pattern) &&
+                !InferAnyWidthPattern(pattern, argumentTypes[i], widths))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    function.GetLocation(),
+                    "Cannot infer width for parameter '" + generic.Parameters[i].Name.Text +
+                    "' of variadic function '" + baseName + "'."
+                );
+                return false;
+            }
+            mangleTypes.push_back(argumentTypes[i]);
+        }
+        for (const Type& pt : packTypes) mangleTypes.push_back(pt);
+
+        const std::string mangledName = MangledTemplateName(baseName, mangleTypes);
+        SemanticAnalyzer* owner = this;
+        if (info.OwnerModule != m_Semantic.ModuleName)
+        {
+            auto ownerIt = m_World->Analyzers.find(info.OwnerModule);
+            if (ownerIt == m_World->Analyzers.end() || !ownerIt->second) return false;
+            owner = ownerIt->second;
+        }
+
+        auto existing = owner->m_Semantic.Functions.find(mangledName);
+        if (existing != owner->m_Semantic.Functions.end())
+        {
+            m_Semantic.Functions.insert_or_assign(mangledName, existing->second);
+            function.Name.Text = mangledName;
+            return true;
+        }
+
+        std::unique_ptr<FunctionNode> clone = CloneFunction(generic);
+        clone->Name.Text = mangledName;
+        clone->TemplateParams.clear();
+        clone->IsTemplateInstance = true;
+        clone->IsImplicitTemplate = false;
+        clone->IsExported = true;
+
+        const std::string packName = varParam.Name.Text;
+        const SourceLocation packLoc = varParam.Name.Location;
+        clone->Parameters.pop_back();
+        for (std::size_t k = 0; k < packTypes.size(); ++k)
+        {
+            Token tTok;
+            tTok.Type = TokenType::Identifier;
+            tTok.Text = packTypes[k].DisplayName();
+            tTok.Location = packLoc;
+            Token nTok;
+            nTok.Type = TokenType::Identifier;
+            nTok.Text = packName + "__" + std::to_string(k);
+            nTok.Location = packLoc;
+            clone->Parameters.emplace_back(tTok, nTok);
+        }
+
+        for (auto& stmt : clone->Children)
+        {
+            RewritePackAccesses(stmt, packName, packTypes.size());
+        }
+
+        auto savedParamTypes = owner->m_TypeAnalyzer.TemplateTypeParams();
+        auto savedWidths = owner->m_TypeAnalyzer.ImplicitWidthParams();
+        auto savedOverrides = owner->m_ParamTypeOverrides;
+        owner->m_TypeAnalyzer.TemplateTypeParams().clear();
+        owner->m_TypeAnalyzer.ImplicitWidthParams() = widths;
+        owner->m_ParamTypeOverrides.clear();
+        for (std::size_t k = 0; k < packTypes.size(); ++k)
+        {
+            owner->m_ParamTypeOverrides[packName + "__" + std::to_string(k)] = packTypes[k];
+        }
+        owner->DeclareFunction(*clone);
+        owner->m_ParamTypeOverrides = savedOverrides;
+        owner->m_TypeAnalyzer.TemplateTypeParams() = savedParamTypes;
+        owner->m_TypeAnalyzer.ImplicitWidthParams() = savedWidths;
+
+        auto inserted = owner->m_Semantic.Functions.find(mangledName);
+        if (inserted == owner->m_Semantic.Functions.end()) return false;
+
+        FunctionNode* rawClone = clone.get();
+        owner->AppendInstantiatedFunction(*info.Node, std::move(clone));
+        if (owner->m_World)
+        {
+            TemplateInstantiationJob job;
+            job.Owner = owner;
+            job.Function = rawClone;
+            job.Substitutions = {};
+            job.WidthSubstitutions = widths;
+            owner->m_World->Pending.push_back(std::move(job));
+        }
+
+        m_Semantic.Functions.insert_or_assign(mangledName, inserted->second);
+        function.Name.Text = mangledName;
+        return true;
     }
 
     if (argumentTypes.size() != generic.Parameters.size())
@@ -3609,7 +3979,8 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
             TemplateFunctionInfo& info = templateIt->second;
             FunctionNode* generic = info.Node;
 
-            if (generic && !generic->IsTemplate() && SignatureHasAnyWidth(*generic))
+            if (generic && !generic->IsTemplate() &&
+                (SignatureHasAnyWidth(*generic) || SignatureHasPatternVariadic(*generic)))
             {
                 if (!InstantiateImplicitTemplate(function, info, *generic, argumentTypes))
                 {
@@ -4673,6 +5044,16 @@ Type SemanticAnalyzer::AnalyzeIf(
     IfNode& node
 )
 {
+    if (node.ComptimeTaken.has_value())
+    {
+        Node* branch = *node.ComptimeTaken ? node.Then.get() : node.Else.get();
+        if (branch)
+        {
+            AnalyzeStatements(static_cast<BlockNode&>(*branch).Statements);
+        }
+        return Type::MakeVoid();
+    }
+
     if (const auto comptimeTaken = ComptimeResolver::EvaluateConditionNode(
             node.Condition.get(), MakeComptimeContext(m_CurrentScopePrefix)))
     {

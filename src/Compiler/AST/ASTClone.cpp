@@ -129,6 +129,7 @@ std::unique_ptr<Node> CloneNode(const Node& node)
             clone->AtomicMethodKind = call.AtomicMethodKind;
             clone->IsFutureMethod = call.IsFutureMethod;
             clone->FutureMethodKind = call.FutureMethodKind;
+            clone->ExpandedArgIndices = call.ExpandedArgIndices;
             if (call.CalleeBase)
             {
                 clone->CalleeBase = CloneNode(*call.CalleeBase);
