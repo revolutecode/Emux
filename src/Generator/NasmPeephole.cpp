@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <map>
+#include <unordered_map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,7 +33,7 @@ std::string Lower(std::string_view s)
 // rastrear o mesmo registo fisico em x64 e x86 sem confundir sub-registos.
 std::string RegFamily(std::string_view token)
 {
-    static const std::map<std::string, std::string> kFamilies = {
+    static const std::unordered_map<std::string_view, std::string_view> kFamilies = {
         { "rax", "A" }, { "eax", "A" }, { "ax", "A" }, { "al", "A" }, { "ah", "A" },
         { "rbx", "B" }, { "ebx", "B" }, { "bx", "B" }, { "bl", "B" }, { "bh", "B" },
         { "rcx", "C" }, { "ecx", "C" }, { "cx", "C" }, { "cl", "C" }, { "ch", "C" },
@@ -52,8 +52,9 @@ std::string RegFamily(std::string_view token)
         { "r15", "R15" }, { "r15d", "R15" }, { "r15w", "R15" }, { "r15b", "R15" }
     };
 
-    const auto it = kFamilies.find(Lower(token));
-    return it == kFamilies.end() ? std::string() : it->second;
+    const std::string lower = Lower(token);
+    const auto it = kFamilies.find(lower);
+    return it == kFamilies.end() ? std::string() : std::string(it->second);
 }
 
 // Separa o prefixo de tamanho (qword/dword/word/byte) de um operando de
@@ -130,9 +131,9 @@ std::string Optimize(std::string_view asmText)
     // slotToReg: memoria da frame -> {token do registo que a espelha, tamanho}.
     // regToSlot: familia do registo -> memoria que espelha (validade do facto).
     // regLea:    familia do registo -> endereco que ja contem (dedup de lea).
-    std::map<std::string, std::pair<std::string, std::string>> slotToReg;
-    std::map<std::string, std::string> regToSlot;
-    std::map<std::string, std::string> regLea;
+    std::unordered_map<std::string, std::pair<std::string, std::string>> slotToReg;
+    std::unordered_map<std::string, std::string> regToSlot;
+    std::unordered_map<std::string, std::string> regLea;
 
     auto clobberReg = [&](const std::string& fam)
     {
@@ -398,7 +399,10 @@ std::string Optimize(std::string_view asmText)
         pos = nl + 1;
     }
 
+    std::size_t totalBytes = output.size();
+    for (const std::string& l : output) totalBytes += l.size();
     std::string result;
+    result.reserve(totalBytes);
     for (std::size_t i = 0; i < output.size(); ++i)
     {
         if (i > 0) result += '\n';

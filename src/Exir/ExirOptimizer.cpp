@@ -257,13 +257,51 @@ std::optional<Value> TryFoldInstruction(const Instruction& inst)
             return Value::MakeConstant(*folded, inst.ResultTy);
     }
 
+    // Identidades algebricas seguras (quando ambos operandos sao o mesmo Temp).
+    if (op0.Kind == ValueKind::Temp && op1.Kind == ValueKind::Temp && op0.Id == op1.Id &&
+        op0.Ty == op1.Ty)
+    {
+        if (inst.Op == OpCode::Sub || inst.Op == OpCode::Xor)
+            return Value::MakeConstant(0, inst.ResultTy);
+        if (inst.Op == OpCode::And || inst.Op == OpCode::Or)
+            return op0;
+        if (inst.Op == OpCode::CmpEq || inst.Op == OpCode::CmpUle ||
+            inst.Op == OpCode::CmpSle || inst.Op == OpCode::CmpUge ||
+            inst.Op == OpCode::CmpSge)
+            return Value::MakeConstant(1, inst.ResultTy);
+        if (inst.Op == OpCode::CmpNe || inst.Op == OpCode::CmpUlt ||
+            inst.Op == OpCode::CmpSlt || inst.Op == OpCode::CmpUgt ||
+            inst.Op == OpCode::CmpSgt)
+            return Value::MakeConstant(0, inst.ResultTy);
+    }
+
+    // Select com ambos os ramos identicos.
+    if (inst.Op == OpCode::Select &&
+        op1.Kind == ValueKind::Temp && inst.Operands[2].Kind == ValueKind::Temp &&
+        op1.Id == inst.Operands[2].Id && op1.Ty == inst.Operands[2].Ty)
+    {
+        return op1;
+    }
+
+    // Cast redundante para o mesmo tipo.
+    if ((inst.Op == OpCode::Trunc || inst.Op == OpCode::ZExt ||
+         inst.Op == OpCode::SExt || inst.Op == OpCode::BitCast) &&
+        op0.Kind == ValueKind::Temp && op0.Ty == inst.ResultTy)
+    {
+        return op0;
+    }
+
     // Identidades algebricas seguras (quando apenas um lado e constante).
     if (op1.Kind == ValueKind::Constant && op0.Ty == inst.ResultTy)
     {
         if ((inst.Op == OpCode::Add || inst.Op == OpCode::Sub || inst.Op == OpCode::Or ||
-             inst.Op == OpCode::Xor || inst.Op == OpCode::Shl || inst.Op == OpCode::LShr) && op1.Imm == 0)
+             inst.Op == OpCode::Xor || inst.Op == OpCode::Shl || inst.Op == OpCode::LShr ||
+             inst.Op == OpCode::AShr) && op1.Imm == 0)
             return op0;
-        if (inst.Op == OpCode::Mul && op1.Imm == 1) return op0;
+        if ((inst.Op == OpCode::Mul || inst.Op == OpCode::UDiv || inst.Op == OpCode::SDiv) && op1.Imm == 1)
+            return op0;
+        if ((inst.Op == OpCode::URem || inst.Op == OpCode::SRem) && op1.Imm == 1)
+            return Value::MakeConstant(0, inst.ResultTy);
         if ((inst.Op == OpCode::Mul || inst.Op == OpCode::And) && op1.Imm == 0)
             return Value::MakeConstant(0, inst.ResultTy);
     }
@@ -275,6 +313,44 @@ std::optional<Value> TryFoldInstruction(const Instruction& inst)
             return Value::MakeConstant(0, inst.ResultTy);
     }
     return std::nullopt;
+}
+
+bool TryStrengthReduce(Instruction& inst)
+{
+    if (!ProducesTemp(inst) || !IsFoldableIntType(inst.ResultTy)) return false;
+    const Value& op1 = inst.Operands[1];
+    if (op1.Kind != ValueKind::Constant || op1.Imm <= 1) return false;
+
+    const std::uint64_t val = MaskForBits(op1.Imm, inst.ResultTy.Bits);
+    if (val <= 1 || (val & (val - 1)) != 0) return false;
+
+    unsigned shift = 0;
+    std::uint64_t tmp = val;
+    while ((tmp & 1ULL) == 0ULL)
+    {
+        tmp >>= 1;
+        ++shift;
+    }
+
+    if (inst.Op == OpCode::Mul)
+    {
+        inst.Op = OpCode::Shl;
+        inst.Operands[1] = Value::MakeConstant(shift, op1.Ty);
+        return true;
+    }
+    if (inst.Op == OpCode::UDiv && inst.ResultTy.IsUnsigned())
+    {
+        inst.Op = OpCode::LShr;
+        inst.Operands[1] = Value::MakeConstant(shift, op1.Ty);
+        return true;
+    }
+    if (inst.Op == OpCode::URem && inst.ResultTy.IsUnsigned())
+    {
+        inst.Op = OpCode::And;
+        inst.Operands[1] = Value::MakeConstant(val - 1, op1.Ty);
+        return true;
+    }
+    return false;
 }
 
 bool FoldAndPropagateConstants(Function& fn)
@@ -290,6 +366,10 @@ bool FoldAndPropagateConstants(Function& fn)
             if (auto folded = TryFoldInstruction(inst))
             {
                 knownValues[inst.DstId] = *folded;
+                changed = true;
+            }
+            else if (TryStrengthReduce(inst))
+            {
                 changed = true;
             }
         }
@@ -1335,11 +1415,19 @@ bool EliminateUnusedTemps(Function& fn)
                 }
             }
         }
-        // Também verificar no terminador
+        // Também verificar no terminador (incluindo Extra->Arguments para Switch/Call)
         for (const Value& op : block->Terminator.Operands)
         {
             if (op.Kind == ValueKind::Temp) 
                 readTemps.insert(op.Id);
+        }
+        if (block->Terminator.Extra)
+        {
+            for (const Value& arg : block->Terminator.Extra->Arguments)
+            {
+                if (arg.Kind == ValueKind::Temp)
+                    readTemps.insert(arg.Id);
+            }
         }
     }
     
@@ -1354,21 +1442,17 @@ bool EliminateUnusedTemps(Function& fn)
             // So remover se:
             // 1. Produz um temp
             // 2. O temp nunca e lido (nem em operands, nem em Extra->Arguments)
-            // 3. Nao tem efeitos colaterais
-            // 4. Nao e uma instrucao de memoria/ponteiro/fluxo
+            // 3. Nao tem efeitos colaterais (Load nao-volatil, Addr e Gep sao puros)
             if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid() &&
                 !readTemps.contains(inst.DstId) &&
                 !HasSideEffects(inst) &&
                 inst.Op != OpCode::Store &&
-                inst.Op != OpCode::Load &&
                 inst.Op != OpCode::Memcpy &&
                 inst.Op != OpCode::Memset &&
                 inst.Op != OpCode::Memcmp &&
                 inst.Op != OpCode::Call &&
                 inst.Op != OpCode::CallPtr &&
-                inst.Op != OpCode::Alloca &&
-                inst.Op != OpCode::Addr &&
-                inst.Op != OpCode::Gep)
+                inst.Op != OpCode::Alloca)
             {
                 it = block->Instructions.erase(it);
                 changed = true;
