@@ -1,0 +1,51 @@
+// case: variadic_pattern - variadicas heterogeneas/padrao, repasse args... e opts O2
+
+[Main]
+
+global mix_sum(args : (i32 || u32)[...]) i32 {
+    if (args.length == 0) {
+        return 0
+    } else if (args.length == 1) {
+        return static_cast<i32>(args[0])
+    } else if (args.length == 2) {
+        return static_cast<i32>(args[0]) + static_cast<i32>(args[1])
+    } else {
+        return static_cast<i32>(args[0]) + static_cast<i32>(args[1]) + static_cast<i32>(args[2])
+    }
+}
+
+global forward_sum(args : auto[...]) i32 {
+    return mix_sum(args...)
+}
+
+global forward_with_prefix(first : i32, args : auto[...]) i32 {
+    return mix_sum(first, args...)
+}
+
+global first_plus_count(base : i32, args : auto[...]) i32 {
+    return base + static_cast<i32>(args.length) + static_cast<i32>(args[0])
+}
+
+global Start() i32 {
+    local a : i32 = 10
+    local b : u32 = 20
+    local c : i32 = 5
+    if (mix_sum(a, b, c) != 35) { return 1 }
+    if (mix_sum(a, b) != 30) { return 2 }
+    if (mix_sum(a) != 10) { return 3 }
+
+    if (forward_sum(a, b, c) != 35) { return 4 }
+    if (forward_sum(a, b) != 30) { return 5 }
+
+    if (forward_with_prefix(100, a, b) != 130) { return 6 }
+
+    local x : i16 = 4
+    local y : u8 = 99
+    if (first_plus_count(35, x, y) != 41) { return 7 }
+
+    local m : u32 = 3
+    local s : u32 = (m * 8) / 2 + (m - m) + (m % 4)
+    if (s != 15) { return 8 }
+
+    return 42
+}

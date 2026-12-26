@@ -1,0 +1,40 @@
+// case: variadic_homogeneous - variadica homogenea T[...] e .length em VLAs
+
+[Main]
+
+global sum(nums : i32[...]) i32 {
+    local total : i32 = 0
+    local i : u64 = 0
+    while (i < nums.length) {
+        total = total + nums[i]
+        i = i + 1
+    }
+    return total
+}
+
+global add_base(base : i32, nums : i32[...]) i32 {
+    local total : i32 = base
+    local i : u64 = 0
+    while (i < nums.length) {
+        total = total + nums[i]
+        i = i + 1
+    }
+    return total
+}
+
+global check_vla(n : i32) i32 {
+    local buf : i32[n]
+    if (buf.length != n) { return 0 }
+    buf[0] = 7
+    buf[n - 1] = 35
+    return buf[0] + buf[n - 1]
+}
+
+global Start() i32 {
+    if (sum(10, 20, 30, 40) != 100) { return 1 }
+    if (sum(5) != 5) { return 2 }
+    if (sum() != 0) { return 3 }
+    if (add_base(100, 1, 2, 3) != 106) { return 4 }
+    if (check_vla(6) != 42) { return 5 }
+    return 42
+}

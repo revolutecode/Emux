@@ -2918,6 +2918,11 @@ std::unique_ptr<Node> Parser::ParseTemplateCall(std::unique_ptr<Node> base)
             Synchronize();
             return nullptr;
         }
+        if (Check(TokenType::Ellipsis))
+        {
+            Advance();
+            callNode->ExpandedArgIndices.push_back(callNode->Children.size());
+        }
         callNode->Children.push_back(std::move(arg));
 
         SkipNewLines();
@@ -3271,7 +3276,13 @@ void Parser::ParseFunctionCall(Node& node)
     while (Current().Type != TokenType::RightParen && 
            Current().Type != TokenType::EndOfFile)
     {
+        const std::size_t argIndex = funcCallNode->Children.size();
         ParseExpression(*funcCallNode);
+        if (Check(TokenType::Ellipsis))
+        {
+            Advance();
+            funcCallNode->ExpandedArgIndices.push_back(argIndex);
+        }
 
         if (Check(TokenType::Comma))  // Consome ,
         {

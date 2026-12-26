@@ -1,0 +1,11 @@
+[Main]
+cimport CVar from "cvar.c"
+
+global Start() i32 {
+    if (CVar::c_sum_var(5, 1, 2, 3, 4, 5) != 15) { return 1 }
+    if (CVar::c_sum_var(0) != 0) { return 2 }
+
+    local d : f32 = 10.0
+    local b : i16 = 5
+    return CVar::c_sum_mixed(2, d, b, 20, 5)
+}

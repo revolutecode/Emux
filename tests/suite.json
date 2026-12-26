@@ -846,6 +846,35 @@
       "targets": [
         "pe"
       ]
+    },
+    {
+      "name": "exec_variadic_homogeneous",
+      "path": "src/exec/exec_variadic_homogeneous.emx",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "exec_variadic_pattern",
+      "path": "src/exec/exec_variadic_pattern.emx",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ],
+      "targets": [
+        "pe"
+      ]
+    },
+    {
+      "name": "project_c_variadic",
+      "path": "projects/c_variadic/project.json",
+      "exit": 42
     }
   ]
 }

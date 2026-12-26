@@ -1,0 +1,11 @@
+{
+    "project": {
+        "name": "c_variadic",
+        "type": "executable",
+        "sources": ["main.emx", "cvar.c"]
+    },
+    "build": {
+        "arch": "64",
+        "output": "out/c_variadic"
+    }
+}
