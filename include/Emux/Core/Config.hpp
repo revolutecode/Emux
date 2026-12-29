@@ -17,7 +17,7 @@ namespace Emux::Config
     struct Dependency
     {
         std::string name;
-        std::filesystem::path path; // path to project directory or project.json
+        std::filesystem::path path; // path to project directory or project.toml
     };
 
     struct Project

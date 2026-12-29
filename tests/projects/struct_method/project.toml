@@ -1,0 +1,8 @@
+[project]
+name = "struct_method"
+type = "executable"
+sources = ["main.emx"]
+
+[build]
+arch = "64"
+output = "out/struct_method"

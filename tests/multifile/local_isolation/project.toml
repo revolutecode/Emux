@@ -1,0 +1,9 @@
+[project]
+name = "multi_local_isolation"
+type = "executable"
+include = ["."]
+sources = ["b.emx", "a.emx"]
+
+[build]
+arch = "64"
+output = "../../out/multifile_local_isolation"

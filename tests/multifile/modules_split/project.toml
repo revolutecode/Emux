@@ -1,0 +1,9 @@
+[project]
+name = "multi_modules_split"
+type = "executable"
+include = ["."]
+sources = ["math_more.emx", "main.emx", "math_core.emx"]
+
+[build]
+arch = "64"
+output = "../../out/multifile_modules_split"

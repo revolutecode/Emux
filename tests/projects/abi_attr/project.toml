@@ -1,0 +1,8 @@
+[project]
+name = "abi_attr"
+type = "executable"
+sources = ["main.emx"]
+
+[build]
+arch = "64"
+output = "out/abi_attr"

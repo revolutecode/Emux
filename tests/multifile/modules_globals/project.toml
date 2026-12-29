@@ -1,0 +1,9 @@
+[project]
+name = "multi_modules_globals"
+type = "executable"
+include = ["."]
+sources = ["main.emx", "state.emx"]
+
+[build]
+arch = "64"
+output = "../../out/multifile_modules_globals"

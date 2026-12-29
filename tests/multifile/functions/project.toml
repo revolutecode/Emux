@@ -1,0 +1,9 @@
+[project]
+name = "multi_functions"
+type = "executable"
+include = ["."]
+sources = ["main.emx", "math.emx"]
+
+[build]
+arch = "64"
+output = "../../out/multifile_functions"

@@ -1,0 +1,8 @@
+[project]
+name = "reject_interface"
+type = "interface"
+sources = ["../math_lib/math.emx"]
+
+[build]
+arch = "64"
+output = "../../out/reject_interface"

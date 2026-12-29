@@ -1,181 +1,195 @@
 #include "Emux/Core/Arch.hpp"
 #include <Emux/Core/Config.hpp>
+#include <Emux/Core/TomlParser.hpp>
+
 #include <filesystem>
-#include <nlohmann/json.hpp>
 #include <fstream>
 #include <optional>
+#include <sstream>
+#include <string>
 
 namespace fs = std::filesystem;
 
 namespace Emux::Config
 {
+    namespace
+    {
+        const TomlValue* Find(const TomlTable& table, const std::string& key)
+        {
+            auto it = table.find(key);
+            return it != table.end() ? &it->second : nullptr;
+        }
+
+        std::string GetString(const TomlTable& table, const std::string& key, const std::string& fallback)
+        {
+            if (const auto* val = Find(table, key); val && val->IsString())
+            {
+                return val->AsString();
+            }
+            return fallback;
+        }
+
+        std::vector<fs::path> GetPathArray(const TomlTable& table, const std::string& key, const fs::path& baseDir)
+        {
+            std::vector<fs::path> out;
+            const auto* val = Find(table, key);
+            if (!val || !val->IsArray())
+            {
+                return out;
+            }
+            for (const auto& item : val->AsArray())
+            {
+                if (item.IsString())
+                {
+                    out.push_back((baseDir / item.AsString()).lexically_normal());
+                }
+            }
+            return out;
+        }
+    }
+
     std::optional<Project> Load(const fs::path& path)
     {
         std::ifstream file(path);
-
         if (!file.is_open())
-            return std::nullopt;
-
-        try
-        {
-            const auto json = nlohmann::json::parse(file);
-
-            Project project;
-            project.name = json.at("project").at("name").get<std::string>();
-            project.type = json.at("project").value("type", std::string("executable"));
-
-            // A STL e um caminho de include implicito (junto ao emux.exe);
-            // este campo serve apenas para diretorios extra do projeto.
-            project.include = json.at("project").value(
-                "include",
-                std::vector<fs::path>{}
-            );
-
-            for (auto& p : project.include)
-            {
-                p = (fs::absolute(path).parent_path() / p).lexically_normal();
-            }
-
-            project.sources = json.at("project").value(
-                "sources",
-                std::vector<fs::path>{}
-            );
-            
-            for (auto& p : project.sources)
-            {
-                p = (fs::absolute(path).parent_path() / p).lexically_normal();
-            }
-
-            // Dependencias do projeto (projetos de que este depende)
-            if (json.at("project").contains("dependencies"))
-            {
-                const auto& depsJson = json.at("project").at("dependencies");
-                if (depsJson.is_array())
-                {
-                    for (const auto& item : depsJson)
-                    {
-                        if (item.is_string())
-                        {
-                            fs::path depPath = item.get<std::string>();
-                            depPath = (fs::absolute(path).parent_path() / depPath).lexically_normal();
-                            project.dependencies.push_back({
-                                .name = depPath.stem().string(),
-                                .path = depPath
-                            });
-                        }
-                        else if (item.is_object())
-                        {
-                            std::string depName = item.value("name", std::string{});
-                            fs::path depPath = item.at("path").get<std::string>();
-                            depPath = (fs::absolute(path).parent_path() / depPath).lexically_normal();
-                            if (depName.empty())
-                            {
-                                depName = depPath.stem().string();
-                            }
-                            project.dependencies.push_back({
-                                .name = depName,
-                                .path = depPath
-                            });
-                        }
-                    }
-                }
-            }
-
-            // Subprojetos contidos
-            if (json.at("project").contains("subprojects"))
-            {
-                const auto& subsJson = json.at("project").at("subprojects");
-                if (subsJson.is_array())
-                {
-                    for (const auto& item : subsJson)
-                    {
-                        if (item.is_string())
-                        {
-                            fs::path subPath = item.get<std::string>();
-                            subPath = (fs::absolute(path).parent_path() / subPath).lexically_normal();
-                            project.subprojects.push_back(subPath);
-                        }
-                    }
-                }
-            }
-
-            if (json.contains("build"))
-            {
-                const auto& build = json.at("build");
-
-                if (build.contains("output"))
-                {
-                    project.output = build.at("output").get<fs::path>();
-                    if (project.output.is_relative())
-                    {
-                        project.output = (fs::absolute(path).parent_path() / project.output).lexically_normal();
-                    }
-                }
-
-                if (build.contains("arch"))
-                {
-                    std::string archStr = build.at("arch").get<std::string>();
-                    project.arch = Emux::ArchFromString(archStr);
-                }
-
-                project.jobs = build.value("jobs", 0u);
-
-                auto subsystem = SubsystemFromString(
-                    build.value("subsystem", std::string("console"))
-                );
-                if (subsystem)
-                {
-                    project.subsystem = *subsystem;
-                }
-
-                auto semicolons = SemicolonModeFromString(
-                    build.value("semicolons", std::string("optional"))
-                );
-                if (semicolons)
-                {
-                    project.semicolons = *semicolons;
-                }
-
-                auto linker = LinkerKindFromString(
-                    build.value("linker", std::string("gcc"))
-                );
-                if (linker)
-                {
-                    project.linker = *linker;
-                }
-
-                auto generator = GeneratorKindFromString(
-                    build.value("generator", std::string("nasm"))
-                );
-                if (generator)
-                {
-                    project.generator = *generator;
-                }
-
-                // build.optimize aceita numero (0/1/2) ou string ("O2").
-                if (build.contains("optimize"))
-                {
-                    unsigned level = 0;
-                    if (build.at("optimize").is_number())
-                    {
-                        level = build.at("optimize").get<unsigned>();
-                    }
-                    else if (build.at("optimize").is_string())
-                    {
-                        std::string text = build.at("optimize").get<std::string>();
-                        if (text == "0" || text == "O0" || text == "o0") level = 0;
-                        else if (text == "1" || text == "O1" || text == "o1") level = 1;
-                        else if (text == "2" || text == "O2" || text == "o2") level = 2;
-                    }
-                    project.opt = level;
-                }
-            }
-
-            return project;
-        }
-        catch (const nlohmann::json::exception&)
         {
             return std::nullopt;
         }
+
+        std::ostringstream buffer;
+        buffer << file.rdbuf();
+
+        const auto parsed = ParseToml(buffer.str());
+        if (!parsed)
+        {
+            return std::nullopt;
+        }
+
+        const TomlTable& root = *parsed;
+        const auto* projectVal = Find(root, "project");
+        if (!projectVal || !projectVal->IsTable())
+        {
+            return std::nullopt;
+        }
+
+        const TomlTable& projectTable = projectVal->AsTable();
+        const auto* nameVal = Find(projectTable, "name");
+        if (!nameVal || !nameVal->IsString())
+        {
+            return std::nullopt;
+        }
+
+        const fs::path baseDir = fs::absolute(path).parent_path();
+
+        Project project;
+        project.name = nameVal->AsString();
+        project.type = GetString(projectTable, "type", "executable");
+
+        // A STL e um caminho de include implicito (junto ao emux.exe);
+        // este campo serve apenas para diretorios extra do projeto.
+        project.include = GetPathArray(projectTable, "include", baseDir);
+        project.sources = GetPathArray(projectTable, "sources", baseDir);
+
+        // Dependencias do projeto (projetos de que este depende)
+        if (const auto* depsVal = Find(projectTable, "dependencies"); depsVal && depsVal->IsArray())
+        {
+            for (const auto& item : depsVal->AsArray())
+            {
+                if (item.IsString())
+                {
+                    fs::path depPath = (baseDir / item.AsString()).lexically_normal();
+                    project.dependencies.push_back({
+                        .name = depPath.stem().string(),
+                        .path = depPath
+                    });
+                }
+                else if (item.IsTable())
+                {
+                    const TomlTable& depTable = item.AsTable();
+                    const auto* depPathVal = Find(depTable, "path");
+                    if (!depPathVal || !depPathVal->IsString())
+                    {
+                        return std::nullopt;
+                    }
+                    std::string depName = GetString(depTable, "name", "");
+                    fs::path depPath = (baseDir / depPathVal->AsString()).lexically_normal();
+                    if (depName.empty())
+                    {
+                        depName = depPath.stem().string();
+                    }
+                    project.dependencies.push_back({
+                        .name = depName,
+                        .path = depPath
+                    });
+                }
+            }
+        }
+
+        // Subprojetos contidos
+        project.subprojects = GetPathArray(projectTable, "subprojects", baseDir);
+
+        if (const auto* buildVal = Find(root, "build"); buildVal && buildVal->IsTable())
+        {
+            const TomlTable& build = buildVal->AsTable();
+
+            if (const auto* outVal = Find(build, "output"); outVal && outVal->IsString())
+            {
+                project.output = outVal->AsString();
+                if (project.output.is_relative())
+                {
+                    project.output = (baseDir / project.output).lexically_normal();
+                }
+            }
+
+            if (const auto* archVal = Find(build, "arch"); archVal && archVal->IsString())
+            {
+                project.arch = Emux::ArchFromString(archVal->AsString());
+            }
+
+            if (const auto* jobsVal = Find(build, "jobs"); jobsVal && jobsVal->IsInt() && jobsVal->AsInt() >= 0)
+            {
+                project.jobs = static_cast<unsigned>(jobsVal->AsInt());
+            }
+
+            if (auto subsystem = SubsystemFromString(GetString(build, "subsystem", "console")))
+            {
+                project.subsystem = *subsystem;
+            }
+
+            if (auto semicolons = SemicolonModeFromString(GetString(build, "semicolons", "optional")))
+            {
+                project.semicolons = *semicolons;
+            }
+
+            if (auto linker = LinkerKindFromString(GetString(build, "linker", "gcc")))
+            {
+                project.linker = *linker;
+            }
+
+            if (auto generator = GeneratorKindFromString(GetString(build, "generator", "nasm")))
+            {
+                project.generator = *generator;
+            }
+
+            // build.optimize aceita inteiro (0/1/2) ou string ("O2").
+            if (const auto* optVal = Find(build, "optimize"))
+            {
+                unsigned level = 0;
+                if (optVal->IsInt() && optVal->AsInt() >= 0)
+                {
+                    level = static_cast<unsigned>(optVal->AsInt());
+                }
+                else if (optVal->IsString())
+                {
+                    const std::string& text = optVal->AsString();
+                    if (text == "0" || text == "O0" || text == "o0") level = 0;
+                    else if (text == "1" || text == "O1" || text == "o1") level = 1;
+                    else if (text == "2" || text == "O2" || text == "o2") level = 2;
+                }
+                project.opt = level;
+            }
+        }
+
+        return project;
     }
 }

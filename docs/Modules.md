@@ -224,7 +224,7 @@ global Start() i32 {
 Compilar com:
 
 ```sh
-emux --config project.json
+emux --config project.toml
 ```
 
-com `sources: ["main.emx", "math.emx"]` (qualquer ordem).
+com `sources = ["main.emx", "math.emx"]` (qualquer ordem).

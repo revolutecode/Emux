@@ -349,17 +349,17 @@
     },
     {
       "name": "project_functions",
-      "path": "multifile/functions/project.json",
+      "path": "multifile/functions/project.toml",
       "exit": 42
     },
     {
       "name": "project_vars",
-      "path": "multifile/vars/project.json",
+      "path": "multifile/vars/project.toml",
       "exit": 5
     },
     {
       "name": "project_std",
-      "path": "multifile/std/project.json",
+      "path": "multifile/std/project.toml",
       "exit": 42,
       "targets": [
         "pe"
@@ -367,7 +367,7 @@
     },
     {
       "name": "project_std_io",
-      "path": "multifile/std_io/project.json",
+      "path": "multifile/std_io/project.toml",
       "exit": 69,
       "targets": [
         "pe"
@@ -375,32 +375,32 @@
     },
     {
       "name": "project_usings",
-      "path": "multifile/usings/project.json",
+      "path": "multifile/usings/project.toml",
       "exit": 42
     },
     {
       "name": "project_strings",
-      "path": "multifile/strings/project.json",
+      "path": "multifile/strings/project.toml",
       "exit": 65
     },
     {
       "name": "project_consts",
-      "path": "multifile/consts/project.json",
+      "path": "multifile/consts/project.toml",
       "exit": 65
     },
     {
       "name": "project_local_isolation",
-      "path": "multifile/local_isolation/project.json",
+      "path": "multifile/local_isolation/project.toml",
       "exit": 42
     },
     {
       "name": "project_modules",
-      "path": "multifile/modules/project.json",
+      "path": "multifile/modules/project.toml",
       "exit": 42
     },
     {
       "name": "project_generic",
-      "path": "multifile/generic/project.json",
+      "path": "multifile/generic/project.toml",
       "exit": 42,
       "opt": [
         0,
@@ -409,77 +409,77 @@
     },
     {
       "name": "project_modules_globals",
-      "path": "multifile/modules_globals/project.json",
+      "path": "multifile/modules_globals/project.toml",
       "exit": 17
     },
     {
       "name": "project_modules_split",
-      "path": "multifile/modules_split/project.json",
+      "path": "multifile/modules_split/project.toml",
       "exit": 42
     },
     {
       "name": "project_modules_circular",
-      "path": "multifile/modules_circular/project.json",
+      "path": "multifile/modules_circular/project.toml",
       "exit": 3
     },
     {
       "name": "project_modules_friend",
-      "path": "multifile/modules_friend/project.json",
+      "path": "multifile/modules_friend/project.toml",
       "exit": 42
     },
     {
       "name": "project_struct_visibility",
-      "path": "multifile/struct_visibility/project.json",
+      "path": "multifile/struct_visibility/project.toml",
       "exit": 35
     },
     {
       "name": "project_struct_byval",
-      "path": "multifile/struct_byval/project.json",
+      "path": "multifile/struct_byval/project.toml",
       "exit": 37
     },
     {
       "name": "project_struct_restrict",
-      "path": "multifile/struct_restrict/project.json",
+      "path": "multifile/struct_restrict/project.toml",
       "exit": 37
     },
     {
       "name": "project_app_with_dep",
-      "path": "projects/app_with_dep/project.json",
+      "path": "projects/app_with_dep/project.toml",
       "exit": 49
     },
     {
       "name": "project_c_sources",
-      "path": "projects/c_sources/project.json",
+      "path": "projects/c_sources/project.toml",
       "exit": 35
     },
     {
       "name": "project_cimport_ops",
-      "path": "projects/cimport_ops/project.json",
+      "path": "projects/cimport_ops/project.toml",
       "exit": 75
     },
     {
       "name": "project_from_module_scope",
-      "path": "projects/from_module_scope/project.json",
+      "path": "projects/from_module_scope/project.toml",
       "exit": 42
     },
     {
       "name": "project_from_file_scope",
-      "path": "projects/from_file_scope/project.json",
+      "path": "projects/from_file_scope/project.toml",
       "exit": 42
     },
     {
       "name": "project_from_block_scope",
-      "path": "projects/from_block_scope/project.json",
+      "path": "projects/from_block_scope/project.toml",
       "exit": 42
     },
     {
       "name": "project_from_ops",
-      "path": "projects/from_ops/project.json",
+      "path": "projects/from_ops/project.toml",
       "exit": 42
     },
     {
       "name": "project_from_err_scope",
-      "path": "projects/from_err_scope/project.json",
+      "path": "projects/from_err_scope/project.toml",
       "errors": [
         "E0202"
       ],
@@ -490,32 +490,32 @@
     },
     {
       "name": "project_struct_method",
-      "path": "projects/struct_method/project.json",
+      "path": "projects/struct_method/project.toml",
       "exit": 35
     },
     {
       "name": "project_abi_attr",
-      "path": "projects/abi_attr/project.json",
+      "path": "projects/abi_attr/project.toml",
       "exit": 10
     },
     {
       "name": "project_funcptr_type",
-      "path": "projects/funcptr_test/project.json",
+      "path": "projects/funcptr_test/project.toml",
       "exit": 0
     },
     {
       "name": "project_static_library",
-      "path": "projects/math_lib/project.json",
+      "path": "projects/math_lib/project.toml",
       "build": true
     },
     {
       "name": "project_static_library_alias",
-      "path": "projects/math_lib_alias/project.json",
+      "path": "projects/math_lib_alias/project.toml",
       "build": true
     },
     {
       "name": "err_project_dynamic",
-      "path": "projects/reject_dynamic/project.json",
+      "path": "projects/reject_dynamic/project.toml",
       "errors": [
         "E0408"
       ],
@@ -525,7 +525,7 @@
     },
     {
       "name": "err_project_interface_direct",
-      "path": "projects/reject_interface/project.json",
+      "path": "projects/reject_interface/project.toml",
       "errors": [
         "E0408"
       ],
@@ -877,7 +877,7 @@
     },
     {
       "name": "project_c_variadic",
-      "path": "projects/c_variadic/project.json",
+      "path": "projects/c_variadic/project.toml",
       "exit": 42
     }
   ]

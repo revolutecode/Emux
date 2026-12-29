@@ -32,7 +32,7 @@ Arguments ParseArguments(
         ("force", "Rebuild all modules, ignoring the cache")
         ("dump-ast", "Dump AST to <output>.ast")
         ("dump-exir", "Dump Exir before and after optimization (<output>.pre.exir and <output>.exir)")
-        ("c,config", "Config file", cxxopts::value<std::string>()->default_value("./emux.json"))
+        ("c,config", "Config file", cxxopts::value<std::string>()->default_value("./emux.toml"))
         ("test", "Run integrated test runner on specified directory, file, or suite", cxxopts::value<std::string>()->implicit_value(""))
         ("test-filter", "Filter test names by substring pattern", cxxopts::value<std::string>())
         ("wsl", "Execute ELF test binaries via WSL (Windows Subsystem for Linux)")

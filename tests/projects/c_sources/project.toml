@@ -1,0 +1,8 @@
+[project]
+name = "c_sources"
+type = "executable"
+sources = ["main.emx", "clib.c", "direct.c"]
+
+[build]
+arch = "64"
+output = "out/c_sources"

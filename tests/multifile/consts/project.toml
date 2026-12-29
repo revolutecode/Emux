@@ -1,0 +1,9 @@
+[project]
+name = "multi_consts"
+type = "executable"
+include = ["."]
+sources = ["main.emx", "text.emx"]
+
+[build]
+arch = "64"
+output = "../../out/multifile_consts"

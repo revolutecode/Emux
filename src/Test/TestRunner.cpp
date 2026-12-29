@@ -762,7 +762,7 @@ TestResult TestRunner::RunBuildTest(const TestItem& item, Emux::Architecture arc
     Diagnostics compileDiags;
     bool compileSuccess = false;
 
-    if (item.path.filename() == "project.json" || item.path.extension() == ".json")
+    if (item.path.filename() == "project.toml" || item.path.extension() == ".toml")
     {
         auto loaded = Config::Load(item.path);
         if (!loaded)
@@ -947,7 +947,7 @@ CompiledTest TestRunner::CompileTest(const TestItem& item)
     Diagnostics compileDiags;
     bool compileSuccess = false;
 
-    if (item.path.filename() == "project.json" || item.path.extension() == ".json")
+    if (item.path.filename() == "project.toml" || item.path.extension() == ".toml")
     {
         auto loaded = Config::Load(item.path);
         if (!loaded)
@@ -1203,10 +1203,10 @@ int TestRunner::RunPhase1ParallelCompile(const std::vector<TestItem>& tests,
 
             if (testItem.directive.kind == ExpectationKind::Diagnostic)
             {
-                // Testes de diagnostico de projeto (.json) sao validados pelo
+                // Testes de diagnostico de projeto (.toml) sao validados pelo
                 // pipeline de build; testes .emx sao analisados in-process.
                 TestResult res;
-                if (testItem.path.extension() == ".json")
+                if (testItem.path.extension() == ".toml")
                 {
                     const Emux::Architecture arch = testItem.directive.archs.empty()
                         ? Emux::Architecture::X86_64 : testItem.directive.archs.front();
@@ -1302,9 +1302,9 @@ TestResult TestRunner::RunSingleTest(const TestItem& item)
 {
     if (item.directive.kind == ExpectationKind::Diagnostic)
     {
-        // Erros de configuracao de projeto (project.json) sao validados pelo
+        // Erros de configuracao de projeto (project.toml) sao validados pelo
         // pipeline de build, nao pela analise de um ficheiro .emx isolado.
-        if (item.path.extension() == ".json")
+        if (item.path.extension() == ".toml")
         {
             return RunBuildTest(item, Emux::Architecture::X86_64, 0);
         }

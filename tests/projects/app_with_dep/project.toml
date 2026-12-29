@@ -1,0 +1,9 @@
+[project]
+name = "app_with_dep"
+type = "executable"
+sources = ["main.emx"]
+dependencies = [{ name = "math_lib", path = "../math_lib" }]
+
+[build]
+arch = "64"
+output = "../../out/app_with_dep"

@@ -1,0 +1,8 @@
+[project]
+name = "from_file_scope"
+type = "executable"
+sources = ["main.emx"]
+
+[build]
+arch = "64"
+output = "out/from_file_scope"

@@ -86,30 +86,27 @@ formato do objeto acompanha o linker: COFF x64 no caminho `gcc`, ELF64 no
 caminho `tcc` ou `--target elf`.
 `--arch x86 --generator asmjit` emite COFF i386 para o linker `gcc`.
 
-### Projetos Multi-Arquivo (`project.json` / `emux.json`)
+### Projetos Multi-Arquivo (`project.toml` / `emux.toml`)
 
-```json
-{
-    "project": {
-        "name": "app",
-        "type": "executable",
-        "include": ["."],
-        "sources": ["main.emx", "math.emx"]
-    },
-    "build": {
-        "arch": "64",
-        "output": "app",
-        "jobs": 4,
-        "subsystem": "console",
-        "semicolons": "optional",
-        "optimize": 2
-    }
-}
+```toml
+[project]
+name = "app"
+type = "executable"
+include = ["."]
+sources = ["main.emx", "math.emx"]
+
+[build]
+arch = "64"
+output = "app"
+jobs = 4
+subsystem = "console"
+semicolons = "optional"
+optimize = 2
 ```
 
 Para compilar o projeto:
 ```bash
-./emux --config project.json
+./emux --config project.toml
 ```
 
 Tipos de projeto (`project.type`):
@@ -171,7 +168,7 @@ Para guias aprofundados sobre a linguagem e sua arquitetura interna, consulte a 
 
 - 📖 **[Sintaxe e Controle de Fluxo](docs/SyntaxAndFlow.md)**: Seções, visibilidade `global`/`local`, `if`/`else`, `for`, `while`, enums e atributos.
 - 🧱 **[Tipos e Gerenciamento de Memória](docs/TypesAndMemory.md)**: Tipos primitivos, blocos `bN`/`BN`, fatiamento (`+`/`-`), structs, arrays `T[N]`/`T[auto]`, ponteiros crus e mutabilidade `[[const]]`.
-- 🧩 **[Módulos](docs/Modules.md)**: Secções `[Nome]`, `import`, `friend`, `cimport`, projetos `project.json` e resolução cross-module.
+- 🧩 **[Módulos](docs/Modules.md)**: Secções `[Nome]`, `import`, `friend`, `cimport`, projetos `project.toml` e resolução cross-module.
 - 🎯 **[Ponteiros de Função](docs/FunctionPointers.md)**: Sintaxe `^(args) tipo`, arrays `(^(args) tipo)[N]`, `&função` e chamadas indiretas.
 - 📦 **[Variádicas](docs/Variadics.md)**: Packs homogéneos `T[...]`, packs por padrão (`auto[...]`, alternâncias) com repasse `args...`, `.length` em VLAs e interop C variádica via `cimport`.
 - 🧵 **[Concorrência](docs/Concurrency.md)**: `atomic<T>`, `thread`/`future<T>`, `lock`/`unlock`, `yield` e o contrato dos helpers de runtime.

@@ -259,7 +259,7 @@ bool MergeDependentProject(
     std::string& outError
 )
 {
-    fs::path configPath = fs::is_directory(rawPath) ? (rawPath / "project.json") : rawPath;
+    fs::path configPath = fs::is_directory(rawPath) ? (rawPath / "project.toml") : rawPath;
     if (!fs::exists(configPath))
     {
         outError = label + " not found at " + configPath.string();
