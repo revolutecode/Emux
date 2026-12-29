@@ -1166,6 +1166,18 @@ std::optional<std::string> MapPrimitiveBase(const std::string& base)
     if (base == "int64_t" || base == "__int64") return "i64";
     if (base == "uint64_t") return "u64";
     if (base == "va_list" || base == "__builtin_va_list" || base == "__gnuc_va_list") return "u8*";
+    // Aliases Win32 opacos/comuns (evita fallback silencioso para u64 com aviso).
+    if (base == "PVOID" || base == "LPVOID" || base == "LPCVOID" ||
+        base == "HANDLE" || base == "HWND" || base == "HDC" ||
+        base == "HINSTANCE" || base == "HMODULE" || base == "HBITMAP" ||
+        base == "HBRUSH" || base == "HFONT" || base == "HPEN" ||
+        base == "HICON" || base == "HCURSOR" || base == "HRGN" ||
+        base == "HMENU" || base == "PCONTEXT" || base == "LPCONTEXT")
+    {
+        return "u8*";
+    }
+    if (base == "LARGE_INTEGER") return "i64";
+    if (base == "ULARGE_INTEGER") return "u64";
 
     std::istringstream iss(base);
     std::string word;

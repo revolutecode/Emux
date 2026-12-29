@@ -1328,6 +1328,7 @@ bool CompilerDriver::ProcessCImports(
     // evitando re-processar headers pesados (ex.: windows.h) quando ha
     // multiplas diretivas cimport para o mesmo arquivo.
     std::unordered_map<std::string, TranslationResult> translationCache;
+    std::unordered_set<std::string> emittedCImportWarnings;
 
     for (Module& module : modules)
     {
@@ -1627,12 +1628,20 @@ bool CompilerDriver::ProcessCImports(
                 Type retType = retTypeOpt ? *retTypeOpt : Type::MakeUnsigned(64);
                 if (!retTypeOpt)
                 {
-                    diagnostics.Add(
-                        DiagnosticCode::E0400_CodegenError,
-                        DiagnosticLevel::Warning,
-                        func.Location,
-                        "cimport: tipo de retorno desconhecido '" + func.ReturnType + "' na funcao '" + func.Name + "', usando u64"
-                    );
+                    const std::string msg =
+                        "cimport: tipo de retorno desconhecido '" + func.ReturnType + "' na funcao '" + func.Name + "', usando u64";
+                    const std::string warnKey = func.Location.File + ":" +
+                        std::to_string(func.Location.Line) + ":" +
+                        std::to_string(func.Location.Column) + ":" + msg;
+                    if (emittedCImportWarnings.insert(warnKey).second)
+                    {
+                        diagnostics.Add(
+                            DiagnosticCode::E0400_CodegenError,
+                            DiagnosticLevel::Warning,
+                            func.Location,
+                            msg
+                        );
+                    }
                 }
 
                 // Converte tipos dos parametros
@@ -1647,12 +1656,20 @@ bool CompilerDriver::ProcessCImports(
                     else
                     {
                         paramTypes.push_back(Type::MakeUnsigned(64));
-                        diagnostics.Add(
-                            DiagnosticCode::E0400_CodegenError,
-                            DiagnosticLevel::Warning,
-                            func.Location,
-                            "cimport: tipo de parametro desconhecido '" + paramTypeStr + "' na funcao '" + func.Name + "', usando u64"
-                        );
+                        const std::string msg =
+                            "cimport: tipo de parametro desconhecido '" + paramTypeStr + "' na funcao '" + func.Name + "', usando u64";
+                        const std::string warnKey = func.Location.File + ":" +
+                            std::to_string(func.Location.Line) + ":" +
+                            std::to_string(func.Location.Column) + ":" + msg;
+                        if (emittedCImportWarnings.insert(warnKey).second)
+                        {
+                            diagnostics.Add(
+                                DiagnosticCode::E0400_CodegenError,
+                                DiagnosticLevel::Warning,
+                                func.Location,
+                                msg
+                            );
+                        }
                     }
                 }
 
