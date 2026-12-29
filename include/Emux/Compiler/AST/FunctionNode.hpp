@@ -53,6 +53,14 @@ public:
     // Visibilidade entre modulos: 'global' exporta, 'local' restringe ao
     // modulo/arquivo.
     bool IsExported = true;
+
+    // Metodo Go-style declarado fora da struct:
+    //   global (s : Struct) nome(args) ret { ... }
+    bool IsMethod = false;
+    Token MethodShortName;
+    Token ReceiverName;
+    Token ReceiverType;
+    bool IsPointerReceiver = false;
 };
 
 } // namespace Emux

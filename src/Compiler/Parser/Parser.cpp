@@ -1031,6 +1031,34 @@ void Parser::Parse()
                     {
                         ParseStruct(*m_CurrentSection, !isLocal);
                     }
+                    else if (Check(TokenType::LeftParen))
+                    {
+                        // Metodo Go-style fora da struct:
+                        //   global (s : Point) add(i : i32) i32 { ... }
+                        //   local  (s : Point*) helper() void { ... }
+                        AttrList attrs = m_Pending.Build();
+                        m_Pending.Clear();
+                        if (auto method = ParseMethod())
+                        {
+                            auto fn = std::move(method->Function);
+                            fn->IsExported = !isLocal;
+                            fn->IsMethod = true;
+                            fn->MethodShortName = fn->Name;
+                            fn->ReceiverName = method->ReceiverName;
+                            fn->ReceiverType = method->ReceiverType;
+                            fn->IsPointerReceiver = method->IsPointerReceiver;
+                            fn->Attrs.Merge(attrs);
+
+                            std::string structKey = method->ReceiverType.Text;
+                            if (structKey.find("::") == std::string::npos)
+                            {
+                                structKey = m_CurrentScope.Name.Text + "::" + structKey;
+                            }
+                            fn->ReceiverType.Text = structKey;
+                            fn->Name.Text = structKey + "::" + fn->MethodShortName.Text;
+                            m_CurrentSection->Children.push_back(std::move(fn));
+                        }
+                    }
                     else if (Check(TokenType::Identifier) &&
                              Peek(1).Type == TokenType::Colon)
                     {
@@ -1825,10 +1853,13 @@ void Parser::ParseStruct(
 
 std::optional<MethodDecl> Parser::ParseMethod()
 {
-    // 'func' ja foi consumido? Nao: o chamador verificou Current().Text == "func".
-    // Consome 'func'.
+    // Quando chamado dentro de struct, 'func' ainda esta no cursor.
+    // Quando chamado fora da struct ('global (s: T) nome(...)'), ja estamos em '('.
     const Token funcTok = Current();
-    Advance(); // consome 'func'
+    if (!Check(TokenType::LeftParen))
+    {
+        Advance(); // consome 'func'
+    }
 
     // Espera: '(' receiver ')'
     if (!Consume(TokenType::LeftParen, "Expected '(' after 'func' in method."))

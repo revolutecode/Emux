@@ -1114,6 +1114,31 @@ void TypeAnalyzer::RegisterStructs(class Program& program)
 
         ComputeStructLayout(static_cast<StructNode&>(*child));
     }
+
+    // Terceira passagem: regista metodos Go-style declarados fora da struct
+    // (ex.: global (p : Point) add(i : i32) i32 { ... }).
+    for (Node* child : TopLevelNodes(program))
+    {
+        if (!child || child->GetType() != NodeType::Function)
+        {
+            continue;
+        }
+        auto& fn = static_cast<FunctionNode&>(*child);
+        if (!fn.IsMethod)
+        {
+            continue;
+        }
+        auto siIt = m_Semantic.Structs.find(fn.ReceiverType.Text);
+        if (siIt == m_Semantic.Structs.end())
+        {
+            continue;
+        }
+        StructMethod sm;
+        sm.Name = fn.MethodShortName.Text;
+        sm.ReceiverName = fn.ReceiverName.Text;
+        sm.IsPointerReceiver = fn.IsPointerReceiver;
+        siIt->second.Methods.push_back(std::move(sm));
+    }
 }
 
 void TypeAnalyzer::ComputeStructLayout(
