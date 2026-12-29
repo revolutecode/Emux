@@ -16,11 +16,19 @@ global struct Point {
         r.y = s.y * f
         return r
     }
+
+    func (s: Point*) bump(dx : i32) void {
+        s.x = s.x + dx
+    }
 }
 
 global Start() i32 {
     local p : Point
     p.x = 10
     p.y = 20
-    return p.add(5)
+    // Auto-ref: receiver espera Point*, mas chamamos em valor Point.
+    p.bump(0)
+    // Auto-deref: receiver espera Point, mas chamamos em ponteiro Point*.
+    local ptr : Point* = &p
+    return ptr.add(5)
 }

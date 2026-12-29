@@ -1481,6 +1481,27 @@ bool CompilerDriver::ProcessCImports(
             auto resolveCType = [&](std::string_view rawType) -> std::optional<Type>
             {
                 std::string cur = StripCTypeQualifiers(rawType);
+                // Tenta mapear aliases conhecidos antes de expandir typedefs
+                // (ex.: LARGE_INTEGER -> _LARGE_INTEGER em windows.h).
+                {
+                    std::string probe = cur;
+                    int probePtrs = 0;
+                    while (!probe.empty() && probe.back() == '*')
+                    {
+                        ++probePtrs;
+                        probe.pop_back();
+                        probe = StripCTypeQualifiers(probe);
+                    }
+                    if (auto mapped = translator->MapTypeToEmux(probe))
+                    {
+                        Type base = StringToEmuxType(*mapped);
+                        for (int p = 0; p < probePtrs; ++p)
+                        {
+                            base = Type::MakePointer(base, 64);
+                        }
+                        return base;
+                    }
+                }
                 for (int depth = 0; depth < 8; ++depth)
                 {
                     auto tdIt = cTypedefs.find(cur);

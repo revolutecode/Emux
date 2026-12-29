@@ -3813,11 +3813,37 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
             return function.EvaluatedType;
         }
 
-        // Insere o receiver como primeiro argumento para o lowering.
-        // O receiver já foi analisado; seu tipo deve casar com o primeiro parâmetro.
+        // Insere o receiver como primeiro argumento para o lowering,
+        // aplicando auto-ref (T -> T*) ou auto-deref (T* -> T) quando
+        // necessario (decisao Q13).
         function.Name.Text = qualifiedName;
-        // Move o receiver para a frente dos argumentos.
         auto receiverNode = std::move(member->Children[0]);
+        if (!sig.ParameterTypes.empty())
+        {
+            const Type& expectedReceiver = sig.ParameterTypes[0];
+            if (expectedReceiver.IsPointer() && !receiverType.IsPointer())
+            {
+                auto addrNode = std::make_unique<UnaryNode>(
+                    UnaryOperation::AddressOf,
+                    std::move(receiverNode),
+                    function.GetLocation()
+                );
+                addrNode->EvaluatedType = expectedReceiver;
+                receiverNode = std::move(addrNode);
+            }
+            else if (!expectedReceiver.IsPointer() && receiverType.IsPointer() &&
+                     !IsStructType(expectedReceiver) && !expectedReceiver.IsBuffer() &&
+                     !expectedReceiver.IsArray())
+            {
+                auto derefNode = std::make_unique<UnaryNode>(
+                    UnaryOperation::Deref,
+                    std::move(receiverNode),
+                    function.GetLocation()
+                );
+                derefNode->EvaluatedType = expectedReceiver;
+                receiverNode = std::move(derefNode);
+            }
+        }
         function.Children.insert(function.Children.begin(), std::move(receiverNode));
         function.IsMethodCall = false; // Já foi processado
 
