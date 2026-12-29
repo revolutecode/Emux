@@ -25,6 +25,10 @@ struct Arguments
     bool help = false;
     bool version = false;
 
+    // Project initialization (`emux init [dir]`)
+    bool init = false;
+    std::string initDir;
+
     // Integrated Test Runner
     bool test = false;
     std::string testPath;

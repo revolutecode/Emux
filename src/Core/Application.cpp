@@ -6,6 +6,7 @@
 #include <Emux/Test/TestRunner.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <unordered_set>
 
@@ -16,6 +17,87 @@ namespace Emux
 
 namespace
 {
+
+int RunInit(const Arguments& args)
+{
+    const fs::path targetDir = args.initDir.empty()
+        ? fs::current_path()
+        : fs::absolute(args.initDir).lexically_normal();
+
+    if (!args.initDir.empty() && !fs::exists(targetDir))
+    {
+        std::error_code ec;
+        if (!fs::create_directories(targetDir, ec) || ec)
+        {
+            Logger::Fatal("Could not create directory - " + targetDir.string());
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (!fs::is_directory(targetDir))
+    {
+        Logger::Fatal("Target path is not a directory - " + targetDir.string());
+        return EXIT_FAILURE;
+    }
+
+    const fs::path configPath = targetDir / "project.toml";
+    if (fs::exists(configPath))
+    {
+        Logger::Fatal("project.toml already exists in " + targetDir.string());
+        return EXIT_FAILURE;
+    }
+
+    std::string projectName = targetDir.filename().string();
+    if (projectName.empty() || projectName == "." || projectName == "..")
+    {
+        projectName = "app";
+    }
+
+    const fs::path mainPath = targetDir / "main.emx";
+    if (!fs::exists(mainPath))
+    {
+        std::ofstream mainFile(mainPath);
+        if (!mainFile.is_open())
+        {
+            Logger::Fatal("Could not write " + mainPath.string());
+            return EXIT_FAILURE;
+        }
+
+        mainFile << "#include \"io.emx\"\n"
+                 << "\n"
+                 << "[Main]\n"
+                 << "import std\n"
+                 << "\n"
+                 << "global Start() i32 {\n"
+                 << "    std::println(\"Hello, World!\")\n"
+                 << "    return 0\n"
+                 << "}\n";
+    }
+
+    {
+        std::ofstream configFile(configPath);
+        if (!configFile.is_open())
+        {
+            Logger::Fatal("Could not write " + configPath.string());
+            return EXIT_FAILURE;
+        }
+
+        configFile << "[project]\n"
+                   << "name = \"" << projectName << "\"\n"
+                   << "type = \"executable\"\n"
+                   << "include = [\".\"]\n"
+                   << "sources = [\"main.emx\"]\n"
+                   << "\n"
+                   << "[build]\n"
+                   << "arch = \"64\"\n"
+                   << "output = \"build/" << projectName << "\"\n";
+    }
+
+    Logger::Info("Initialized Emux project '" + projectName + "' in " + targetDir.string() + ".");
+    Logger::Info("Created: project.toml, main.emx");
+    Logger::Info("Run 'emux' inside the project directory to build.");
+    return EXIT_SUCCESS;
+}
 
 int RunTests(const Arguments& args, const char* executablePath)
 {
@@ -95,10 +177,20 @@ bool LoadConfigProject(
     Config::Project& project
 )
 {
-    auto loaded = Config::Load(configPath);
+    const fs::path resolvedPath = fs::is_directory(configPath)
+        ? (configPath / "project.toml")
+        : configPath;
+
+    if (resolvedPath.filename() != "project.toml")
+    {
+        Logger::Fatal("Project config file must be named 'project.toml' (got '" + resolvedPath.filename().string() + "').");
+        return false;
+    }
+
+    auto loaded = Config::Load(resolvedPath);
     if (!loaded)
     {
-        Logger::Fatal("Could not read config file - " + configPath.string());
+        Logger::Fatal("Could not read config file - " + resolvedPath.string());
         return false;
     }
 
@@ -106,7 +198,7 @@ bool LoadConfigProject(
     if (cliArch) project.arch = *cliArch;
 
     std::unordered_set<std::string> visited;
-    visited.insert(fs::absolute(configPath).lexically_normal().string());
+    visited.insert(fs::absolute(resolvedPath).lexically_normal().string());
     std::string depError;
     if (!CompilerDriver::ResolveProjectDependencies(project, visited, depError))
     {
@@ -123,12 +215,18 @@ bool LoadProjectFromArgs(const Arguments& args, const fs::path& executablePath, 
 
     if (!args.file.empty() && fs::exists(args.file))
         return LoadSingleFileProject(args.file, executablePath, cliArch, project);
-    if (!args.config.empty() && fs::exists(args.config))
-        return LoadConfigProject(args.config, cliArch, project);
+    if (!args.config.empty())
+    {
+        const fs::path resolved = fs::is_directory(args.config)
+            ? (fs::path(args.config) / "project.toml")
+            : fs::path(args.config);
+        if (fs::exists(resolved))
+            return LoadConfigProject(resolved, cliArch, project);
+    }
 
     if (!args.file.empty()) Logger::Fatal("Input file not found - " + args.file);
-    else if (!args.config.empty()) Logger::Fatal("Config file not found - " + args.config);
-    else Logger::Fatal("No input file or config specified.");
+    else if (!args.config.empty()) Logger::Fatal("Required project config 'project.toml' not found - " + args.config);
+    else Logger::Fatal("No input file or project.toml specified.");
     return false;
 }
 
@@ -247,6 +345,7 @@ int Application::Run(int argc, char** argv)
         return EXIT_SUCCESS;
     }
     if (args.help) return EXIT_SUCCESS;
+    if (args.init) return RunInit(args);
     if (args.test) return RunTests(args, argv[0]);
 
     try { return RunBuild(args, argv[0]); }

@@ -32,14 +32,15 @@ Arguments ParseArguments(
         ("force", "Rebuild all modules, ignoring the cache")
         ("dump-ast", "Dump AST to <output>.ast")
         ("dump-exir", "Dump Exir before and after optimization (<output>.pre.exir and <output>.exir)")
-        ("c,config", "Config file", cxxopts::value<std::string>()->default_value("./emux.toml"))
+        ("c,config", "Project config file (must be project.toml)", cxxopts::value<std::string>()->default_value("./project.toml"))
         ("test", "Run integrated test runner on specified directory, file, or suite", cxxopts::value<std::string>()->implicit_value(""))
         ("test-filter", "Filter test names by substring pattern", cxxopts::value<std::string>())
         ("wsl", "Execute ELF test binaries via WSL (Windows Subsystem for Linux)")
         ("wsl-distro", "WSL distribution name for --wsl (e.g. Debian, Alpine)", cxxopts::value<std::string>())
-        ("input", "Input file", cxxopts::value<std::string>());
+        ("input", "Input file or subcommand (init)", cxxopts::value<std::string>())
+        ("init-dir", "Target directory for 'init'", cxxopts::value<std::string>());
    
-    options.parse_positional({"input"});
+    options.parse_positional({"input", "init-dir"});
 
     auto result = options.parse(argc, argv);
 
@@ -60,6 +61,17 @@ Arguments ParseArguments(
     if (result.count("input"))
     {
         args.file = result["input"].as<std::string>();
+    }
+
+    if (args.file == "init")
+    {
+        args.init = true;
+        args.file.clear();
+        if (result.count("init-dir"))
+        {
+            args.initDir = result["init-dir"].as<std::string>();
+        }
+        return args;
     }
 
     if (result.count("test"))
@@ -121,10 +133,7 @@ Arguments ParseArguments(
     }
 
 
-    if (result.count("config"))
-    {
-        args.config = result["config"].as<std::string>();
-    }
+    args.config = result["config"].as<std::string>();
     args.dumpAst = result.count("dump-ast") > 0;
     args.dumpExir = result.count("dump-exir") > 0;
 

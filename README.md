@@ -86,27 +86,36 @@ formato do objeto acompanha o linker: COFF x64 no caminho `gcc`, ELF64 no
 caminho `tcc` ou `--target elf`.
 `--arch x86 --generator asmjit` emite COFF i386 para o linker `gcc`.
 
-### Projetos Multi-Arquivo (`project.toml` / `emux.toml`)
+### Projetos Multi-Arquivo (`project.toml`)
+
+Para iniciar um novo projeto com `project.toml` e um programa Hello World:
+```bash
+./emux init meu_projeto
+```
+
+Estrutura gerada em `project.toml`:
 
 ```toml
 [project]
 name = "app"
 type = "executable"
 include = ["."]
-sources = ["main.emx", "math.emx"]
+sources = ["main.emx"]
 
 [build]
 arch = "64"
-output = "app"
+output = "build/app"
 jobs = 4
 subsystem = "console"
 semicolons = "optional"
 optimize = 2
 ```
 
-Para compilar o projeto:
+Para compilar o projeto (usa `./project.toml` por padrão; `project.toml` é obrigatório no modo de projeto):
 ```bash
-./emux --config project.toml
+./emux
+# ou explicitamente:
+./emux --config caminho/project.toml
 ```
 
 Tipos de projeto (`project.type`):
