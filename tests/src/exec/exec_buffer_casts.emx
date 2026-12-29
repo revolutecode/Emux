@@ -1,0 +1,22 @@
+// case: exec_buffer_casts - conversoes explicitas universais T <-> bN/BN (Q21)
+[Main]
+
+global struct Pair {
+    a : i32
+    b : i32
+}
+
+global Start() i32 {
+    // 1. i32 -> B4 -> i32
+    local n : i32 = 17
+    local nb : B4 = static_cast<B4>(n)
+    local n2 : i32 = static_cast<i32>(nb)
+
+    // 2. struct -> B8 -> struct
+    local p : Pair = { 10, 15 }
+    local pb : B8 = static_cast<B8>(p)
+    local p2 : Pair = static_cast<Pair>(pb)
+
+    // 17 + 10 + 15 = 42
+    return n2 + p2.a + p2.b
+}

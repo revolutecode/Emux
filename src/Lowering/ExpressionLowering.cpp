@@ -2679,23 +2679,69 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
             {
                 auto inner = GetValue(*castNode.Children[0], ctx);
 
-                // Leitura numerica de um bloco ou view: o operando ja decaiu
-                // para o endereco, por isso o cast vira um 'load' da largura
-                // fisica do alvo. Os limites sao verificados na analise
-                // semantica contra o tamanho restante da view.
-                if (castNode.Children[0]->EvaluatedType.IsBuffer() &&
-                    castNode.EvaluatedType.IsNumeric())
-                {
-                    const std::uint32_t loadId = ctx.NewTempId();
-                    Exir::Instruction loadInst;
-                    loadInst.Op = Exir::OpCode::Load;
-                    loadInst.ResultTy = ToExirType(castNode.EvaluatedType);
-                    loadInst.DstId = loadId;
-                    loadInst.Operands[0] = inner.Val;
-                    ctx.Emit(std::move(loadInst));
+                const Type& srcType = castNode.Children[0]->EvaluatedType;
+                const Type& dstType = castNode.EvaluatedType;
 
-                    return ExprResult{
-                        Exir::Value::MakeTemp(loadId, ToExirType(castNode.EvaluatedType)), false };
+                // Conversao explicita bN / BN -> T (decisao Q21):
+                // - T numerico ou ponteiro: 'load' da largura fisica a partir do endereco.
+                // - T agregado (struct/array): copia para slot temporario de regiao.
+                if (srcType.IsBuffer() && !dstType.IsBuffer() && !dstType.IsVoid())
+                {
+                    if (dstType.IsNumeric() || dstType.IsPointer())
+                    {
+                        const std::uint32_t loadId = ctx.NewTempId();
+                        Exir::Instruction loadInst;
+                        loadInst.Op = Exir::OpCode::Load;
+                        loadInst.ResultTy = ToExirType(dstType);
+                        loadInst.DstId = loadId;
+                        loadInst.Operands[0] = inner.Val;
+                        ctx.Emit(std::move(loadInst));
+
+                        return ExprResult{
+                            Exir::Value::MakeTemp(loadId, ToExirType(dstType)), false };
+                    }
+
+                    const std::uint32_t dstBytes = std::max<std::uint32_t>(
+                        dstType.Representation().GetByteSize(), 1);
+                    const std::uint32_t slotId = ctx.NewRegionLocal(dstBytes);
+                    ExprResult slotAddr = AddressOfLocal(ctx, slotId, dstType);
+                    EmitRegionCopy(ctx, slotAddr.Val, inner.Val, dstBytes);
+                    return ExprResult{ slotAddr.Val, true };
+                }
+
+                // Conversao explicita T -> bN / BN (decisao Q21):
+                // reserva um buffer temporario zerado e copia os bytes de T.
+                if (dstType.IsBuffer() && !srcType.IsVoid())
+                {
+                    const std::uint32_t dstBytes = std::max<std::uint32_t>(dstType.GetByteSize(), 1);
+                    const std::uint32_t srcBytes = std::max<std::uint32_t>(
+                        srcType.Representation().GetByteSize(), 1);
+                    const std::uint32_t copyBytes = std::min(dstBytes, srcBytes);
+                    const std::uint32_t slotId = ctx.NewRegionLocal(dstBytes);
+                    ExprResult slotAddr = AddressOfLocal(ctx, slotId, dstType);
+                    {
+                        Exir::Instruction zeroInst;
+                        zeroInst.Op = Exir::OpCode::Memset;
+                        zeroInst.Operands[0] = slotAddr.Val;
+                        zeroInst.Operands[1] = Exir::Value::MakeConstant(0, Exir::Type::MakeUnsigned(8));
+                        zeroInst.Operands[2] = Exir::Value::MakeConstant(
+                            dstBytes, Exir::Type::MakeUnsigned(ctx.pointerBits));
+                        ctx.Emit(std::move(zeroInst));
+                    }
+                    if (srcType.IsBuffer() || IsStructValue(srcType) || srcType.IsArray())
+                    {
+                        EmitRegionCopy(ctx, slotAddr.Val, inner.Val, copyBytes);
+                    }
+                    else
+                    {
+                        Exir::Instruction storeInst;
+                        storeInst.Op = Exir::OpCode::Store;
+                        storeInst.ResultTy = inner.Val.Ty;
+                        storeInst.Operands[0] = inner.Val;
+                        storeInst.Operands[1] = slotAddr.Val;
+                        ctx.Emit(std::move(storeInst));
+                    }
+                    return ExprResult{ slotAddr.Val, true };
                 }
 
                 // Um 'reinterpret_cast' nao converte valores: copia o padrao

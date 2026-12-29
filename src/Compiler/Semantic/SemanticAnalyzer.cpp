@@ -5836,17 +5836,67 @@ Type SemanticAnalyzer::AnalyzeCast(
                 return node.EvaluatedType;
             }
         }
+        else if (target->IsBuffer() && !source.IsVoid())
+        {
+            // Conversao explicita universal T -> bN / BN (decisao Q21):
+            // copia os bytes da representacao de T para um buffer bN com
+            // tamanho >= bytesof(T).
+            const std::uint32_t required = source.Representation().GetByteSize();
+            if (target->GetByteSize() >= required)
+            {
+                valid = true;
+            }
+            else
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Cast to '" + target->DisplayName() + "' requires at least " +
+                    std::to_string(required) + " bytes, got " +
+                    std::to_string(target->GetByteSize()) + "."
+                );
+                node.EvaluatedType = Type::MakeInvalid();
+                return node.EvaluatedType;
+            }
+        }
+        else if (source.IsBuffer() && !target->IsVoid())
+        {
+            // Conversao explicita universal bN / BN -> T (structs, arrays, etc.):
+            // exige bytes restantes suficientes no buffer/view.
+            const std::uint32_t required = target->Representation().GetByteSize();
+            if (source.GetByteSize() >= required)
+            {
+                valid = true;
+            }
+            else
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    node.GetLocation(),
+                    "Cast to '" + target->DisplayName() + "' reads " +
+                    std::to_string(required) + " bytes, but the buffer has only " +
+                    std::to_string(source.GetByteSize()) + " bytes remaining."
+                );
+                node.EvaluatedType = Type::MakeInvalid();
+                return node.EvaluatedType;
+            }
+        }
     }
     else
     {
         // reinterpret_cast: mesma representacao, sem conversão de valor. Vale
-        // para numericos de igual largura e para ponteiro <-> inteiro do
-        // tamanho do ponteiro.
+        // para numericos de igual largura, ponteiro <-> inteiro do tamanho do
+        // ponteiro e conversoes explicitas T <-> bN/BN com tamanho compativel.
         const bool numericPair = target->IsNumeric() && source.IsNumeric();
         const bool pointerPair =
             (target->IsPointer() && (source.IsPointer() || source.IsInteger())) ||
             (source.IsPointer() && (target->IsPointer() || target->IsInteger()));
-        valid = sameBits && (numericPair || pointerPair);
+        const bool bufferPair =
+            (target->IsBuffer() && !source.IsVoid() &&
+             target->GetByteSize() >= source.Representation().GetByteSize()) ||
+            (source.IsBuffer() && !target->IsVoid() &&
+             source.GetByteSize() >= target->Representation().GetByteSize());
+        valid = (sameBits && (numericPair || pointerPair)) || bufferPair;
     }
 
     if (!valid)

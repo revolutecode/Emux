@@ -1,6 +1,11 @@
 {
   "tests": [
     {
+      "name": "exec_buffer_casts",
+      "path": "src/exec/exec_buffer_casts.emx",
+      "exit": 42
+    },
+    {
       "name": "exec_buffer",
       "path": "src/exec/exec_buffer.emx",
       "exit": 172
