@@ -71,7 +71,8 @@ LIBTCCAPI int tcc_set_output_type(TCCState *s, int output_type);
 #define TCC_OUTPUT_OBJ      3 /* object file */
 #define TCC_OUTPUT_PREPROCESS 5 /* only preprocess */
 
-/* set output FILE* stream for TCC_OUTPUT_PREPROCESS (defaults to stdout) */
+/* Emux modification (2026-12-26): added tcc_set_ppfp() to redirect
+ * TCC_OUTPUT_PREPROCESS output to a caller-supplied FILE* stream. */
 LIBTCCAPI void tcc_set_ppfp(TCCState *s, void *fp);
 
 /* equivalent to -Lpath option */

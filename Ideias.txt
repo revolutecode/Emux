@@ -1,29 +1,23 @@
 === Regras de Ideias
 
-Sempre que uma ideia for implementada completamente deve ser removida daqui e documentada em docs/
-A única exceção para além do caso acima em que ideias serão removidas daqui é se forem abandonadas
-Ideias que planeja-se remover devem ser dadas como deprecadas
-Não é permitida colisão de ideias (coexistência de ideias opostas), mas é permitido questionamento
-É considerada resolução de ideias a implementação completa, deprecação ou abandono
-Estas regras têm efeito sobre as antigas (antes das regras) e novas, e este arquivo deve ser reformulado com base nisso
-docs/ deve ser usado apenas para coisas realmente implementadas, ideias devem estar aqui
-Não é permitido inconsistência/incoerência nas ideias; elas devem ser claras e objetivas (mesmo se perguntas ou registo)
-Todo este arquivo deve seguir as regras a partir da data de alteração
-Para persistência de ideias, a remoção de uma ideia daqui deve estar direta ou indiretamente ligada a uma implementação realizada, logo, significa commit
-Para evitar número indefinido de ideias armazenadas, quando o número de ideias bater 10, as 5+ mais simples devem ser resolvidas até chegar a um número < 10
-Para evitar armazenamento indefinido de uma ideia, após 3 meses armazenada uma ideia deve ser implementada completamente
-A alteração destas regras que envolva grande remodelação ou perda de ideias atuais não implementadas exige aprovação explícita do utilizador antes de ser aplicada
-No caso de violação destas regras deve envolver um commit com a correção
-As regras são absolutas e entram em vigor no momento de criação/alteração
+1. É considerada resolução de ideias a implementação completa ou o abandono
+2. Sempre que uma ideia for resolvida deve ser removida daqui
+3. Toda ideia implementada por completo deve ser documentada após ser removida
+4. Uma ideia (e sua implementação caso haja), deve ser commitada após a resolução
+5. Estas regras têm efeito sobre qualquer ideia neste arquivo independente do estado ou data de origem
+6. Todo este arquivo deve seguir as regras a partir da data de alteração ou criação
+7. docs/ deve ser usado apenas para coisas realmente implementadas, ideias devem estar aqui
+8. Não é permitida coexistência de ideias opostas
+9. Não é permitido inconsistência/incoerência nas ideias, elas devem ser claras e objetivas
+10. Quando o número de ideias for igual ou superior a 10, deves ser resolvidas 5 ou mais ideias até que o número de ideias seja inferior a 10
+11. Para evitar armazenamento indefinido de uma ideia, após 3 meses armazenada uma ideia deve ser resolvida
+12. A alteração destas regras que envolva grande remodelação ou perda de ideias atuais não implementadas exige aprovação explícita do utilizador antes de ser aplicada
+13. No caso de violação destas regras deve envolver um commit com a correção
+14. Após a remoção de uma ideia deve-se reindexar as ideias restantes
 
 === Ideias recentes ===
 
-Nota: cada item é uma ideia ainda não implementada completamente. O que já existe
-está em docs/; o histórico das decisões implementadas está em docs/Decisions.md.
-Todas as ideias respeitam a política Zero Runtime Bloat do README: verificação
-em comptime sempre que possível e nenhum runtime oculto nem verificação de
-limites em execução. Uma ideia é removida daqui assim que a implementação fica
-completa e a suite fica verde (regra 1).
+Nota: existem 3 estados em que as ideias podem estar: pendente, em curso e concluída(deve ser removida antes do commit)
 
 1. Diagnósticos configuráveis e [[control]] [criada: 2026-11-15 | estado: pendente, adiada]
    - Erros e avisos podem ser ligados/desligados por atributo, por exemplo
@@ -35,38 +29,26 @@ completa e a suite fica verde (regra 1).
      [[nowarn]] e [[werror]] foram abandonadas. A ideia continua por
      implementar na íntegra, incluindo [[control]].
 
-2. libtcc para compilação de C embutida (stb_image, etc.) [criada: 2026-12-14 | estado: pendente]
-   - O `libtcc` (já linkado no emux via `emux::tinycc`) permanece disponível.
-   - Objetivo: permitir que o emux compile/interpretar C em tempo de compilação
-     para usar bibliotecas C header-only (ex.: `stb_image.h`, `stb_vorbis.h`,
-     `miniaudio.h`) diretamente do código Emux.
-   - Barreira: atributos `[[...]]` só descrevem um nó (ex.: `[[inline]]`,
-     `[[frame(off)]]`, `[[abi("")]]`). Sintaxe de módulo/gerador (`cimport`,
-     `from…to…op`, `dllimport`, `global`/`local`) é etapa final.
-   - Sintaxe `cimport` dentro de seção:
-       `cimport stbi from "stb_image.h" rmpx "stbi_"`
-       → símbolos expostos como `stbi::load` etc.
-     Operadores de símbolo (não módulo): `rmpx`, `rmsx`, `regex`,
-     `addpx`, `addsx`. Sem operador: `stbi_load fica como `stbi::stbi_load`.
-   - `from … to … op` com duração de escopo (bloco → módulo → ficheiro):
-       `from stbi_load to load`
-       `from MeuModulo::x addsx oi_` → `MeuModulo::oi_x`
-     Renomeia referência no escopo; nome interno é traduzido ao original.
-   - Structs: apenas `replace` (substitui `:`). Sem herança real/vtable.
-     Métodos Go-style: `func (s: Struct) nome(args) ret { … }`, receiver valor ou ponteiro.
-   - Tabela de símbolos unificada (getter em SemanticContext/ModuleContext):
-       nome_atual, nome_interno, SourceLocation, tipo, dados opcional.
-     Conflito = erro. Mangled: `modulo_tipo_hash` ou `_e` + contagem.
-   - Arquivos `.c` em `sources` (compilar com libtcc) e/ou `cimport`
-     (interpretar/gerar interface). Mesmo `.c` pode estar em ambos.
-   - Suporte a C Blocks (`c "…"` / `c { … }`) será removido.
-   - Exir V3.2: opcode `callptr`, `addr` retorna ponteiros de funções.
-     Ponteiros de funções com sintaxe `^(args) tipo` estão implementados: `&função` devolve o endereço da função; `f(args)` chama indiretamente.
-     Arrays de function pointers `(^(args) tipo)[N]` ainda não implementados.
-   - Requer: parser C real, tabela de símbolos unificada, interpretador de
-     headers C, integração com TccLinker (reuso de TCCState).
-   - O `TccRuntimeDir` (libs/tcc/include, libs/tcc/lib) já é distribuído com
-     o emux; o trabalho é a ponte Emux ↔ libtcc.
+2. libtcc para compilação de C embutida (stb_image, etc.) [criada: 2026-12-14 | estado: em curso]
+   - O `libtcc` (já linkado no emux via `emux::tinycc`) realiza o
+     pré-processamento de headers C e a compilação de ficheiros `.c`.
+   - Já implementado e validado:
+     * `cimport` em seção (`cimport stbi from "stb_image.h" rmpx "stbi_"`) com
+       operadores `rmpx`, `rmsx`, `regex`, `addpx`, `addsx` e cache de tradução
+       por caminho canónico.
+     * `from … to … op` com duração de escopo (bloco → módulo → ficheiro).
+     * Ficheiros `.c` listados diretamente em `sources` (compilados com libtcc).
+     * Exir V3.1: `callptr`, `addr` de funções, ponteiros `^(args) tipo` e
+       arrays de ponteiros de função `(^(args) tipo)[N]`.
+     * Structs com layout natural compatível com C, `byval`/`sret`, enums C →
+       `i32`, chamadas variádicas C (`...`) com promoções padrão e smoke tests
+       reais com `stb_easy_font.h` e headers da `SDL3` (0 avisos).
+   - Pendente para concluir a ideia:
+     * Remoção definitiva de C Blocks (`c "…"` / `c { … }`), caso ainda existam
+       referências residuais.
+     * Refinar métodos Go-style / `replace` em structs conforme necessário.
+     * Cobertura adicional de interop com libs C completas (ligação em runtime
+       de `stb_image`/`SDL3` além da tradução de headers).
 
 3. Emux compiler escrito em Emux [criada: 2026-12-03 | estado: pendente]
    - Reescrever todo o frontend do Emux compiler em Emux.
@@ -77,11 +59,11 @@ completa e a suite fica verde (regra 1).
    - Enquanto facilitará BigInt e os tipos nativos/resolvíveis em comptime
      (poderão ser mais abrangentes).
 
-4. Representação explícita e projetos como módulos [criada: 2026-12-07 | estado: pendente]
+4. Representação explícita e dependências reais [criada: 2026-12-07 | estado: pendente]
    - Representação explícita completa de módulo: símbolos públicos/privados,
      externos necessários e interface hash por módulo.
-   - Projetos como módulos separados: hoje as dependências são fundidas em
-     sources; a separação por projeto entra com o grafo de projetos.
+   - Dependências reais: hoje as dependências são fundidas em
+     sources, a separação por projeto entra com o grafo de projetos.
 
 5. JobSystem para paralelismo de fases de compilação [criada: 2026-12-14 | estado: pendente]
    - O Parallel::For atual executa um corpo sobre indices usando até N threads, bloqueia até todos terminarem (join no fim). Isso impede que modulos independentes avancem para a proxima fase assim que terminam a sua; todos esperam o modulo mais lento.
@@ -97,6 +79,8 @@ completa e a suite fica verde (regra 1).
    - Requer tipo Generator<T>, máquina de estados de suspensão/retomada
    - Requer suporte em todos os 4 backends (X64, X86, AsmJitX64, AsmJitX86)
    - Requer runtime para frames de gerador e protocolo de iterator (has_next/next)
+   - Alto esforço: novo framework de corrotinas/geradores do zero
+
 7. Super Cache Incremental (CAS em Packfiles Próprios) [criada: 2026-12-25 | estado: pendente]
    - Alvo: 2.0.0. Não bloqueia a linha 0.x/1.x.
    - Motivação: eliminar recompilações quase completas em projetos grandes e evitar perder trabalho acumulado quando ocorre um erro de compilação, reutilizando artefatos imutáveis com granularidade fina — sem dependências externas (SQLite, BSON).
@@ -110,18 +94,3 @@ completa e a suite fica verde (regra 1).
    - Invalidação e contrato de cache: a chave de cache amarra obrigatoriamente: object_format, arquitetura (x86/x86_64), generator, linker, nível de otimização (-O0/-O1/-O2) e flags que alteram a ABI. Funções inlined: o hash do chamador inclui o hash efetivo de cada callee inlinado. Erros: preservar snapshots válidos de unidades que passaram em parse/semântica; não descartar cache de módulos saudáveis por falha noutro módulo. GC: compactação/remoção de packs antigos e blobs órfãos sob demanda (ou quando o object_format subir).
    - Fases de implementação sugeridas: Fase 1 (Formatos e CAS: spec binária de .emxpack/.emxidx, leitura/escrita atómica por sessão); Fase 2 (Normalização de Hashes: separar structural hash de debug spans na AST e Exir); Fase 3 (DAG de Queries + Early Cutoff: ligar CompilerDriver ao índice para saltar parse/semântica/lowering de unidades inalteradas e preservar progresso em caso de erro); Fase 4 (Otimização e Link: cachear chunks pós-otimização, propagar hash de inlining, medir ganhos reais); Fase 5 (Manutenção: GC de packs, compressão opcional por blob, comando de inspeção emux --cache-stats).
    - Riscos: efeitos não-locais dentro da função ([[volatile]], [[frame]], inferência implícita i(auto)/b(auto) e stack frame); evitar que custo de hashing/leitura do índice supere tempo de recompilar funções muito pequenas; só avançar para patch incremental de binários finais (COFF/ELF) depois de provar que o gargalo restante está no BuiltinLinker.
-   - Alto esforço: novo framework de corrotinas/geradores do zero
-
-=== Ordem de implementação ===
-
-=== Ideias deprecadas ===
-
-- Ponteiro de debug de 16 bytes em 64 bits e 8 bytes em 32 bits, com início e
-  fim para detetar SIGSEGV e out-of-range. DEPRECADA: o comportamento seria
-  substituído, mas o substituto ainda não foi especificado.
-- "Emux só existirão poucas coisas (atributos, propriedades, definição e
-  chamada de função e variáveis)". DEPRECADA: a direção atual já inclui using,
-  enums, blocos, locais de frame e structs; a lista fechada não se aplica.
-- "[[packed]] exige múltiplo de 8 bits". DEPRECADA: substituída pela proposta
-  de structs da 0.8.0, em que [[packed]] remove todo o padding (u24 + u8 ocupa
-  4 bytes).

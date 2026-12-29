@@ -328,11 +328,8 @@ Os atributos personalizam comportamentos do compilador e geração de código:
 - `[[dllimport("dll")]]`: Importa uma função externa de biblioteca compartilhada (ex: `user32`, `kernel32`). O nome antigo `[[import("dll")]]` é erro e indica a migração.
 - `[[export]]`: Exporta o símbolo explicitamente para a tabela de exportação do executável.
 - `[[cdecl]]`, `[[stdcall]]`, `[[fastcall]]`: Especifica a convenção de chamada nativa.
-- `[[frame]]`: Garante slot de moldura estável para variável local de pilha.
-- `[[noframe]]`: Garante que a função não cria frame de pilha (funções folhas puras).
-- `[[noinline]]`: Impede o inlining da função pelo otimizador de Exir (`-O1+`).
-- `[[always_inline]]`: Autoriza o inlining mesmo acima do limite normal de
-  instruções (até 128; continua a exigir que o corpo seja inline-able).
+- `[[frame(on)]]` / `[[frame(off)]]`: Controla a criação de frame de pilha (`on` garante frame estável; `off` proíbe frame em funções folha puras; sem argumento é automático).
+- `[[inline(on)]]` / `[[inline(off)]]`: Controla o inlining pelo otimizador de Exir (`-O1+`). `on` autoriza inlining mesmo acima do limite normal de instruções (até 128, desde que o corpo seja inline-able); `off` impede o inlining; sem argumento é automático.
 
 Os atributos aplicam-se a variáveis, funções e enums. Uma seção também aceita
 atributos no cabeçalho (`[[const] Main]`, `[[const],[volatile] Main]`), que se

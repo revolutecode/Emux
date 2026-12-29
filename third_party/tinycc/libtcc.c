@@ -916,6 +916,8 @@ LIBTCCAPI TCCState *tcc_new(void)
     return s;
 }
 
+/* Emux modification (2026-12-26): added tcc_set_ppfp() to redirect
+ * TCC_OUTPUT_PREPROCESS output to a caller-supplied FILE* stream. */
 LIBTCCAPI void tcc_set_ppfp(TCCState *s, void *fp)
 {
     if (s) s->ppfp = fp ? (FILE *)fp : stdout;

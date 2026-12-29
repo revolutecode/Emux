@@ -118,11 +118,10 @@ struct Teste {
 - **`[[packed]]`**: alinhamento de 1 byte, sem padding. Cada campo ocupa
   `ceil(bits / 8)` bytes consecutivos. Em `Teste`, `x` ocupa os offsets 0..2
   (3 bytes), `y` o offset 3 (1 byte); total = 4 bytes.
-- **Sem `[[packed]]`** (alinhamento natural): o alinhamento de um campo é
-  `<= 8 bits → 1`, `9..16 → 2`, `17..32 → 4`, `33..64 → 8` bytes. O alinhamento
-  da struct é o maior alinhamento dos membros ou o da palavra nativa (8 bytes em
-  x86_64, 4 em x86). O tamanho total é arredondado a múltiplo desse alinhamento.
-  Em `Teste`, o total sobe para 8 bytes em x86_64.
+- **Sem `[[packed]]`** (alinhamento natural, compatível com C): o alinhamento
+  de um campo é `<= 8 bits → 1`, `9..16 → 2`, `17..32 → 4`, `33..64 → 8` bytes.
+  O alinhamento da struct é o maior alinhamento dos membros (sem piso de palavra
+  nativa). O tamanho total é arredondado a múltiplo desse alinhamento.
 - **`[[align(N)]]`** força o alinhamento da struct (ou de um campo) a `N` bytes
   (potência de dois). Ex.: `[[align(16)]]` numa struct de dois `u8` reserva 16
   bytes.
