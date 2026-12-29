@@ -90,7 +90,7 @@ int RunInit(const Arguments& args)
                    << "\n"
                    << "[build]\n"
                    << "arch = \"64\"\n"
-                   << "output = \"build/" << projectName << "\"\n";
+                   << "output = \"build/\"\n";
     }
 
     Logger::Info("Initialized Emux project '" + projectName + "' in " + targetDir.string() + ".");

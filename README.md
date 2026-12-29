@@ -104,7 +104,7 @@ sources = ["main.emx"]
 
 [build]
 arch = "64"
-output = "build/app"
+output = "build/"
 jobs = 4
 subsystem = "console"
 semicolons = "optional"

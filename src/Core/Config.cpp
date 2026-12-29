@@ -134,7 +134,12 @@ namespace Emux::Config
 
             if (const auto* outVal = Find(build, "output"); outVal && outVal->IsString())
             {
-                project.output = outVal->AsString();
+                const std::string& rawOut = outVal->AsString();
+                project.output = rawOut;
+                if (!rawOut.empty() && (rawOut.back() == '/' || rawOut.back() == '\\'))
+                {
+                    project.output /= project.name;
+                }
                 if (project.output.is_relative())
                 {
                     project.output = (baseDir / project.output).lexically_normal();
