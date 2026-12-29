@@ -49,6 +49,33 @@ bool IsRegion(const Exir::Type& type)
     return repr.IsValid() && repr.GetByteSize() > 8;
 }
 
+bool IsNativeSseFloat(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    if (!repr.IsFloat())
+    {
+        return false;
+    }
+
+    const std::uint32_t expBits = repr.FloatExponentBits();
+    return (repr.Bits == 32 && expBits == 8) ||
+        (repr.Bits == 64 && expBits == 11);
+}
+
+bool IsNativeFloatIntSrc(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    return !repr.IsFloat() && !repr.IsFixed() && repr.IsValid() &&
+        (repr.IsSigned() ? repr.Bits <= 64 : repr.Bits < 64);
+}
+
+bool IsNativeFloatIntDst(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    return !repr.IsFloat() && !repr.IsFixed() && repr.IsValid() &&
+        (repr.IsSigned() ? repr.Bits <= 64 : repr.Bits <= 32);
+}
+
 std::uint32_t StorageBytes(const Exir::Type& type)
 {
     const Exir::Type repr = type.Representation();
@@ -813,12 +840,65 @@ void EmitConv(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     const Exir::Type srcRepr = src.Representation();
 
     // Inteiro <-> inteiro (ou ponteiro) e so uma mudanca de largura, com
-    // extend-fill quando o destino e uma regiao larga. Qualquer conversao que
-    // envolva float ou ponto fixo e baixada para o runtime.
+    // extend-fill quando o destino e uma regiao larga.
     if (!dstRepr.IsFloat() && !dstRepr.IsFixed() &&
         !srcRepr.IsFloat() && !srcRepr.IsFixed())
     {
         EmitCast(e, inst, slots);
+        return;
+    }
+
+    if (IsNativeSseFloat(dstRepr) && IsNativeSseFloat(srcRepr))
+    {
+        EmitOperand(e, inst.Operands[0], src, x86::rax, slots);
+        if (srcRepr.Bits == 32 && dstRepr.Bits == 64)
+        {
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->cvtss2sd(x86::xmm0, x86::xmm0));
+            EMUX_ASM(e.Asm->movq(x86::rax, x86::xmm0));
+        }
+        else if (srcRepr.Bits == 64 && dstRepr.Bits == 32)
+        {
+            EMUX_ASM(e.Asm->movq(x86::xmm0, x86::rax));
+            EMUX_ASM(e.Asm->cvtsd2ss(x86::xmm0, x86::xmm0));
+            EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+        }
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        return;
+    }
+
+    if (IsNativeSseFloat(dstRepr) && IsNativeFloatIntSrc(srcRepr))
+    {
+        EmitOperand(e, inst.Operands[0], src, x86::rax, slots);
+        if (dstRepr.Bits == 32)
+        {
+            EMUX_ASM(e.Asm->cvtsi2ss(x86::xmm0, x86::rax));
+            EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->cvtsi2sd(x86::xmm0, x86::rax));
+            EMUX_ASM(e.Asm->movq(x86::rax, x86::xmm0));
+        }
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        return;
+    }
+
+    if (IsNativeSseFloat(srcRepr) && IsNativeFloatIntDst(dstRepr))
+    {
+        EmitOperand(e, inst.Operands[0], src, x86::rax, slots);
+        if (srcRepr.Bits == 32)
+        {
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->cvttss2si(x86::rax, x86::xmm0));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->movq(x86::xmm0, x86::rax));
+            EMUX_ASM(e.Asm->cvttsd2si(x86::rax, x86::xmm0));
+        }
+        Isolate(e, x86::rax, dst);
+        StoreSlot(e, slots, inst.DstId, x86::rax);
         return;
     }
 
@@ -841,10 +921,56 @@ void EmitArithmetic(
     const Exir::Value& left = inst.Operands[0];
     const Exir::Value& right = inst.Operands[1];
 
-    // Float, regioes largas e as restantes contas em ponto fixo sao baixadas
-    // para o runtime antes do otimizador (NonNativeLowering). A soma e a
-    // subtracao escalares em ponto fixo continuam nativas: os dois lados ja
-    // partilham a escala.
+    // Float nao nativo, regioes largas e as restantes contas em ponto fixo sao
+    // baixadas para o runtime antes do otimizador (NonNativeLowering).
+    // f32/f64 IEEE-754 seguem pelo caminho nativo SSE2.
+    if (IsNativeSseFloat(type))
+    {
+        const bool isF64 = type.Representation().Bits == 64;
+        EmitOperand(e, left, type, x86::rax, slots);
+        EmitOperand(e, right, type, x86::rcx, slots);
+
+        if (isF64)
+        {
+            EMUX_ASM(e.Asm->movq(x86::xmm0, x86::rax));
+            EMUX_ASM(e.Asm->movq(x86::xmm1, x86::rcx));
+            switch (inst.Op)
+            {
+                case Exir::OpCode::Add: EMUX_ASM(e.Asm->addsd(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Sub: EMUX_ASM(e.Asm->subsd(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Mul: EMUX_ASM(e.Asm->mulsd(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::UDiv:
+                case Exir::OpCode::SDiv: EMUX_ASM(e.Asm->divsd(x86::xmm0, x86::xmm1)); break;
+                default:
+                    throw std::runtime_error(
+                        std::string("asmjit x64: unsupported float arithmetic (") +
+                        OpName(inst.Op) + ").");
+            }
+            EMUX_ASM(e.Asm->movq(x86::rax, x86::xmm0));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->movd(x86::xmm1, x86::ecx));
+            switch (inst.Op)
+            {
+                case Exir::OpCode::Add: EMUX_ASM(e.Asm->addss(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Sub: EMUX_ASM(e.Asm->subss(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Mul: EMUX_ASM(e.Asm->mulss(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::UDiv:
+                case Exir::OpCode::SDiv: EMUX_ASM(e.Asm->divss(x86::xmm0, x86::xmm1)); break;
+                default:
+                    throw std::runtime_error(
+                        std::string("asmjit x64: unsupported float arithmetic (") +
+                        OpName(inst.Op) + ").");
+            }
+            EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+        }
+
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        return;
+    }
+
     if (type.IsFloat() || IsRegion(type) || type.IsFixed())
     {
         const bool fixedAddSub = type.IsFixed() && !IsRegion(type) &&
@@ -1066,8 +1192,67 @@ void EmitCompare(
         valueType = inst.Operands[1].Ty.Representation();
     }
 
-    // Comparacoes de float e de regioes largas sao baixadas para o runtime; o
-    // caminho escalar cobre inteiros, ponteiros e ponto fixo.
+    // Comparacoes de f32/f64 usam ucomiss/ucomisd com tratamento correto de NaN.
+    if (IsNativeSseFloat(valueType))
+    {
+        const bool isF64 = valueType.Representation().Bits == 64;
+        const bool swapOperands =
+            inst.Op == Exir::OpCode::CmpSlt || inst.Op == Exir::OpCode::CmpUlt ||
+            inst.Op == Exir::OpCode::CmpSle || inst.Op == Exir::OpCode::CmpUle;
+
+        EmitOperand(e, inst.Operands[swapOperands ? 1 : 0], valueType, x86::rax, slots);
+        EmitOperand(e, inst.Operands[swapOperands ? 0 : 1], valueType, x86::rcx, slots);
+
+        if (isF64)
+        {
+            EMUX_ASM(e.Asm->movq(x86::xmm0, x86::rax));
+            EMUX_ASM(e.Asm->movq(x86::xmm1, x86::rcx));
+            EMUX_ASM(e.Asm->ucomisd(x86::xmm0, x86::xmm1));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->movd(x86::xmm1, x86::ecx));
+            EMUX_ASM(e.Asm->ucomiss(x86::xmm0, x86::xmm1));
+        }
+
+        switch (inst.Op)
+        {
+            case Exir::OpCode::CmpEq:
+                EMUX_ASM(e.Asm->sete(x86::al));
+                EMUX_ASM(e.Asm->setnp(x86::cl));
+                EMUX_ASM(e.Asm->and_(x86::al, x86::cl));
+                break;
+            case Exir::OpCode::CmpNe:
+                EMUX_ASM(e.Asm->setne(x86::al));
+                EMUX_ASM(e.Asm->setp(x86::cl));
+                EMUX_ASM(e.Asm->or_(x86::al, x86::cl));
+                break;
+            case Exir::OpCode::CmpSgt:
+            case Exir::OpCode::CmpUgt:
+            case Exir::OpCode::CmpSlt:
+            case Exir::OpCode::CmpUlt:
+                EMUX_ASM(e.Asm->seta(x86::al));
+                break;
+            case Exir::OpCode::CmpSge:
+            case Exir::OpCode::CmpUge:
+            case Exir::OpCode::CmpSle:
+            case Exir::OpCode::CmpUle:
+                EMUX_ASM(e.Asm->setae(x86::al));
+                break;
+            default:
+                throw std::runtime_error(
+                    std::string("asmjit x64: unsupported float comparison (") +
+                    OpName(inst.Op) + ").");
+        }
+
+        EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        return;
+    }
+
+    // Comparacoes de float nao nativo e de regioes largas sao baixadas para o
+    // runtime; o caminho escalar cobre inteiros, ponteiros e ponto fixo.
     if (valueType.IsFloat() || IsRegion(valueType))
     {
         throw std::runtime_error(
@@ -1088,8 +1273,32 @@ void EmitUnary(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
     const Exir::Type& type = inst.ResultTy;
 
-    // Negacao de float e de regiao larga sao baixadas para o runtime; so os
-    // tipos escalares inteiros/ponto fixo chegam aqui.
+    // Negacao IEEE-754 de f32/f64 apenas inverte o bit de sinal.
+    if (IsNativeSseFloat(type))
+    {
+        if (inst.Op != Exir::OpCode::Neg)
+        {
+            throw std::runtime_error(
+                std::string("asmjit x64: unsupported float unary (") +
+                OpName(inst.Op) + ").");
+        }
+
+        EmitOperand(e, inst.Operands[0], type, x86::rax, slots);
+        if (type.Representation().Bits == 64)
+        {
+            EmitImmediate(e, 0x8000000000000000ull, x86::rcx);
+            EMUX_ASM(e.Asm->xor_(x86::rax, x86::rcx));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->xor_(x86::eax, imm(0x80000000u)));
+        }
+        StoreSlot(e, slots, inst.DstId, x86::rax);
+        return;
+    }
+
+    // Negacao de float nao nativo e de regiao larga sao baixadas para o
+    // runtime; so os tipos escalares inteiros/ponto fixo chegam aqui.
     if (type.IsFloat() || IsRegion(type))
     {
         throw std::runtime_error(

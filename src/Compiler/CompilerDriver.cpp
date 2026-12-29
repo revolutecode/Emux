@@ -1324,6 +1324,11 @@ bool CompilerDriver::ProcessCImports(
         queuedCUnits.insert(canonEc ? cSource.lexically_normal().string() : canonical.string());
     }
 
+    // Cache de headers pre-processados e traduzidos por caminho canonico,
+    // evitando re-processar headers pesados (ex.: windows.h) quando ha
+    // multiplas diretivas cimport para o mesmo arquivo.
+    std::unordered_map<std::string, TranslationResult> translationCache;
+
     for (Module& module : modules)
     {
         if (module.FromCache || !module.Frontend.AST) continue;
@@ -1393,38 +1398,48 @@ bool CompilerDriver::ProcessCImports(
                 }
             }
 
-            // Pre-processa o header C via libtcc (expande #include, #define e
-            // #ifdef) antes de entregar ao CTranslator. Se o pre-processamento
-            // falhar, faz fallback para o parse direto do arquivo original.
-            std::string err;
-            std::optional<TranslationResult> interpretation;
-            std::vector<fs::path> ppIncludeDirs = module.Frontend.Project.include;
-            if (!resolvedPath.parent_path().empty())
+            // Pre-processa e traduz o header C apenas uma vez por caminho
+            // canonico; diretivas cimport subsequentes reaproveitam o resultado
+            // (aplicando seus proprios operadores rmpx/rmsx/addpx/addsx/regex).
+            const TranslationResult* interpretation = nullptr;
+            if (auto cachedIt = translationCache.find(unitKey);
+                cachedIt != translationCache.end())
             {
-                ppIncludeDirs.push_back(resolvedPath.parent_path());
-            }
-            const fs::path tccRuntimeDir =
-                ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
-            std::string preprocessed;
-            std::string ppErr;
-            if (PreprocessCFile(resolvedPath, ppIncludeDirs, tccRuntimeDir, preprocessed, &ppErr))
-            {
-                interpretation = translator->TranslateString(
-                    preprocessed, resolvedPath.filename().string(), &err);
+                interpretation = &cachedIt->second;
             }
             else
             {
-                interpretation = translator->Translate(resolvedPath, &err);
-            }
-            if (!interpretation)
-            {
-                diagnostics.Add(
-                    DiagnosticCode::E0400_CodegenError,
-                    DiagnosticLevel::Error,
-                    SourceLocation{},
-                    "cimport: erro ao interpretar '" + cimport.HeaderPath.string() + "': " + err
-                );
-                return false;
+                std::string err;
+                std::optional<TranslationResult> parsed;
+                std::vector<fs::path> ppIncludeDirs = module.Frontend.Project.include;
+                if (!resolvedPath.parent_path().empty())
+                {
+                    ppIncludeDirs.push_back(resolvedPath.parent_path());
+                }
+                const fs::path tccRuntimeDir =
+                    ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
+                std::string preprocessed;
+                std::string ppErr;
+                if (PreprocessCFile(resolvedPath, ppIncludeDirs, tccRuntimeDir, preprocessed, &ppErr))
+                {
+                    parsed = translator->TranslateString(
+                        preprocessed, resolvedPath.filename().string(), &err);
+                }
+                else
+                {
+                    parsed = translator->Translate(resolvedPath, &err);
+                }
+                if (!parsed)
+                {
+                    diagnostics.Add(
+                        DiagnosticCode::E0400_CodegenError,
+                        DiagnosticLevel::Error,
+                        SourceLocation{},
+                        "cimport: erro ao interpretar '" + cimport.HeaderPath.string() + "': " + err
+                    );
+                    return false;
+                }
+                interpretation = &translationCache.emplace(unitKey, std::move(*parsed)).first->second;
             }
 
             // 1. Coleta typedefs simples do header/arquivo C para resolver

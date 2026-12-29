@@ -55,6 +55,31 @@ std::uint64_t FloatSpec(const Type& type)
         (static_cast<std::uint64_t>(type.FloatExponentBits()) << 20);
 }
 
+// IEEE-754 f32/f64 sao suportados nativamente via SSE2 nos geradores x64.
+bool IsNativeSseFloat(const Type& type)
+{
+    if (!type.IsFloat())
+    {
+        return false;
+    }
+
+    const std::uint32_t expBits = type.FloatExponentBits();
+    return (type.Bits == 32 && expBits == 8) ||
+        (type.Bits == 64 && expBits == 11);
+}
+
+bool IsNativeFloatIntSrc(const Type& type)
+{
+    return !type.IsFloat() && !type.IsFixed() && type.IsValid() &&
+        (type.IsSigned() ? type.Bits <= 64 : type.Bits < 64);
+}
+
+bool IsNativeFloatIntDst(const Type& type)
+{
+    return !type.IsFloat() && !type.IsFixed() && type.IsValid() &&
+        (type.IsSigned() ? type.Bits <= 64 : type.Bits <= 32);
+}
+
 bool IsCompareOp(OpCode op)
 {
     switch (op)
@@ -392,9 +417,15 @@ private:
 
         const std::uint32_t bytes = StorageBytes(type);
 
-        // Float: todos passam pelo runtime (f32/f64 ainda nao tem caminho SSE).
+        // Float: f32/f64 IEEE-754 seguem pelo caminho nativo SSE2 no gerador x64;
+        // larguras/expoentes nao nativos passam pelo runtime.
         if (type.IsFloat())
         {
+            if (IsNativeSseFloat(type))
+            {
+                return false;
+            }
+
             const char* base = nullptr;
             switch (inst.Op)
             {
@@ -605,6 +636,11 @@ private:
 
         if (valueType.IsFloat())
         {
+            if (IsNativeSseFloat(valueType))
+            {
+                return false;
+            }
+
             return RewriteFloatCompare(inst, valueType, out);
         }
 
@@ -722,7 +758,7 @@ private:
 
         if (type.IsFloat())
         {
-            if (inst.Op != OpCode::Neg)
+            if (inst.Op != OpCode::Neg || IsNativeSseFloat(type))
             {
                 return false;
             }
@@ -785,6 +821,15 @@ private:
         // Inteiro <-> inteiro e uma mudanca de largura, nao de padrao: fica no
         // gerador (casts escalares e extend-fill para regioes).
         if (!dst.IsFloat() && !dst.IsFixed() && !src.IsFloat() && !src.IsFixed())
+        {
+            return false;
+        }
+
+        // Conversoes nativas SSE2 (f32<->f64, int<->f32/f64 dentro da faixa
+        // coberta por cvtsi2s*/cvtts*2si) seguem direto para o gerador x64.
+        if ((IsNativeSseFloat(dst) && IsNativeSseFloat(src)) ||
+            (IsNativeSseFloat(dst) && IsNativeFloatIntSrc(src)) ||
+            (IsNativeSseFloat(src) && IsNativeFloatIntDst(dst)))
         {
             return false;
         }
@@ -1008,3 +1053,4 @@ void RewriteNonNativeOps(Ir& ir, const HelperSet& available, HelperSet& used)
 }
 
 } // namespace Emux::Exir
+

@@ -1348,10 +1348,59 @@ void X64Generator::EmitArithmetic(
     const Exir::Value& left = inst.Operands[0];
     const Exir::Value& right = inst.Operands[1];
 
-    // Float, regioes largas e as restantes contas em ponto fixo sao baixadas
-    // para o runtime antes do otimizador (NonNativeLowering). A soma e a
-    // subtracao escalares em ponto fixo continuam nativas: os dois lados ja
-    // partilham a escala, pelo que basta a soma inteira do padrao canonico.
+    // Float nao nativo, regioes largas e as restantes contas em ponto fixo sao
+    // baixadas para o runtime antes do otimizador (NonNativeLowering).
+    // f32/f64 IEEE-754 seguem pelo caminho nativo SSE2.
+    const auto isNativeSseFloat = [](const Exir::Type& t) -> bool
+    {
+        const Exir::Type repr = t.Representation();
+        if (!repr.IsFloat())
+        {
+            return false;
+        }
+        const std::uint32_t expBits = repr.FloatExponentBits();
+        return (repr.Bits == 32 && expBits == 8) ||
+            (repr.Bits == 64 && expBits == 11);
+    };
+
+    if (isNativeSseFloat(type))
+    {
+        const bool isF64 = type.Representation().Bits == 64;
+        const char* op = nullptr;
+        switch (inst.Op)
+        {
+            case Exir::OpCode::Add: op = isF64 ? "addsd" : "addss"; break;
+            case Exir::OpCode::Sub: op = isF64 ? "subsd" : "subss"; break;
+            case Exir::OpCode::Mul: op = isF64 ? "mulsd" : "mulss"; break;
+            case Exir::OpCode::UDiv:
+            case Exir::OpCode::SDiv: op = isF64 ? "divsd" : "divss"; break;
+            default:
+                throw std::runtime_error(
+                    std::string("Backend x64: aritmetica float nao suportada (") +
+                    OpName(inst.Op) + ")."
+                );
+        }
+
+        EmitOperand(out, left, type, "rax", slots);
+        EmitOperand(out, right, type, "rcx", slots);
+        if (isF64)
+        {
+            out << "    movq xmm0, rax\n";
+            out << "    movq xmm1, rcx\n";
+            out << "    " << op << " xmm0, xmm1\n";
+            out << "    movq rax, xmm0\n";
+        }
+        else
+        {
+            out << "    movd xmm0, eax\n";
+            out << "    movd xmm1, ecx\n";
+            out << "    " << op << " xmm0, xmm1\n";
+            out << "    movd eax, xmm0\n";
+        }
+        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+        return;
+    }
+
     if (type.IsFloat() || IsRegion(type) || type.IsFixed())
     {
         const bool fixedAddSub = type.IsFixed() && !IsRegion(type) &&
@@ -1524,9 +1573,73 @@ void X64Generator::EmitCompare(
 
     const std::string dstMem = SlotMemory(slots, inst.DstId, 8);
 
-    // Comparacoes de float e de regioes largas sao baixadas para o runtime; o
-    // caminho escalar cobre inteiros, ponteiros e ponto fixo (a comparacao de
-    // ponto fixo e a comparacao inteira dos valores ja escalados).
+    // Comparacoes de f32/f64 usam ucomiss/ucomisd com tratamento correto de NaN.
+    const Exir::Type cmpRepr = valueType.Representation();
+    const bool isNativeFloatCmp = cmpRepr.IsFloat() &&
+        ((cmpRepr.Bits == 32 && cmpRepr.FloatExponentBits() == 8) ||
+         (cmpRepr.Bits == 64 && cmpRepr.FloatExponentBits() == 11));
+    if (isNativeFloatCmp)
+    {
+        const bool isF64 = cmpRepr.Bits == 64;
+        const bool swapOperands =
+            inst.Op == Exir::OpCode::CmpSlt || inst.Op == Exir::OpCode::CmpUlt ||
+            inst.Op == Exir::OpCode::CmpSle || inst.Op == Exir::OpCode::CmpUle;
+
+        EmitOperand(out, inst.Operands[swapOperands ? 1 : 0], valueType, "rax", slots);
+        EmitOperand(out, inst.Operands[swapOperands ? 0 : 1], valueType, "rcx", slots);
+
+        if (isF64)
+        {
+            out << "    movq xmm0, rax\n";
+            out << "    movq xmm1, rcx\n";
+            out << "    ucomisd xmm0, xmm1\n";
+        }
+        else
+        {
+            out << "    movd xmm0, eax\n";
+            out << "    movd xmm1, ecx\n";
+            out << "    ucomiss xmm0, xmm1\n";
+        }
+
+        switch (inst.Op)
+        {
+            case Exir::OpCode::CmpEq:
+                out << "    sete al\n";
+                out << "    setnp cl\n";
+                out << "    and al, cl\n";
+                break;
+            case Exir::OpCode::CmpNe:
+                out << "    setne al\n";
+                out << "    setp cl\n";
+                out << "    or al, cl\n";
+                break;
+            case Exir::OpCode::CmpSgt:
+            case Exir::OpCode::CmpUgt:
+            case Exir::OpCode::CmpSlt:
+            case Exir::OpCode::CmpUlt:
+                out << "    seta al\n";
+                break;
+            case Exir::OpCode::CmpSge:
+            case Exir::OpCode::CmpUge:
+            case Exir::OpCode::CmpSle:
+            case Exir::OpCode::CmpUle:
+                out << "    setae al\n";
+                break;
+            default:
+                throw std::runtime_error(
+                    std::string("Backend x64: comparacao float nao suportada (") +
+                    OpName(inst.Op) + ")."
+                );
+        }
+
+        out << "    movzx eax, al\n";
+        out << "    mov qword " << dstMem << ", rax\n";
+        return;
+    }
+
+    // Comparacoes de float nao nativo e de regioes largas sao baixadas para o
+    // runtime; o caminho escalar cobre inteiros, ponteiros e ponto fixo (a
+    // comparacao de ponto fixo e a comparacao inteira dos valores ja escalados).
     if (valueType.IsFloat() || IsRegion(valueType))
     {
         throw std::runtime_error(
@@ -1557,8 +1670,37 @@ void X64Generator::EmitUnary(
 {
     const Exir::Type& type = inst.ResultTy;
 
-    // Negacao de float e de regiao larga sao baixadas para o runtime; so os
-    // tipos escalares inteiros/ponto fixo chegam aqui.
+    // Negacao IEEE-754 de f32/f64 apenas inverte o bit de sinal.
+    const Exir::Type unaryRepr = type.Representation();
+    const bool isNativeFloatUnary = unaryRepr.IsFloat() &&
+        ((unaryRepr.Bits == 32 && unaryRepr.FloatExponentBits() == 8) ||
+         (unaryRepr.Bits == 64 && unaryRepr.FloatExponentBits() == 11));
+    if (isNativeFloatUnary)
+    {
+        if (inst.Op != Exir::OpCode::Neg)
+        {
+            throw std::runtime_error(
+                std::string("Backend x64: operacao unaria float nao suportada (") +
+                OpName(inst.Op) + ")."
+            );
+        }
+
+        EmitOperand(out, inst.Operands[0], type, "rax", slots);
+        if (unaryRepr.Bits == 64)
+        {
+            EmitImmediate(out, 0x8000000000000000ull, "rcx");
+            out << "    xor rax, rcx\n";
+        }
+        else
+        {
+            out << "    xor eax, 0x80000000\n";
+        }
+        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+        return;
+    }
+
+    // Negacao de float nao nativo e de regiao larga sao baixadas para o
+    // runtime; so os tipos escalares inteiros/ponto fixo chegam aqui.
     if (type.IsFloat() || IsRegion(type))
     {
         throw std::runtime_error(
@@ -1605,12 +1747,80 @@ void X64Generator::EmitConv(
     const Exir::Type srcRepr = src.Representation();
 
     // Inteiro <-> inteiro (ou ponteiro) e so uma mudanca de largura, com
-    // extend-fill quando o destino e uma regiao larga. Qualquer conversao que
-    // envolva float ou ponto fixo e baixada para o runtime.
+    // extend-fill quando o destino e uma regiao larga.
     if (!dstRepr.IsFloat() && !dstRepr.IsFixed() &&
         !srcRepr.IsFloat() && !srcRepr.IsFixed())
     {
         EmitCast(out, inst, slots);
+        return;
+    }
+
+    const auto isNativeSseFloat = [](const Exir::Type& t) -> bool
+    {
+        if (!t.IsFloat())
+        {
+            return false;
+        }
+        const std::uint32_t expBits = t.FloatExponentBits();
+        return (t.Bits == 32 && expBits == 8) ||
+            (t.Bits == 64 && expBits == 11);
+    };
+    const bool dstNativeFloat = isNativeSseFloat(dstRepr);
+    const bool srcNativeFloat = isNativeSseFloat(srcRepr);
+
+    if (dstNativeFloat && srcNativeFloat)
+    {
+        EmitOperand(out, inst.Operands[0], src, "rax", slots);
+        if (srcRepr.Bits == 32 && dstRepr.Bits == 64)
+        {
+            out << "    movd xmm0, eax\n";
+            out << "    cvtss2sd xmm0, xmm0\n";
+            out << "    movq rax, xmm0\n";
+        }
+        else if (srcRepr.Bits == 64 && dstRepr.Bits == 32)
+        {
+            out << "    movq xmm0, rax\n";
+            out << "    cvtsd2ss xmm0, xmm0\n";
+            out << "    movd eax, xmm0\n";
+        }
+        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+        return;
+    }
+
+    if (dstNativeFloat && !srcRepr.IsFloat() && !srcRepr.IsFixed() && srcRepr.IsValid() &&
+        (srcRepr.IsSigned() ? srcRepr.Bits <= 64 : srcRepr.Bits < 64))
+    {
+        EmitOperand(out, inst.Operands[0], src, "rax", slots);
+        if (dstRepr.Bits == 32)
+        {
+            out << "    cvtsi2ss xmm0, rax\n";
+            out << "    movd eax, xmm0\n";
+        }
+        else
+        {
+            out << "    cvtsi2sd xmm0, rax\n";
+            out << "    movq rax, xmm0\n";
+        }
+        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
+        return;
+    }
+
+    if (srcNativeFloat && !dstRepr.IsFloat() && !dstRepr.IsFixed() && dstRepr.IsValid() &&
+        (dstRepr.IsSigned() ? dstRepr.Bits <= 64 : dstRepr.Bits <= 32))
+    {
+        EmitOperand(out, inst.Operands[0], src, "rax", slots);
+        if (srcRepr.Bits == 32)
+        {
+            out << "    movd xmm0, eax\n";
+            out << "    cvttss2si rax, xmm0\n";
+        }
+        else
+        {
+            out << "    movq xmm0, rax\n";
+            out << "    cvttsd2si rax, xmm0\n";
+        }
+        EmitIsolate(out, "rax", dst);
+        out << "    mov qword " << SlotMemory(slots, inst.DstId, 8) << ", rax\n";
         return;
     }
 
