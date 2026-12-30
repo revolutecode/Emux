@@ -283,9 +283,116 @@ com `sources = ["main.emx", "math.emx"]` (qualquer ordem).
 
 ---
 
-## 9. Idea 2 — Interop C via `libtcc` (fechada)
+## 9. Interop C via `cimport`/`libtcc`
 
-A Idea 2 (interop C via `libtcc`) está fechada nesta fase. O resumo do que foi
-implementado encontra-se na secção [Estado atual](#estado-atual), itens sobre
-`cimport`, variádicas C e layout de structs compatível com C. O item 2 foi
-removido de `Ideias.txt` (regra 14: reindexação das ideias restantes).
+A interop com C permite chamar funções C e usar tipos C diretamente do Emux, sem escrever wrappers manuais. A tradução de headers é feita pela `libtcc` (embutida via `emux::tinycc`) e os símbolos C são expostos no módulo Emux de destino.
+
+### 9.1. `cimport` em seção
+
+A diretiva `cimport` traduz declarações de um ficheiro C e expõe-as no módulo Emux corrente:
+
+```emux
+[MeuModulo]
+
+cimport MeuModulo from "minha_biblioteca.h"
+
+global Start() i32 {
+    return MeuModulo::funcao_c(42)
+}
+```
+
+Regras:
+
+- O nome após `cimport` é o módulo Emux onde os símbolos C ficam disponíveis (ex.: `MeuModulo::funcao_c`).
+- O caminho do ficheiro é relativo ao ficheiro `.emx` ou ao `include` do projeto.
+- `cimport` só pode aparecer dentro de uma secção de módulo.
+- O mesmo header pode ser `cimport`ado em múltiplos módulos; a tradução é cacheada pelo caminho canónico do ficheiro.
+
+### 9.2. Operadores de prefixo/sufixo (`rmpx`, `rmsx`, `regex`, `addpx`, `addsx`)
+
+Os símbolos C muitas vezes trazem prefixos/sufixos indesejados. Os operadores permitem renomeá-los na importação:
+
+```emux
+[MeuModulo]
+
+cimport MeuModulo from "biblioteca.h"
+    rmpx "stbi_"        // remove prefixo "stbi_" do nome
+    rmsx "_v2"          // remove sufixo "_v2" do nome
+    regex "stb_(.*)" -> "$1"  // substituição por expressão regular
+    addpx "mymod_"      // adiciona prefixo "mymod_" ao nome
+    addsx "_ext"        // adiciona sufixo "_ext" ao nome
+```
+
+- `rmpx <texto>`: remove o prefixo `<texto>` do início de cada símbolo.
+- `rmsx <texto>`: remove o sufixo `<texto>` do final de cada símbolo.
+- `regex <padrao> -> <substituicao>`: aplica substituição por regex nos nomes.
+- `addpx <texto>`: prefixa `<texto>` a cada símbolo.
+- `addsx <texto>`: sufixa `<texto>` a cada símbolo.
+
+A ordem de aplicação segue a ordem de declaração na diretiva `cimport`.
+
+### 9.3. Renomeação com escopo (`from … to … op`)
+
+Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou ficheiro):
+
+```emux
+[MeuModulo]
+
+cimport MeuModulo from "biblioteca.h"
+
+global Start() i32 {
+    from MeuModulo::funcao_antiga to MeuModulo::funcao_nova op rmpx "antigo_"
+    return MeuModulo::funcao_nova(10)
+}
+```
+
+A renomeação é válida apenas no escopo declarado e não vaza para outros módulos.
+
+### 9.4. Ficheiros `.c` diretamente em `sources`
+
+Ficheiros C podem ser listados diretamente em `sources` do `project.toml` e são compilados com `libtcc`:
+
+```toml
+[project]
+name = "meu_projeto"
+type = "executable"
+sources = ["main.emx", "biblioteca.c"]
+
+[build]
+arch = "64"
+```
+
+### 9.5. Exir V3.1: ponteiros de função e variádicas C
+
+O Exir V3.1 suporta:
+
+- `callptr`: chamada indireta através de ponteiro de função.
+- `addr`: endereço de uma função C.
+- Ponteiros de função: `^(args) tipo` (ex.: `^(i32, i32) i32`).
+- Arrays de ponteiros de função: `(^(args) tipo)[N]`.
+
+Funções C variádicas (`...`) são marcadas com `FunctionSignature::IsVariadic` e podem ser chamadas em Emux com as promoções padrão de C. A ABI variádica x64 está validada em Win64/PE (SysV com `float`/`double` é limitação atual; ver [Variadics.md](Variadics.md)).
+
+### 9.6. Structs compatíveis com C
+
+Structs com layout natural são compatíveis com C:
+
+- `byval`/`sret` para passagem e retorno por valor.
+- Enums C são mapeados para `i32`.
+- O layout da struct em Emux corresponde ao layout C natural (sem vtable, sem ponteiros ocultos).
+
+### 9.7. Códigos de erro
+
+- `E0406`: módulo ou header inexistente em `cimport`/`friend`.
+- `E0202`: símbolo público duplicado entre dois módulos.
+- `E0231`: aceder a símbolo público de módulo não importado.
+- `E0221`: aceder a símbolo `local` de outro módulo sem `friend`.
+
+### 9.8. Limitações conhecidas
+
+- `FunctionSignature::VariadicElementType` não está incluído em `SerializeSignature`/`DeserializeSignature` (`SymbolTable.cpp`), pelo que packs homogéneos `T[...]` não têm garantia de suporte entre módulos/cache (ver [Variadics.md](Variadics.md)).
+- Em SysV (Linux) com `float`/`double` em variádicas há limitação atual; Win64/PE está validado.
+
+--- 
+
+## 10. Exemplo completo
