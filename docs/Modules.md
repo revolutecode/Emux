@@ -333,15 +333,16 @@ A ordem de aplicação segue a ordem de declaração na diretiva `cimport`.
 
 ### 9.3. Renomeação com escopo (`from … to … op`)
 
-Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou ficheiro):
+Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou ficheiro). É uma diretiva de seção, não uma instrução de corpo de função:
 
 ```emux
 [MeuModulo]
 
 cimport MeuModulo from "biblioteca.h"
 
+from MeuModulo::funcao_antiga to MeuModulo::funcao_nova op rmpx "antigo_"
+
 global Start() i32 {
-    from MeuModulo::funcao_antiga to MeuModulo::funcao_nova op rmpx "antigo_"
     return MeuModulo::funcao_nova(10)
 }
 ```
