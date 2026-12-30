@@ -82,8 +82,8 @@ public:
         std::string filter;               // filtro de nome
         std::filesystem::path emuxPath;   // caminho para o emux.exe
         unsigned jobs = 0;                // 0 = auto (threads de hardware)
-        LinkerKind linker = LinkerKind::Gcc;
-        GeneratorKind generator = GeneratorKind::Nasm;
+        LinkerKind linker = LinkerKind::Builtin;
+        GeneratorKind generator = GeneratorKind::AsmJit;
         TargetFormat target = DefaultTargetFormat();
         bool useWsl = false;
         std::string wslDistro;

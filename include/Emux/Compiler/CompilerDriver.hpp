@@ -37,7 +37,7 @@ struct CompilerDriverOptions
 {
     std::optional<Architecture> arch;    // nullopt: manter a arquitetura do projeto
     std::optional<unsigned> optLevel;    // nullopt: manter a otimizacao do projeto
-    LinkerKind linker = LinkerKind::Gcc; // etapa de link (e formato dos objetos)
+    LinkerKind linker = LinkerKind::Builtin; // etapa de link (e formato dos objetos)
     std::optional<GeneratorKind> generator; // nullopt: manter o gerador do projeto
     std::optional<TargetFormat> target;     // nullopt: manter o alvo do projeto
     Subsystem subsystem = Subsystem::Console;

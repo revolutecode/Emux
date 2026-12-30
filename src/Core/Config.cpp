@@ -166,12 +166,12 @@ namespace Emux::Config
                 project.semicolons = *semicolons;
             }
 
-            if (auto linker = LinkerKindFromString(GetString(build, "linker", "gcc")))
+            if (auto linker = LinkerKindFromString(GetString(build, "linker", "builtin")))
             {
                 project.linker = *linker;
             }
 
-            if (auto generator = GeneratorKindFromString(GetString(build, "generator", "nasm")))
+            if (auto generator = GeneratorKindFromString(GetString(build, "generator", "asmjit")))
             {
                 project.generator = *generator;
             }

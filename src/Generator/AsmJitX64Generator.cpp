@@ -2,7 +2,6 @@
 
 #include "Emux/Generator/CoffWriter.hpp"
 #include "Emux/Generator/ElfWriter.hpp"
-#include "Emux/Generator/NasmGeneratorBase.hpp"
 #include "Emux/Lowering/LoweringContext.hpp"
 
 #include <asmjit/x86.h>
@@ -307,6 +306,48 @@ x86::Gp SubReg(const x86::Gp& reg, std::uint32_t bits)
     if (bits <= 32) return reg.r32();
     return reg.r64();
 }
+
+struct StackSlots
+{
+    enum class FrameMode { StackPointer, FramePointer };
+
+    std::unordered_map<std::uint32_t, int> Locals;
+    std::unordered_map<std::uint32_t, int> Temps;
+    int FrameSize = 0;
+    int Used = 0;
+    FrameMode Mode = FrameMode::FramePointer;
+
+    int AllocateTemp(std::uint32_t id, int bytes = 8)
+    {
+        auto it = Temps.find(id);
+        if (it != Temps.end()) return it->second;
+        const int size = bytes > 8 ? ((bytes + 7) & ~7) : 8;
+        Used += size;
+        const int offset = -Used;
+        Temps.emplace(id, offset);
+        return offset;
+    }
+
+    int GetTemp(std::uint32_t id) const
+    {
+        auto it = Temps.find(id);
+        return it != Temps.end() ? it->second : 0;
+    }
+
+    void AllocateLocal(std::uint32_t id, int bytes = 8)
+    {
+        if (Locals.contains(id)) return;
+        const int size = bytes > 8 ? ((bytes + 7) & ~7) : 8;
+        Used += size;
+        Locals.emplace(id, -Used);
+    }
+
+    int GetLocal(std::uint32_t id) const
+    {
+        auto it = Locals.find(id);
+        return it != Locals.end() ? it->second : 0;
+    }
+};
 
 x86::Mem StackMem(StackSlots& slots, std::uint32_t id, std::uint32_t bytes)
 {
@@ -2082,6 +2123,192 @@ void EmitTerminator(
             throw std::runtime_error("asmjit x64: unsupported terminator.");
     }
 }
+
+namespace
+{
+
+std::unordered_set<std::uint32_t> CollectReferencedLocalIds(const Exir::Function& function)
+{
+    std::unordered_set<std::uint32_t> ids;
+    for (std::size_t i = 0; i < function.Parameters.size() && i < function.Locals.size(); ++i)
+    {
+        ids.insert(function.Locals[i].Id);
+    }
+    for (const Exir::LocalSlot& slot : function.Locals)
+    {
+        if (slot.IsFramePinned) ids.insert(slot.Id);
+    }
+
+    auto scanInst = [&](const Exir::Instruction& inst)
+    {
+        for (const Exir::Value& op : inst.Operands)
+        {
+            if (op.Kind == Exir::ValueKind::LocalSlot) ids.insert(op.Id);
+        }
+        if (inst.Extra)
+        {
+            for (const Exir::Value& arg : inst.Extra->Arguments)
+            {
+                if (arg.Kind == Exir::ValueKind::LocalSlot) ids.insert(arg.Id);
+            }
+        }
+    };
+
+    for (const auto& block : function.Blocks)
+    {
+        if (!block) continue;
+        for (const Exir::Instruction& inst : block->Instructions) scanInst(inst);
+        scanInst(block->Terminator);
+    }
+    return ids;
+}
+
+void PreAllocateTempsWithReuse(
+    StackSlots& slots,
+    const Exir::Function& function,
+    std::function<bool(const Exir::Instruction&)> producesTemp,
+    std::function<int(const Exir::Type&)> slotBytes)
+{
+    std::unordered_map<std::uint32_t, std::size_t> defBlock;
+    std::unordered_set<std::uint32_t> crossBlockOrAddr;
+
+    for (std::size_t bi = 0; bi < function.Blocks.size(); ++bi)
+    {
+        const auto& block = function.Blocks[bi];
+        if (!block) continue;
+        for (const Exir::Instruction& inst : block->Instructions)
+        {
+            if (inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid() && producesTemp(inst))
+            {
+                defBlock[inst.DstId] = bi;
+            }
+            if (inst.Op == Exir::OpCode::Addr &&
+                inst.Operands[0].Kind == Exir::ValueKind::Temp)
+            {
+                crossBlockOrAddr.insert(inst.Operands[0].Id);
+            }
+        }
+    }
+
+    auto markUse = [&](const Exir::Value& v, std::size_t bi)
+    {
+        if (v.Kind != Exir::ValueKind::Temp) return;
+        auto it = defBlock.find(v.Id);
+        if (it == defBlock.end() || it->second != bi)
+        {
+            crossBlockOrAddr.insert(v.Id);
+        }
+    };
+
+    for (std::size_t bi = 0; bi < function.Blocks.size(); ++bi)
+    {
+        const auto& block = function.Blocks[bi];
+        if (!block) continue;
+        for (const Exir::Instruction& inst : block->Instructions)
+        {
+            for (const Exir::Value& op : inst.Operands) markUse(op, bi);
+            if (inst.Extra)
+            {
+                for (const Exir::Value& arg : inst.Extra->Arguments) markUse(arg, bi);
+            }
+        }
+        for (const Exir::Value& op : block->Terminator.Operands) markUse(op, bi);
+        if (block->Terminator.Extra)
+        {
+            for (const Exir::Value& arg : block->Terminator.Extra->Arguments) markUse(arg, bi);
+        }
+    }
+
+    std::vector<int> freeScalarOffsets;
+    for (std::size_t bi = 0; bi < function.Blocks.size(); ++bi)
+    {
+        const auto& block = function.Blocks[bi];
+        if (!block) continue;
+        const std::size_t n = block->Instructions.size();
+
+        std::unordered_map<std::uint32_t, std::size_t> lastUse;
+        auto recordLastUse = [&](const Exir::Value& v, std::size_t idx)
+        {
+            if (v.Kind != Exir::ValueKind::Temp) return;
+            auto it = defBlock.find(v.Id);
+            if (it != defBlock.end() && it->second == bi && !crossBlockOrAddr.contains(v.Id))
+            {
+                auto& lu = lastUse[v.Id];
+                if (idx > lu) lu = idx;
+            }
+        };
+
+        for (std::size_t ii = 0; ii < n; ++ii)
+        {
+            const Exir::Instruction& inst = block->Instructions[ii];
+            for (const Exir::Value& op : inst.Operands) recordLastUse(op, ii);
+            if (inst.Extra)
+            {
+                for (const Exir::Value& arg : inst.Extra->Arguments) recordLastUse(arg, ii);
+            }
+        }
+        for (const Exir::Value& op : block->Terminator.Operands) recordLastUse(op, n);
+        if (block->Terminator.Extra)
+        {
+            for (const Exir::Value& arg : block->Terminator.Extra->Arguments) recordLastUse(arg, n);
+        }
+
+        // Todos os slots escalares reutilizaveis ficam livres no inicio de cada bloco.
+        std::vector<int> blockFree = freeScalarOffsets;
+        std::vector<std::pair<std::size_t, int>> active; // (lastUseIdx, offset)
+
+        for (std::size_t ii = 0; ii < n; ++ii)
+        {
+            // Liberta temporarios cuja ultima utilizacao ja passou.
+            for (std::size_t ai = 0; ai < active.size();)
+            {
+                if (active[ai].first < ii)
+                {
+                    blockFree.push_back(active[ai].second);
+                    active[ai] = active.back();
+                    active.pop_back();
+                }
+                else
+                {
+                    ++ai;
+                }
+            }
+
+            const Exir::Instruction& inst = block->Instructions[ii];
+            if (!inst.ResultTy.IsValid() || inst.ResultTy.IsVoid() || !producesTemp(inst))
+            {
+                continue;
+            }
+
+            const int bytes = static_cast<int>(slotBytes(inst.ResultTy));
+            if (bytes <= 8 && !crossBlockOrAddr.contains(inst.DstId))
+            {
+                auto luIt = lastUse.find(inst.DstId);
+                if (luIt != lastUse.end())
+                {
+                    int offset = 0;
+                    if (!blockFree.empty())
+                    {
+                        offset = blockFree.back();
+                        blockFree.pop_back();
+                    }
+                    else
+                    {
+                        offset = slots.AllocateTemp(inst.DstId, 8);
+                        freeScalarOffsets.push_back(offset);
+                    }
+                    slots.Temps[inst.DstId] = offset;
+                    active.emplace_back(luIt->second, offset);
+                    continue;
+                }
+            }
+
+            slots.AllocateTemp(inst.DstId, bytes);
+        }
+    }
+}
+
+} // namespace
 
 void EmitFunction(
     Emitter& e,

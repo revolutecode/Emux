@@ -24,7 +24,7 @@ struct LinkRequest
     Subsystem Subsystem = Subsystem::Console;
     std::string Entry;                 // simbolo de entrada do stub (ex.: emux_entry)
     std::vector<std::string> Libraries;
-    LinkerKind Kind = LinkerKind::Gcc;
+    LinkerKind Kind = LinkerKind::Builtin;
     TargetFormat Target = DefaultTargetFormat();
 
     bool CreateArchive = false;
@@ -47,24 +47,8 @@ public:
     virtual int Link(const LinkRequest& request) = 0;
 };
 
-// Implementacao atual: invoca o gcc como driver de ligacao.
-class GccLinker final : public ILinker
-{
-public:
-    int Link(const LinkRequest& request) override;
-};
-
-// Linker integrado baseado no libtcc. Le objetos ELF relocaveis (o formato
-// interno do TinyCC, mesmo quando o alvo e PE) e escreve o executavel do alvo
-// nativo. Nesta fase cobre PE x86_64.
-class TccLinker final : public ILinker
-{
-public:
-    int Link(const LinkRequest& request) override;
-};
-
-// Linker proprio do Emux (fase 5 da ideia 9): le objetos COFF x86_64 + runtime
-// numerico embutido e escreve o executavel PE32+ diretamente, sem gcc nem libtcc.
+// Linker proprio do Emux: le objetos COFF/ELF x86_64/x86 + runtime numerico
+// embutido e escreve o executavel do alvo diretamente, sem gcc nem libtcc.
 class BuiltinLinker final : public ILinker
 {
 public:

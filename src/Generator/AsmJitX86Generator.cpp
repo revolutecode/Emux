@@ -3,8 +3,6 @@
 #include "Emux/Core/Abi.hpp"
 #include "Emux/Generator/CoffWriter.hpp"
 #include "Emux/Lowering/LoweringContext.hpp"
-#include "Emux/Generator/NasmGeneratorBase.hpp"
-#include "Emux/Generator/NasmUtils.hpp"
 
 #include <asmjit/x86.h>
 
@@ -38,6 +36,16 @@ using namespace asmjit;
                 std::to_string(static_cast<int>(_emuxErr)));                        \
         }                                                                           \
     } while (0)
+
+std::string MangleSymbol(std::string_view name, Abi cc)
+{
+    // Para x86 (32-bit) cdecl adiciona prefixo '_'. x86_64 nao decora.
+    if (cc == Abi::Cdecl)
+    {
+        return std::string("_") + std::string(name);
+    }
+    return std::string(name);
+}
 
 constexpr std::uint32_t kScratchRight = 0xFFFFFFFFu;
 constexpr std::uint32_t kScratchCarry = 0xFFFFFFFEu;
@@ -1961,7 +1969,7 @@ std::string CallTarget(const Emitter& e, const Exir::Instruction& inst, std::uin
             sizes.push_back(SlotBytes(type));
         }
         stackBytes = PushedBytes(sizes, abi);
-        return NasmUtils::Mangled(function->Name, stackBytes, abi, Architecture::X86);
+        return MangleSymbol(function->Name, abi);
     }
 
     if (const Exir::Import* import = FindImport(e, name))
@@ -1973,7 +1981,7 @@ std::string CallTarget(const Emitter& e, const Exir::Instruction& inst, std::uin
             sizes.push_back(SlotBytes(arg.Ty));
         }
         stackBytes = PushedBytes(sizes, abi);
-        return NasmUtils::Mangled(import->Symbol, stackBytes, abi, Architecture::X86);
+        return MangleSymbol(import->Symbol, abi);
     }
 
     abi = Abi::Cdecl;
@@ -1983,7 +1991,7 @@ std::string CallTarget(const Emitter& e, const Exir::Instruction& inst, std::uin
         sizes.push_back(SlotBytes(arg.Ty));
     }
     stackBytes = PushedBytes(sizes, abi);
-    return NasmUtils::Mangled(name, stackBytes, abi, Architecture::X86);
+    return MangleSymbol(name, abi);
 }
 
 void PushArgument(Emitter& e, const PendingArgument& arg, FunctionState& state)
@@ -2140,8 +2148,7 @@ std::uint32_t CalleeStackBytes(const Exir::Function& function)
 
 std::string FunctionSymbol(const Exir::Function& function)
 {
-    return NasmUtils::Mangled(function.Name, CalleeStackBytes(function),
-                              function.Convention, Architecture::X86);
+    return MangleSymbol(function.Name, function.Convention);
 }
 
 void EmitEpilogue(Emitter& e, const Exir::Function& function)
@@ -2653,7 +2660,7 @@ int AsmJitX86Generator::GenerateModule(
             {
                 for (const std::string& alias : aliasIt->second)
                 {
-                    const std::string exportedAlias = NasmUtils::Exported(alias, Architecture::X86);
+                    const std::string exportedAlias = alias;
                     if (exportedAlias == mangled) continue;
 
                     OutputSymbol aliasSymbol;
@@ -2717,7 +2724,7 @@ int AsmJitX86Generator::GenerateModule(
             {
                 for (const std::string& alias : aliasIt->second)
                 {
-                    const std::string exportedAlias = NasmUtils::Exported(alias, Architecture::X86);
+                    const std::string exportedAlias = alias;
                     if (exportedAlias == global.Name) continue;
 
                     OutputSymbol aliasSymbol;

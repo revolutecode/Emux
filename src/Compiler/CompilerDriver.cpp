@@ -19,11 +19,7 @@
 #include "Emux/Generator/CoffWriter.hpp"
 #include "Emux/Generator/ElfWriter.hpp"
 #include "Emux/Generator/IGenerator.hpp"
-#include "Emux/Generator/NasmToolchain.hpp"
-#include "Emux/Generator/NasmUtils.hpp"
 #include "Emux/Generator/TccCompiler.hpp"
-#include "Emux/Generator/X64Generator.hpp"
-#include "Emux/Generator/X86Generator.hpp"
 #include "Emux/Compiler/Semantic/CTranslator.hpp"
 #include "Emux/Compiler/Semantic/ITranslator.hpp"
 #include "Emux/Linker/ElfToCoff.hpp"
@@ -648,59 +644,19 @@ void PopulateModuleCacheMetadata(
 
 std::string CodegenSingleModule(Module& module, const Config::Project& project, const std::string& archName)
 {
-    const ObjectFormat objectFormat =
-        (project.linker == LinkerKind::Tcc || project.target == TargetFormat::Elf)
-            ? ObjectFormat::Elf
-            : ObjectFormat::Coff;
+    const ObjectFormat objectFormat = ObjectFormat::Coff;
 
-    std::unique_ptr<IGenerator> generator;
-    if (project.generator == GeneratorKind::AsmJit)
-    {
-        if (project.arch == Architecture::X86 && project.linker == LinkerKind::Tcc)
-            return "The asmjit x86 generator emits COFF objects; use --linker gcc.";
-
-        generator = project.arch == Architecture::X86
-            ? std::unique_ptr<IGenerator>(std::make_unique<AsmJitX86Generator>())
-            : std::unique_ptr<IGenerator>(std::make_unique<AsmJitX64Generator>());
-    }
-    else
-    {
-        generator = project.arch == Architecture::X86
-            ? std::unique_ptr<IGenerator>(std::make_unique<X86Generator>())
-            : std::unique_ptr<IGenerator>(std::make_unique<X64Generator>());
-    }
+    std::unique_ptr<IGenerator> generator = project.arch == Architecture::X86
+        ? std::unique_ptr<IGenerator>(std::make_unique<AsmJitX86Generator>())
+        : std::unique_ptr<IGenerator>(std::make_unique<AsmJitX64Generator>());
     generator->SetOptLevel(project.opt);
     generator->SetObjectFormat(objectFormat);
 
-    if (project.generator == GeneratorKind::AsmJit)
-    {
-        module.LogPath = module.ObjPath;
-        module.LogPath += ".log";
+    module.LogPath = module.ObjPath;
+    module.LogPath += ".log";
 
-        if (generator->GenerateModule(module.Ir, module.ObjPath) != 0)
-            return "Could not generate object for module '" + module.Name + "' (see " + module.LogPath.string() + ").";
-
-        if (!ReadBinaryFile(module.ObjPath, module.Object))
-            return "Could not read object produced for module '" + module.Name + "'.";
-
-        ObjectInfo info{ module.Key, archName, module.CacheKey, module.IrText, module.Object };
-        std::string error;
-        if (!WriteObject(module.EmoPath, info, error)) return error;
-        return {};
-    }
-
-    if (generator->GenerateModule(module.Ir, module.AsmPath) != 0)
-        return "Could not generate assembly for module '" + module.Name + "'.";
-
-    if (NasmToolchain::Assemble(
-            module.AsmPath,
-            module.ObjPath,
-            project.arch,
-            objectFormat,
-            module.LogPath) != 0)
-    {
-        return "NASM failed for module '" + module.Name + "' (see " + module.LogPath.string() + ").";
-    }
+    if (generator->GenerateModule(module.Ir, module.ObjPath) != 0)
+        return "Could not generate object for module '" + module.Name + "' (see " + module.LogPath.string() + ").";
 
     if (!ReadBinaryFile(module.ObjPath, module.Object))
         return "Could not read object produced for module '" + module.Name + "'.";
@@ -709,6 +665,17 @@ std::string CodegenSingleModule(Module& module, const Config::Project& project, 
     std::string error;
     if (!WriteObject(module.EmoPath, info, error)) return error;
     return {};
+}
+
+static std::string MangleEntrySymbol(std::string_view name, Abi cc, Architecture arch)
+{
+    // Para x86_64 Windows (COFF/PE) cdecl nao decora o nome.
+    // Para x86 (32-bit) cdecl adiciona prefixo '_'.
+    if (arch == Architecture::X86 && cc == Abi::Cdecl)
+    {
+        return std::string("_") + std::string(name);
+    }
+    return std::string(name);
 }
 
 std::optional<std::string> ResolveEntrySymbol(
@@ -745,7 +712,7 @@ std::optional<std::string> ResolveEntrySymbol(
         return std::nullopt;
     }
 
-    return NasmUtils::Mangled(entryName, 0, sig.CallingConvention, arch);
+    return MangleEntrySymbol(entryName, sig.CallingConvention, arch);
 }
 
 void WriteDebugExirSidecar(
@@ -839,10 +806,6 @@ bool CollectLinkObjects(
     const fs::path entryAsm = layout.LinkDir / "emux_entry.asm";
     const fs::path entryObj = layout.LinkDir / "emux_entry.obj";
     const fs::path linkLog = layout.LinkDir / "link.log";
-    const ObjectFormat objectFormat =
-        (project.linker == LinkerKind::Tcc || project.target == TargetFormat::Elf)
-            ? ObjectFormat::Elf
-            : ObjectFormat::Coff;
 
     // Projetos estáticos não têm stub de entrada nem runtime embutido: o
     // arquivo deve conter apenas os objetos dos módulos. O consumidor fornece
@@ -851,7 +814,7 @@ bool CollectLinkObjects(
 
     if (!isStatic)
     {
-        if (project.linker == LinkerKind::Builtin && project.arch == Architecture::X86_64)
+        if (project.arch == Architecture::X86_64)
         {
             if (project.target == TargetFormat::Elf)
             {
@@ -903,12 +866,31 @@ bool CollectLinkObjects(
                 }
             }
         }
-        else if (!NasmToolchain::WriteEntryStub(entryAsm, project.arch, entry) ||
-            NasmToolchain::Assemble(entryAsm, entryObj, project.arch, objectFormat, linkLog) != 0)
+        else
         {
-            diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "NASM failed for the entry stub.");
-            PrintToolLog(linkLog);
-            return false;
+            // x86 (32-bit) COFF entry stub.
+            CoffWriter writer;
+            CoffSection text;
+            text.Name = ".text";
+            text.Characteristics = 0x60500020u;
+            text.Data = {
+                0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+                0x50,                               // push eax
+                0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
+            };
+            text.Relocations.push_back(CoffRelocation{ 1, entry, CoffRelocationType::Relative32 });
+            text.Relocations.push_back(CoffRelocation{ 6, "ExitProcess", CoffRelocationType::Relative32 });
+            writer.AddSection(std::move(text));
+            writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
+            writer.AddUndefinedSymbol(entry);
+            writer.AddUndefinedSymbol("ExitProcess");
+
+            std::string err;
+            if (!writer.Write(entryObj, err))
+            {
+                diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
+                return false;
+            }
         }
         objects.push_back(entryObj);
 
@@ -2360,15 +2342,10 @@ bool CompilerDriver::RunLink(
     }
     request.IncludeDirs = cIncludeDirs;
 
-    if (project.linker == LinkerKind::Tcc)
+    if (!cCodeBlocks.empty())
     {
-        // O TccLinker compila o C em memoria dentro do proprio estado TinyCC.
-        request.CCode = std::move(cCodeBlocks);
-    }
-    else if (!cCodeBlocks.empty())
-    {
-        // Nas restantes rotas de linker (builtin, gcc) o libtcc gera apenas um
-        // objeto relocavel e o linker escolhido liga-o aos objetos dos modulos.
+        // O libtcc gera apenas um objeto relocavel e o BuiltinLinker liga-o
+        // aos objetos dos modulos.
         if (project.arch != Architecture::X86_64)
         {
             diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
@@ -2405,26 +2382,13 @@ bool CompilerDriver::RunLink(
         }
     }
 
-    std::unique_ptr<ILinker> linker;
-    if (project.linker == LinkerKind::Tcc)
-    {
-        linker = std::make_unique<TccLinker>();
-    }
-    else if (project.linker == LinkerKind::Builtin)
-    {
-        linker = std::make_unique<BuiltinLinker>();
-    }
-    else
-    {
-        linker = std::make_unique<GccLinker>();
-    }
+    std::unique_ptr<ILinker> linker = std::make_unique<BuiltinLinker>();
 
     const int linkResult = linker->Link(request);
     if (linkResult != 0)
     {
         diagnostics.Add(DiagnosticCode::E0405_LinkFailed, DiagnosticLevel::Fatal, SourceLocation{},
-            std::string("Linker (") + LinkerKindName(project.linker) +
-            ") failed with exit code " + std::to_string(linkResult) + ".");
+            "Linker (builtin) failed with exit code " + std::to_string(linkResult) + ".");
         PrintToolLog(linkLog);
         return false;
     }
@@ -2635,7 +2599,7 @@ bool CompilerDriver::CompileFile(
     project.type = "executable";
     project.arch = m_Options.arch.value_or(Architecture::X86_64);
     project.linker = m_Options.linker;
-    project.generator = m_Options.generator.value_or(GeneratorKind::Nasm);
+    project.generator = m_Options.generator.value_or(GeneratorKind::AsmJit);
     project.target = m_Options.target.value_or(DefaultTargetFormat());
     project.subsystem = m_Options.subsystem;
     project.semicolons = m_Options.semicolons;

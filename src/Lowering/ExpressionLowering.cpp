@@ -2683,11 +2683,38 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
                 const Type& dstType = castNode.EvaluatedType;
 
                 // Conversao explicita bN / BN -> T (decisao Q21):
-                // - T numerico ou ponteiro: 'load' da largura fisica a partir do endereco.
+                // - T numerico: 'load' da largura fisica a partir do endereco.
+                // - T ponteiro: um buffer inteiro segue a reinterpretacao de
+                //   bytes (le o ponteiro guardado nos bytes); uma view/slice
+                //   (`b + K`) representa um endereco deslocado e entrega esse
+                //   endereco como ponteiro (aliasing), coerente com o alvo de
+                //   escrita `static_cast<T*>(b + K) = v`.
                 // - T agregado (struct/array): copia para slot temporario de regiao.
                 if (srcType.IsBuffer() && !dstType.IsBuffer() && !dstType.IsVoid())
                 {
-                    if (dstType.IsNumeric() || dstType.IsPointer())
+                    if (dstType.IsPointer())
+                    {
+                        const bool isBufferView =
+                            castNode.Children[0]->EvaluatedType.IsBuffer() &&
+                            castNode.Children[0]->GetType() == NodeType::Binary;
+                        if (isBufferView)
+                        {
+                            return Coerce(inner, dstType, ctx);
+                        }
+
+                        const std::uint32_t loadId = ctx.NewTempId();
+                        Exir::Instruction loadInst;
+                        loadInst.Op = Exir::OpCode::Load;
+                        loadInst.ResultTy = ToExirType(dstType);
+                        loadInst.DstId = loadId;
+                        loadInst.Operands[0] = inner.Val;
+                        ctx.Emit(std::move(loadInst));
+
+                        return ExprResult{
+                            Exir::Value::MakeTemp(loadId, ToExirType(dstType)), false };
+                    }
+
+                    if (dstType.IsNumeric())
                     {
                         const std::uint32_t loadId = ctx.NewTempId();
                         Exir::Instruction loadInst;

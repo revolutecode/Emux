@@ -371,6 +371,13 @@ Regras:
 - `static_cast` entre `bN`/`BN` e tipos aritméticos, ponteiros, structs, arrays
   e `qN.S`/`QN.S` é suportado. `reinterpret_cast` tem a mesma semântica de
   cópia de bytes; a diferença é apenas sintática/intencional.
+- Para **ponteiros**, a origem distingue dois casos: um buffer (variável)
+  reinterpreta os bytes armazenados como o valor do ponteiro
+  (`static_cast<i32*>(pxb)` lê o ponteiro dos bytes de `pxb`); uma **view**
+  (`static_cast<u16*>(buf + K)`) devolve o endereço do início da view, sem
+  leitura — é o mesmo endereço usado como alvo de escrita em
+  `static_cast<u16*>(buf + K) = v` e para dereferência direta
+  (`*static_cast<u16*>(buf + K)`).
 - **Restrições:** não é possível fazer cast de/para `void` nem de tipos de
   tamanho zero. `bN`/`BN` não decai para `u8*` nem vice-versa implicitamente;
   o cast é sempre explícito.

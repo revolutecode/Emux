@@ -111,7 +111,7 @@ int RunTests(const Arguments& args, const char* executablePath)
         const auto parsed = LinkerKindFromString(args.linker);
         if (!parsed)
         {
-            Logger::Fatal("Unknown linker '" + args.linker + "' (use gcc or tcc).");
+            Logger::Fatal("Unknown linker '" + args.linker + "' (use builtin).");
             return EXIT_FAILURE;
         }
         testOptions.linker = *parsed;
@@ -121,7 +121,7 @@ int RunTests(const Arguments& args, const char* executablePath)
         const auto parsed = GeneratorKindFromString(args.generator);
         if (!parsed)
         {
-            Logger::Fatal("Unknown generator '" + args.generator + "' (use nasm or asmjit).");
+            Logger::Fatal("Unknown generator '" + args.generator + "' (use asmjit).");
             return EXIT_FAILURE;
         }
         testOptions.generator = *parsed;
@@ -272,7 +272,7 @@ bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
         const auto parsed = LinkerKindFromString(args.linker);
         if (!parsed)
         {
-            Logger::Fatal("Unknown linker '" + args.linker + "' (use gcc or tcc).");
+            Logger::Fatal("Unknown linker '" + args.linker + "' (use builtin).");
             return false;
         }
         project.linker = *parsed;
@@ -283,7 +283,7 @@ bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
         const auto parsed = GeneratorKindFromString(args.generator);
         if (!parsed)
         {
-            Logger::Fatal("Unknown generator '" + args.generator + "' (use nasm or asmjit).");
+            Logger::Fatal("Unknown generator '" + args.generator + "' (use asmjit).");
             return false;
         }
         project.generator = *parsed;

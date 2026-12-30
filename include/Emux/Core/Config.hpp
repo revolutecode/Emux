@@ -27,8 +27,8 @@ namespace Emux::Config
         Architecture arch = Architecture::X86_64;
         Subsystem subsystem = Subsystem::Console;
         SemicolonMode semicolons = SemicolonMode::Optional;
-        LinkerKind linker = LinkerKind::Gcc;
-        GeneratorKind generator = GeneratorKind::Nasm;
+        LinkerKind linker = LinkerKind::Builtin;
+        GeneratorKind generator = GeneratorKind::AsmJit;
         TargetFormat target = DefaultTargetFormat();
         unsigned opt = 0;
         unsigned jobs = 0;
