@@ -331,7 +331,7 @@ cimport MeuModulo from "biblioteca.h"
 
 A ordem de aplicação segue a ordem de declaração na diretiva `cimport`.
 
-### 9.3. Renomeação com escopo (`from … to … op`)
+### 9.3. Renomeação com escopo (`from … to …`)
 
 Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou ficheiro). Pode ser usada em qualquer escopo:
 
@@ -340,12 +340,26 @@ Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou f
 
 cimport MeuModulo from "biblioteca.h"
 
-from MeuModulo::funcao_antiga to MeuModulo::funcao_nova op rmpx "antigo_"
+from MeuModulo::funcao_antiga to MeuModulo::funcao_nova
 
 global Start() i32 {
     return MeuModulo::funcao_nova(10)
 }
 ```
+
+Sintaxe completa:
+
+- `from <origem>` — apenas a origem (útil para criar um alias de curto prazo).
+- `from <origem> to <destino>` — renomeia `<origem>` para `<destino>`.
+- `from <origem> to <destino> <op> <valor>` — renomeia e aplica um operador ao destino para formar o alias visível. O operador é opcional.
+
+Operadores aplicáveis ao destino (mesmos do `cimport`):
+
+- `rmpx <texto>`: remove o prefixo `<texto>` do início do destino.
+- `rmsx <texto>`: remove o sufixo `<texto>` do final do destino.
+- `regex <padrao> -> <substituicao>`: aplica substituição por regex no destino.
+- `addpx <texto>`: prefixa `<texto>` ao destino.
+- `addsx <texto>`: sufixa `<texto>` ao destino.
 
 A renomeação é válida apenas no escopo onde é declarada e não vaza para outros módulos.
 
