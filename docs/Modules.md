@@ -333,7 +333,7 @@ A ordem de aplicação segue a ordem de declaração na diretiva `cimport`.
 
 ### 9.3. Renomeação com escopo (`from … to … op`)
 
-Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou ficheiro). É uma diretiva de seção, não uma instrução de corpo de função:
+Permite renomear símbolos com duração de escopo limitado (bloco, módulo ou ficheiro). Pode ser usada em qualquer escopo:
 
 ```emux
 [MeuModulo]
@@ -347,7 +347,7 @@ global Start() i32 {
 }
 ```
 
-A renomeação é válida apenas no escopo declarado e não vaza para outros módulos.
+A renomeação é válida apenas no escopo onde é declarada e não vaza para outros módulos.
 
 ### 9.4. Ficheiros `.c` diretamente em `sources`
 
