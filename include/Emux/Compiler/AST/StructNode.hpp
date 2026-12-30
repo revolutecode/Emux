@@ -50,6 +50,14 @@ public:
 
     std::vector<StructFieldDecl> Fields;
 
+    // Parametros de tipo generico (ex.: 'struct vec<T> { ... }').
+    std::vector<Token> TemplateParams;
+
+    bool IsTemplate() const
+    {
+        return !TemplateParams.empty();
+    }
+
     // 'struct Derived replace Base': nome da struct base, sem qualificador de
     // escopo resolvido ainda (pode ser 'Base' ou 'Scope::Base'). Vazio se nao
     // houver replacement.

@@ -312,6 +312,69 @@ global Start() i32 {
   `memcpy`/`memset` do caminho de blocos, sem opcodes novos nem verificação de
   limites em execução. Não altera a ABI nem o `object_format`.
 
+### Casts universais entre qualquer tipo e `bN`/`BN` (Q21)
+
+Qualquer tipo pode ser convertido explicitamente para um bloco de memória
+(`bN`/`BN`) e vice-versa, via `static_cast`. Esta é uma **reinterpretação de
+bytes**: o valor de origem é copiado byte a byte para o buffer, ou o buffer é
+interpretado como o tipo de destino.
+
+```emux
+global Start() i32 {
+    // Inteiro <-> buffer (4 bytes)
+    local n : i32 = 17
+    local nb : B4 = static_cast<B4>(n)   // copia os 4 bytes baixos de 17 (0x11)
+    local n2 : i32 = static_cast<i32>(nb) // 1 (só 4 bits cabem em B4)
+
+    // Float <-> buffer
+    local f : f32 = 2.5
+    local fb : B4 = static_cast<B4>(f)
+    local f2 : f32 = static_cast<f32>(fb)
+
+    // Fixed-point <-> buffer
+    local q : q32.16 = 1.5
+    local qb : B4 = static_cast<B4>(q)
+    local q2 : q32.16 = static_cast<q32.16>(qb)
+
+    // Ponteiro <-> buffer
+    local x : i32 = 42
+    local px : i32* = &x
+    local pxb : B8 = static_cast<B8>(px)
+    local px2 : i32* = static_cast<i32*>(pxb)
+
+    // Struct <-> buffer (sem cópia adicional além da já existente)
+    local p : Pair = { 10, 15 }
+    local pb : B8 = static_cast<B8>(p)
+    local p2 : Pair = static_cast<Pair>(pb)
+
+    // Array <-> buffer
+    local arr : i32[2] = { 3, 4 }
+    local arrb : B8 = static_cast<B8>(arr)
+    local arr2 : i32[2] = static_cast<i32[2]>(arrb)
+
+    return n2 + p2.a + p2.b + static_cast<i32>(f2) +
+           static_cast<i32>(q2) + (*px2) + arr2[0] + arr2[1]
+}
+```
+
+Regras:
+
+- O tamanho do buffer alvo tem de ser **suficiente** para conter o tipo de origem
+  (gate estático, erro de compilação se menor). Um buffer maior é aceite e os
+  bytes restantes ficam a zero.
+- `static_cast<BN>(tipo)` copia os bytes do tipo para o buffer (zero-fill +
+  copy). `static_cast<tipo>(BN)` interpreta os bytes do buffer como o tipo de
+  destino (load com a largura do tipo).
+- Para pequenos buffers (`B1`, `B2`, `B3`, ...) só os bits/bytes baixos do valor
+  de origem são usados; ao ler de volta, o valor é zero-estendido ou interpretado
+  conforme a largura do tipo destino.
+- `static_cast` entre `bN`/`BN` e tipos aritméticos, ponteiros, structs, arrays
+  e `qN.S`/`QN.S` é suportado. `reinterpret_cast` tem a mesma semântica de
+  cópia de bytes; a diferença é apenas sintática/intencional.
+- **Restrições:** não é possível fazer cast de/para `void` nem de tipos de
+  tamanho zero. `bN`/`BN` não decai para `u8*` nem vice-versa implicitamente;
+  o cast é sempre explícito.
+
 ### Lowering
 
 O acesso a campo é lowered para `addr <base> + offset` seguido de `load`/`store`

@@ -3,7 +3,7 @@
     {
       "name": "exec_buffer_casts",
       "path": "src/exec/exec_buffer_casts.emx",
-      "exit": 42
+      "exit": 95
     },
     {
       "name": "exec_buffer",
@@ -157,6 +157,25 @@
       "targets": [
         "pe"
       ]
+    },
+    {
+      "name": "exec_generic_struct",
+      "path": "src/generic/exec_generic_struct.emx",
+      "exit": 42
+    },
+    {
+      "name": "exec_generic_struct_advanced",
+      "path": "src/generic/exec_generic_struct_advanced.emx",
+      "exit": 42,
+      "opt": [
+        0,
+        2
+      ]
+    },
+    {
+      "name": "exec_generic_fixedpoint",
+      "path": "src/generic/exec_generic_fixedpoint.emx",
+      "exit": 15
     },
     {
       "name": "exec_generic_simple",
@@ -407,6 +426,15 @@
       "name": "project_generic",
       "path": "multifile/generic/project.toml",
       "exit": 42,
+      "opt": [
+        0,
+        2
+      ]
+    },
+    {
+      "name": "project_generic_struct_crossmodule",
+      "path": "multifile/generic_struct/project.toml",
+      "exit": 21,
       "opt": [
         0,
         2

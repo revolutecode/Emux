@@ -1,0 +1,9 @@
+[project]
+name = "multi_generic_struct"
+type = "executable"
+include = ["."]
+sources = ["main.emx", "box.emx"]
+
+[build]
+arch = "64"
+output = "../../out/multifile_generic_struct"

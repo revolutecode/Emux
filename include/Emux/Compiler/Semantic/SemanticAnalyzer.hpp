@@ -72,13 +72,35 @@ struct TemplateInstantiationJob
     std::unordered_map<char, Type> WidthSubstitutions;
 };
 
+// Informacao de um template de struct generico, tal como declarado no modulo dono.
+struct StructTemplateInfo
+{
+    StructNode* Node = nullptr;
+    std::string OwnerModule;
+    bool IsExported = true;
+};
+
+// Instancia concreta (monomorfizada) de um template de struct generico.
+struct StructInstanceInfo
+{
+    std::string MangledName;
+    std::string OwnerModule;
+    StructInfo Info;
+    std::vector<Type> ResolvedArgs;
+    Type Type;
+};
+
 // Estado partilhado por todos os analisadores do projeto. Existe para que uma
-// chamada num modulo consiga instanciar uma funcao declarada noutro modulo no
-// analisador dono (com as tabelas privadas desse modulo).
+// chamada num modulo consiga instanciar uma funcao ou struct declarada noutro
+// modulo no analisador dono (com as tabelas privadas desse modulo).
 struct TemplateAnalysisWorld
 {
     // Funcoes genericas por nome base completo ('Main::Ident').
     std::unordered_map<std::string, TemplateFunctionInfo> Templates;
+    // Templates de struct genericos por chave qualificada ('Modulo::Nome').
+    std::unordered_map<std::string, StructTemplateInfo> StructTemplates;
+    // Instancias concretas de structs genericos por nome mangled.
+    std::unordered_map<std::string, StructInstanceInfo> StructInstances;
     // Analisadores por nome de modulo, para localizar o dono de um template.
     std::unordered_map<std::string, SemanticAnalyzer*> Analyzers;
     // Instancias cujo corpo ainda falta analisar.
@@ -97,10 +119,27 @@ public:
     );
 
     // Estado partilhado de instanciacao. O Analyze preenche-o antes de
-    // registar as declaracoes.
+    // registar as declaracoes. Encaminha para o TypeAnalyzer para que a
+    // resolucao de tipos de structs genericos tambem aceda ao mundo partilhado.
     void SetTemplateWorld(TemplateAnalysisWorld* world)
     {
         m_World = world;
+        m_TypeAnalyzer.SetTemplateWorld(world);
+    }
+
+    // Instancia um template de struct generico, delegando para o modulo dono
+    // quando necessario, e importa o StructInfo/ResolvedTypes neste modulo.
+    std::optional<Type> InstantiateStructTemplate(
+        std::string_view baseName,
+        std::string_view argsText,
+        const std::string& scope,
+        std::optional<SourceLocation> loc = std::nullopt
+    );
+
+    // Acesso ao contexto semantico deste modulo (para importacao cross-module).
+    SemanticContext& GetSemantic()
+    {
+        return m_Semantic;
     }
 
     // Regista os using do módulo antes de qualquer variável/função, para que

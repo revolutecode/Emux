@@ -1,4 +1,6 @@
 #include "Emux/Compiler/Semantic/TypeAnalyzer.hpp"
+#include "Emux/Compiler/Semantic/SemanticAnalyzer.hpp"
+#include "Emux/Compiler/AST/ASTClone.hpp"
 
 #include <Emux/Compiler/Diagnostics.hpp>
 #include <Emux/Compiler/Semantic/SemanticContext.hpp>
@@ -1077,6 +1079,23 @@ void TypeAnalyzer::RegisterStructs(class Program& program)
             continue;
         }
 
+        if (node.IsTemplate())
+        {
+            m_StructTemplates.emplace(key, &node);
+            // Regista no mundo partilhado para visibilidade cross-module.
+            // Chave qualificada: 'Modulo::Nome' (key ja vem qualificada pelo parser).
+            if (m_World)
+            {
+                std::string qualifiedKey = key;
+                StructTemplateInfo sti;
+                sti.Node = &node;
+                sti.OwnerModule = m_Semantic.ModuleName;
+                sti.IsExported = node.IsExported;
+                m_World->StructTemplates.emplace(std::move(qualifiedKey), std::move(sti));
+            }
+            continue;
+        }
+
         StructInfo info;
         info.Name = key;
         info.Packed = node.Attrs.Has(AttrId::Packed);
@@ -1112,7 +1131,13 @@ void TypeAnalyzer::RegisterStructs(class Program& program)
             continue;
         }
 
-        ComputeStructLayout(static_cast<StructNode&>(*child));
+        StructNode& sn = static_cast<StructNode&>(*child);
+        if (sn.IsTemplate())
+        {
+            continue;
+        }
+
+        ComputeStructLayout(sn);
     }
 
     // Terceira passagem: regista metodos Go-style declarados fora da struct
@@ -1366,6 +1391,7 @@ ComptimeResolver::Context TypeAnalyzer::MakeComptimeContext(
     ComptimeResolver::Context ctx;
     ctx.PointerBits = m_PointerBits;
     const std::string scope = scopePrefix.empty() ? std::string(scopePrefix) : std::string(scopePrefix);
+    ctx.ScopePrefix = scope;
 
     ctx.ResolveName = [this, scope](std::string_view name) -> std::optional<Type>
     {
@@ -1769,9 +1795,20 @@ std::optional<Type> TypeAnalyzer::ResolveTypeExpressionWithWidths(
                     : Type::MakeAtomic(*inner);
             }
 
-            // User-defined generics are resolved through the type system.
-            ComptimeResolver::Context rctx = MakeComptimeContext("");
-            return ResolveType(fullText, "", std::nullopt);
+            // User-defined struct generics (vec<T>, hashmap<K,V>, ...).
+            // Resolve aqui mesmo, sem reentrar em ResolveType com a mesma
+            // entrada diferida (isso causaria recursao infinita).
+            if (auto inst = InstantiateStructTemplate(
+                    expr.Left->Text,
+                    expr.Text,
+                    ctx.ScopePrefix,
+                    std::nullopt,
+                    ctx.EvaluateTypeof))
+            {
+                return inst;
+            }
+
+            return std::nullopt;
         }
 
         case TypeExpressionKind::Typeof:
@@ -2117,6 +2154,227 @@ std::optional<Type> TypeAnalyzer::ResolveNamedType(
 
     return std::nullopt;
 }
+std::optional<Type> TypeAnalyzer::InstantiateStructTemplate(
+    std::string_view baseName,
+    std::string_view argsText,
+    const std::string& scope,
+    std::optional<SourceLocation> loc,
+    std::function<std::optional<Type>(std::string_view)> evaluateTypeof
+)
+{
+    if (argsText.size() < 2 || argsText.front() != '<' || argsText.back() != '>')
+    {
+        return std::nullopt;
+    }
+
+    auto findTemplate = [&](std::string_view name) -> StructNode*
+    {
+        const std::string key(name);
+        if (auto it = m_StructTemplates.find(key); it != m_StructTemplates.end())
+        {
+            return it->second;
+        }
+        // Se o nome e qualificado (Modulo::Nome), tenta apenas a parte apos '::'.
+        if (const std::size_t sep = key.rfind("::"); sep != std::string::npos)
+        {
+            const std::string shortKey = key.substr(sep + 2);
+            if (auto it = m_StructTemplates.find(shortKey); it != m_StructTemplates.end())
+            {
+                return it->second;
+            }
+        }
+        if (!scope.empty() && key.find("::") == std::string::npos)
+        {
+            const std::string scoped = scope + "::" + key;
+            if (auto it = m_StructTemplates.find(scoped); it != m_StructTemplates.end())
+            {
+                return it->second;
+            }
+        }
+        return nullptr;
+    };
+
+    StructNode* tmpl = findTemplate(baseName);
+    std::string ownerModule;
+
+    // Se nao encontrado localmente e houver mundo partilhado, procura noutro modulo.
+    if (!tmpl && m_World)
+    {
+        // Se baseName ja e qualificado (contem '::'), usa direto.
+        // Caso contrario, tenta chave qualificada do modulo atual (Modulo::Nome).
+        std::string worldKey;
+        if (baseName.find("::") != std::string::npos)
+        {
+            worldKey = std::string(baseName);
+        }
+        else
+        {
+            worldKey = m_Semantic.ModuleName + "::" + std::string(baseName);
+        }
+        auto worldIt = m_World->StructTemplates.find(worldKey);
+        if (worldIt == m_World->StructTemplates.end())
+        {
+            // Busca por nome curto (apenas a parte apos '::').
+            for (auto& [k, v] : m_World->StructTemplates)
+            {
+                auto pos = k.rfind("::");
+                if (pos != std::string::npos && k.substr(pos + 2) == baseName)
+                {
+                    worldIt = m_World->StructTemplates.find(k);
+                    break;
+                }
+            }
+        }
+        if (worldIt != m_World->StructTemplates.end())
+        {
+            ownerModule = worldIt->second.OwnerModule;
+            if (ownerModule != m_Semantic.ModuleName)
+            {
+                // Cross-module: delega ao analisador dono, depois importa o resultado.
+                auto ownerIt = m_World->Analyzers.find(ownerModule);
+                if (ownerIt != m_World->Analyzers.end() && ownerIt->second)
+                {
+                    auto result = ownerIt->second->InstantiateStructTemplate(
+                        baseName, argsText, scope, loc);
+                    if (result && result->IsValid() && result->IsNominal() && !result->Name.empty())
+                    {
+                        // Importa StructInfo e ResolvedTypes do modulo dono.
+                        auto ownerInfoIt = ownerIt->second->GetSemantic().Structs.find(result->Name);
+                        if (ownerInfoIt != ownerIt->second->GetSemantic().Structs.end())
+                        {
+                            m_Semantic.Structs.emplace(result->Name, ownerInfoIt->second);
+                            m_Semantic.ResolvedTypes.emplace(result->Name, *result);
+                        }
+                    }
+                    return result;
+                }
+            }
+            tmpl = worldIt->second.Node;
+        }
+    }
+
+    if (!tmpl)
+    {
+        return std::nullopt;
+    }
+
+    // Divide argsText (sem '<' e '>') respeitando nesting de <>, (), [].
+    const std::string_view inner = argsText.substr(1, argsText.size() - 2);
+    std::vector<std::string_view> rawArgs;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < inner.size(); ++i)
+    {
+        const char c = inner[i];
+        if (c == '<' || c == '(' || c == '[') ++depth;
+        else if ((c == '>' || c == ')' || c == ']') && depth > 0) --depth;
+        else if (c == ',' && depth == 0)
+        {
+            rawArgs.push_back(Trim(inner.substr(start, i - start)));
+            start = i + 1;
+        }
+    }
+    const std::string_view tail = Trim(inner.substr(start));
+    if (!tail.empty())
+    {
+        rawArgs.push_back(tail);
+    }
+
+    if (rawArgs.size() != tmpl->TemplateParams.size())
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            loc.value_or(tmpl->Name.Location),
+            "Generic struct '" + tmpl->Name.Text + "' expects " +
+            std::to_string(tmpl->TemplateParams.size()) +
+            " type argument(s), got " + std::to_string(rawArgs.size()) + "."
+        );
+        return std::nullopt;
+    }
+
+    // Cache deterministico: o nome concreto incorpora o Mangle canonico de
+    // cada argumento (mesma convencao das funcoes genericas).
+    std::vector<Type> resolvedArgs;
+    resolvedArgs.reserve(rawArgs.size());
+    std::string mangledName = tmpl->Name.Text;
+    for (std::size_t i = 0; i < rawArgs.size(); ++i)
+    {
+        auto argTy = ResolveType(rawArgs[i], scope, loc, evaluateTypeof);
+        if (!argTy || !argTy->IsValid())
+        {
+            return std::nullopt;
+        }
+        mangledName.push_back('$');
+        mangledName += argTy->Mangle();
+        resolvedArgs.push_back(*argTy);
+    }
+
+    if (auto existing = m_Semantic.ResolvedTypes.find(mangledName);
+        existing != m_Semantic.ResolvedTypes.end())
+    {
+        return existing->second;
+    }
+
+    auto instNode = std::make_unique<StructNode>(tmpl->GetLocation());
+    instNode->Name = Token{ TokenType::Identifier, mangledName, tmpl->Name.Location };
+    instNode->Fields = tmpl->Fields;
+    instNode->BaseName = tmpl->BaseName;
+    instNode->Attrs = tmpl->Attrs;
+    instNode->IsExported = tmpl->IsExported;
+    // Carrega os metodos do template para a instancia (especializados depois).
+    // Deep-clone: MethodDecl contem unique_ptr, nao e copiavel diretamente.
+    for (auto& mdecl : tmpl->Methods)
+    {
+        MethodDecl md;
+        md.ReceiverName = mdecl.ReceiverName;
+        md.ReceiverType = mdecl.ReceiverType;
+        md.IsPointerReceiver = mdecl.IsPointerReceiver;
+        if (mdecl.Function)
+        {
+            md.Function = CloneFunction(*mdecl.Function);
+        }
+        instNode->Methods.push_back(std::move(md));
+    }
+
+    StructInfo info;
+    info.Name = mangledName;
+    info.Packed = instNode->Attrs.Has(AttrId::Packed);
+    info.IsExported = instNode->IsExported;
+    info.Unrestricted = instNode->Attrs.BoolValue(AttrId::Restrict) == false;
+    if (instNode->BaseName.has_value())
+    {
+        info.BaseName = instNode->BaseName->Text;
+    }
+
+    m_Semantic.Structs.emplace(mangledName, info); // placeholder; layout preenche depois
+    m_Semantic.ResolvedTypes.emplace(mangledName, Type::MakeNominal(mangledName, Type::MakeBuffer(0)));
+    StructNode* instPtr = instNode.get();
+    m_StructNodes.emplace(mangledName, instPtr);
+    m_InstantiatedStructNodes.push_back(std::move(instNode));
+
+    const auto prevTemplateParams = m_TemplateTypeParams;
+    for (std::size_t i = 0; i < tmpl->TemplateParams.size(); ++i)
+    {
+        m_TemplateTypeParams[tmpl->TemplateParams[i].Text] = resolvedArgs[i];
+    }
+    ComputeStructLayout(*instPtr);
+    m_TemplateTypeParams = prevTemplateParams;
+
+    // Regista a instancia no mundo partilhado para visibilidade cross-module.
+    if (m_World)
+    {
+        StructInstanceInfo instanceInfo;
+        instanceInfo.MangledName = mangledName;
+        instanceInfo.OwnerModule = m_Semantic.ModuleName;
+        instanceInfo.Info = m_Semantic.Structs.at(mangledName);
+        instanceInfo.ResolvedArgs = resolvedArgs;
+        instanceInfo.Type = m_Semantic.ResolvedTypes.at(mangledName);
+        m_World->StructInstances.emplace(mangledName, std::move(instanceInfo));
+    }
+
+    return m_Semantic.ResolvedTypes.at(mangledName);
+}
+
 std::optional<Type> TypeAnalyzer::ResolveType(
     std::string_view text,
     const std::string& scope,
@@ -2140,6 +2398,18 @@ std::optional<Type> TypeAnalyzer::ResolveType(
                 analysis->Expression.Kind != TypeExpressionKind::Name &&
                 !ContainsAnyWidth(analysis->Expression))
             {
+                if (analysis->Expression.Kind == TypeExpressionKind::Generic &&
+                    analysis->Expression.Left && !analysis->Expression.Left->Text.empty())
+                {
+                    if (auto inst = InstantiateStructTemplate(
+                            analysis->Expression.Left->Text,
+                            analysis->Expression.Text,
+                            scope, loc, evaluateTypeof))
+                    {
+                        return inst;
+                    }
+                }
+
                 ComptimeResolver::Context rctx = MakeComptimeContext(scope, evaluateTypeof);
                 if (auto resolved = ResolveTypeExpressionWithWidths(
                         analysis->Expression, rctx))
@@ -2184,6 +2454,16 @@ std::optional<Type> TypeAnalyzer::ResolveType(
                     }
                 }
                 return deferred;
+            }
+
+            if (expr.Kind == TypeExpressionKind::Generic &&
+                expr.Left && !expr.Left->Text.empty())
+            {
+                if (auto inst = InstantiateStructTemplate(
+                        expr.Left->Text, expr.Text, scope, loc, evaluateTypeof))
+                {
+                    return inst;
+                }
             }
 
             if (ContainsAnyWidth(expr))

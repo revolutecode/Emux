@@ -1,0 +1,13 @@
+[Main]
+
+import BoxMod
+
+global Start() i32 {
+    local x : i32 = 21
+    local b : BoxMod::Box<i32>
+    b.val = x
+    b.ptr = &x
+
+    // 21
+    return b.val
+}

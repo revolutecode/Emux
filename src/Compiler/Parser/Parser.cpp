@@ -1686,6 +1686,42 @@ void Parser::ParseStruct(
         return;
     }
 
+    // Parametros de tipo generico: struct Nome<T, U> { ... }
+    std::vector<Token> templateParams;
+    if (Check(TokenType::Less))
+    {
+        Advance(); // Consome '<'
+        while (!Check(TokenType::Greater) && !IsAtEnd())
+        {
+            SkipNewLines();
+            if (!Check(TokenType::Identifier))
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected type parameter name in struct template."
+                );
+                Synchronize();
+                return;
+            }
+            templateParams.push_back(Current());
+            Advance();
+            SkipNewLines();
+            if (Check(TokenType::Comma))
+            {
+                AdvanceAndSNL();
+                continue;
+            }
+            break;
+        }
+        if (!Consume(TokenType::Greater, "Expected '>' after struct template parameters."))
+        {
+            Synchronize();
+            return;
+        }
+        SkipNewLines();
+    }
+
     // Replacement (ideia 2): 'struct Derived replace Base { ... }' ou
     // 'struct Derived : Base { ... }' (forma antiga, mantida por compatibilidade).
     // A palavra 'replace' e um identificador contextual usado apenas apos o
@@ -1836,6 +1872,7 @@ void Parser::ParseStruct(
     auto structNode = std::make_unique<StructNode>(scopedToken.Location);
     structNode->Name = scopedToken;
     structNode->Fields = std::move(fields);
+    structNode->TemplateParams = std::move(templateParams);
     structNode->Methods = std::move(methods);
     structNode->BaseName = baseName;
     structNode->IsExported = exported;

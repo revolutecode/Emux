@@ -1,0 +1,31 @@
+// case: exec_generic_struct - structs genericas (Q11) + qN.S em args genericos
+[Main]
+
+global struct Pair<A, B> {
+    first  : A
+    second : B
+}
+
+global struct Box<T> {
+    val : T
+    ptr : T*
+}
+
+global Start() i32 {
+    local p : Pair<i32, q32.16>
+    p.first = 20
+    p.second = 1.5
+
+    local x : i32 = 21
+    local b : Box<i32>
+    b.val = x
+    b.ptr = &x
+
+    local c : u8 = 1
+    local b2 : Box<u8>
+    b2.val = c
+    b2.ptr = &c
+
+    // 20 + 21 + 1 = 42
+    return p.first + b.val + static_cast<i32>(b2.val)
+}

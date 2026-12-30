@@ -165,6 +165,49 @@ global Start() i32 {
 - Templates `global` podem ser instanciados a partir de qualquer módulo que
   importe o módulo dono. Templates `local` seguem as regras de `friend`.
 
+### 2.3 Structs genéricas (templates)
+
+Uma struct também pode ser parametrizada por tipos com `<...>` após o nome.
+Cada conjunto de tipos concretos gera uma instância própria (monomorfização)
+com símbolo próprio, por exemplo `Main::Box$i32`:
+
+```emux
+global struct Box<T> {
+    val : T
+    ptr : T*
+}
+
+global Wrap<T>(x : T) Box<T> {
+    local b : Box<T>
+    b.val = x
+    b.ptr = &x
+    return b
+}
+
+global Start() i32 {
+    local b : Box<i32>
+    b.val = 21
+    b.ptr = &b.val
+    return b.val
+}
+```
+
+- A sintaxe usa `<...>` após o nome da struct, antes do corpo `{ ... }`.
+- Parâmetros de tipo (`T`, `K`, `V`, ...) podem ser usados em campos e em
+  métodos Go-style declarados na struct.
+- A instanciação é determinística: `Box<i32>` produz `Box$i32`,
+  `Box<q32.16>` produz `Box$q32.16`, etc. O nome mangled incorpora o
+  `Mangle()` canónico de cada argumento (mesma convenção das funções genéricas).
+- Structs genéricas seguem as mesmas regras de visibilidade de módulo:
+  `global` pode ser instanciado por qualquer módulo importador; `local` só pelo
+  dono ou `friend`. A instanciação cross-module importa o `StructInfo`
+  (campos, layout, métodos) para o módulo consumidor.
+- Métodos Go-style do template são especializados na instanciação e registados
+  como `<mangledStruct>::<method>`.
+- Tipos de ponto fixo `qN.S` / `QN.S` são aceites como argumentos genéricos; o
+  ponto do scale não é confundido com acesso a membro ou delimitador de
+  template (ver desambiguação em [Tipos e Memória](TypesAndMemory.md)).
+
 ### 2.3 Variáveis de Seção / Globais
 
 No escopo de seção (nível de módulo):

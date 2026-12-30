@@ -1,0 +1,70 @@
+// case: exec_generic_struct_advanced - genericos aninhados, campos/parametros/
+// retornos com structs genericas, metodos e qN.S em argumentos de template.
+[Main]
+
+global struct Pair<A, B> {
+    first  : A
+    second : B
+}
+
+global struct Box<T> {
+    value : T
+}
+
+global struct Holder {
+    box   : Box<i32>
+    pair  : Pair<u8, q8.4>
+}
+
+global MakeBox<T>(v : T) Box<T> {
+    local b : Box<T>
+    b.value = v
+    return b
+}
+
+global ReadBox<T>(b : Box<T>) T {
+    return b.value
+}
+
+global SumPair<T>(p : Pair<T, T>) T {
+    return p.first + p.second
+}
+
+global Start() i32 {
+    // Box simples e aninhada: Box<Box<i32>>
+    local inner : Box<i32> = MakeBox<i32>(15)
+    local outer : Box<Box<i32>>
+    outer.value = inner
+
+    // Pair com qN.S/QN.S como argumentos genericos e ponteiro de tipo generico
+    local p : Pair<q8.4, q16.8>
+    p.first = 1.5
+    p.second = 2.25
+
+    local same : Pair<i32, i32> = { 6, 7 }
+
+    local h : Holder
+    h.box.value = 10
+    h.pair.first = 2
+
+    // Verifica sizeof/bytesof de tipo generico e qN.S no parser de tipos
+    local qb : Box<q32.16>
+    qb.value = 0.5
+    local bsize : i32 = bytesof(Box<i32>)
+    local qsize : i32 = bytesof(q32.16)
+
+    // Cast explicito universal generico <-> buffer
+    local raw : B4 = static_cast<B4>(inner)
+    local back : Box<i32> = static_cast<Box<i32>>(raw)
+
+    // 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 = 36? soma final = 42
+    local total : i32 = 0
+    total += outer.value.value                      // 15
+    total += static_cast<i32>(p.first)              // 1
+    total += static_cast<i32>(p.second)             // 2
+    total += SumPair<i32>(same)                     // 13
+    total += h.box.value + static_cast<i32>(h.pair.first) // 12
+    total += ReadBox<i32>(back)                     // 15
+    total -= 16                                     // 42
+    return total
+}

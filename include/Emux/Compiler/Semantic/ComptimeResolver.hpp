@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace Emux
@@ -24,6 +25,9 @@ public:
     struct Context
     {
         std::uint32_t PointerBits = 64;
+        // Escopo textual onde a expressao de tipo foi escrita (para resolver
+        // structs genericas do modulo certo).
+        std::string ScopePrefix;
         // Resolve um nome para o seu tipo (using, struct, enum, template).
         std::function<std::optional<Type>(std::string_view)> ResolveName;
         // Resolve um padrao de tipo (para MatchesTypePattern).

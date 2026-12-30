@@ -58,6 +58,58 @@ Funções genéricas (templates) seguem a mesma visibilidade: um template
 é criada no módulo dono e recebe um símbolo próprio (ex.: `Math::Dobro$i32`),
 pelo que duas instanciações do mesmo template com tipos diferentes coexistem.
 
+## 3.1. Structs genéricas cross-module
+
+Templates de struct genéricos (`struct Box<T> { ... }`) seguem o mesmo modelo
+de visibilidade e instanciação das funções genéricas:
+
+- O template é declarado no módulo dono com `global struct` (ou apenas `struct`
+  numa secção pública). É registado no `TemplateAnalysisWorld` partilhado com a
+  chave qualificada (`Modulo::Nome`), o `OwnerModule` e a flag de exportação.
+- Qualquer módulo que importe o dono pode referenciar o tipo qualificado
+  (`BoxMod::Box<i32>`) em declarações de variável, parâmetros, retorno e campos.
+- A instanciação concretica (`BoxMod::Box$i32`) é criada pelo analisador dono.
+  O `StructInfo` (campos, layout, métodos) e a entrada `ResolvedTypes` são
+  importados para o módulo consumidor, preservando o `OwnerModule`.
+- A instanciação é cacheada por nome mangled determinístico
+  (`Nome$<Mangle(arg1)>$<Mangle(arg2)>...`), igual às funções genéricas, de modo
+  que a mesma combinação de argumentos reaproveita a instanciação existente.
+- Métodos Go-style declarados no template de struct genérico são
+  especializados na instanciação e registados como
+  `<mangledStruct>::<method>`, com a assinatura exposta em
+  `StructInfo.Methods` para descoberta por chamadores de outros módulos.
+
+Exemplo:
+
+```emux
+// box.emx
+[BoxMod]
+
+struct Box<T> {
+    val : T
+    ptr : T*
+}
+
+global Wrap<T>(x : T) Box<T> {
+    local b : Box<T>
+    b.val = x
+    b.ptr = &x
+    return b
+}
+
+// main.emx
+[Main]
+
+import BoxMod
+
+global Start() i32 {
+    local b : BoxMod::Box<i32>
+    b.val = 21
+    b.ptr = &b.val
+    return b.val
+}
+```
+
 Para usar um símbolo público de outro módulo é obrigatório declará-lo em
 `import`. Sem o import, o símbolo não é distribuído ao módulo consumidor e o
 acesso produz `E0231` (módulo não importado). Aceder a um `local` de outro
@@ -228,3 +280,12 @@ emux --config project.toml
 ```
 
 com `sources = ["main.emx", "math.emx"]` (qualquer ordem).
+
+---
+
+## 9. Idea 2 — Interop C via `libtcc` (fechada)
+
+A Idea 2 (interop C via `libtcc`) está fechada nesta fase. O resumo do que foi
+implementado encontra-se na secção [Estado atual](#estado-atual), itens sobre
+`cimport`, variádicas C e layout de structs compatível com C. O item 2 foi
+removido de `Ideias.txt` (regra 14: reindexação das ideias restantes).

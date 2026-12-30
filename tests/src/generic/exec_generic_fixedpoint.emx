@@ -1,0 +1,37 @@
+// case: exec_generic_fixedpoint - qN.S/QN.S em generics, casts, membro
+// Garante que o ponto em qN.S nao e confundido com acesso a membro ou delimitador
+// de template. (sizeof com qN.S sera tratado separadamente.)
+
+[Main]
+
+global struct Vec<T> {
+    x : T
+    y : T
+}
+
+global Length<T>(v : Vec<T>) T {
+    return v.x + v.y
+}
+
+global Start() i32 {
+    // q32.16 como argumento generico direto
+    local v : Vec<q32.16>
+    v.x = 1.5
+    v.y = 2.25
+
+    // Q64.32 (maiusculo) como tipo de variavel direta
+    local p_second : Q64.32 = 3.75
+
+    // Bytesof em tipo generico com fixed-point
+    local sz : usize = bytesof(Vec<q32.16>)
+
+    // Cast de fixed-point para i32
+    local casted : i32 = static_cast<i32>(v.x)
+
+    // Acesso a membro nao deve consumir o ponto de qN.S
+    local acc : q32.16 = v.x
+
+    // 1 + 3 + 4 + 1 + 2 = 11
+    return casted + static_cast<i32>(p_second) + static_cast<i32>(sz) +
+           static_cast<i32>(acc) + 2
+}

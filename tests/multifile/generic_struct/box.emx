@@ -1,0 +1,13 @@
+[BoxMod]
+
+struct Box<T> {
+    val : T
+    ptr : T*
+}
+
+global Wrap<T>(x : T) Box<T> {
+    local b : Box<T>
+    b.val = x
+    b.ptr = &x
+    return b
+}

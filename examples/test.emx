@@ -1,23 +1,38 @@
-#include "io.emx"
-#include "math.emx"
+#include "std.emx"
 
 [Main]
 
 import std
 import windows
 
+local count : atomic<i32>
+
+global Work() usize
+{
+    local i : usize
+    for (i = 0; i < 100; i++)
+    {
+        count++
+    }
+
+    return count
+}
+
 global Start() u8 {
-  local text : B74
+    local works : future<usize>[4]
 
-  local i : usize
-  for (i = 0; i < bytesof(text); i++)
-  {
-    text[i] = static_cast<u8>('1' + i)
-  }
-  std::println(text)
+    local i : usize
+    for (i = 0; i < works.length; i++)
+    {
+        works[i] = thread Work()
+    }
 
-  local f : ^(B74) i32 = &std::println
-  f(text)
+    for (i = 0; i < works.length; i++)
+    {
+        std::println_int(works[i].join())
+    }
 
-  return 0
+    std::println_int(count)
+
+    return 0
 }

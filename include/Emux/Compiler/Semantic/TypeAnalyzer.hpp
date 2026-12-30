@@ -26,6 +26,8 @@ struct Node;
 struct SemanticContext;
 struct DeclarationNode;
 struct StructNode;
+class SemanticAnalyzer;
+struct TemplateAnalysisWorld;
 
 // Primeira passagem de analise de tipos, por modulo. Reconhece os tipos
 // obvios (primitivos, ponteiros, arrays de tamanho literal) e **resolve
@@ -164,9 +166,30 @@ public:
     const auto& TemplateTypeParams() const { return m_TemplateTypeParams; }
     auto& PendingDeferredMutable() { return m_PendingDeferred; }
 
+    // Acesso a nos de struct registados (usado por SemanticAnalyzer para metodos genericos).
+    StructNode* FindStructNode(const std::string& name) const
+    {
+        auto it = m_StructNodes.find(name);
+        return it != m_StructNodes.end() ? it->second : nullptr;
+    }
+
     ResolveContext MakeTypeResolverContext(std::string_view scopePrefix);
 
-private:
+    // Atribui o mundo de templates partilhado (encaminhado por SemanticAnalyzer).
+    void SetTemplateWorld(TemplateAnalysisWorld* world)
+    {
+        m_World = world;
+    }
+
+    // Instancia um template de struct generico (public para SemanticAnalyzer delegar).
+    std::optional<Type> InstantiateStructTemplate(
+        std::string_view baseName,
+        std::string_view argsText,
+        const std::string& scope,
+        std::optional<SourceLocation> loc = std::nullopt,
+        std::function<std::optional<Type>(std::string_view)> evaluateTypeof = {}
+    );
+
     SemanticContext& m_Semantic;
     Diagnostics& m_Diagnostics;
     std::uint32_t m_PointerBits = 64;
@@ -181,7 +204,10 @@ private:
     std::unordered_set<std::string> m_ResolvingAliases;
     std::unordered_map<std::string, Type> m_TemplateTypeParams;
     std::unordered_map<std::string, StructNode*> m_StructNodes;
+    std::unordered_map<std::string, StructNode*> m_StructTemplates;
+    std::vector<std::unique_ptr<StructNode>> m_InstantiatedStructNodes;
     std::unordered_set<std::string> m_ComputingStructs;
+    TemplateAnalysisWorld* m_World = nullptr;
 };
 
 } // namespace Emux

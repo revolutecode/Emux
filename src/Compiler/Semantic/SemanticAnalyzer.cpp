@@ -3309,6 +3309,112 @@ bool SemanticAnalyzer::InstantiateImplicitTemplateFromExpected(
     return true;
 }
 
+std::optional<Type> SemanticAnalyzer::InstantiateStructTemplate(
+    std::string_view baseName,
+    std::string_view argsText,
+    const std::string& scope,
+    std::optional<SourceLocation> loc
+)
+{
+    auto result = m_TypeAnalyzer.InstantiateStructTemplate(
+        baseName, argsText, scope, loc);
+    if (!result || !result->IsValid())
+    {
+        return result;
+    }
+
+    const std::string mangledName = result->Name;
+
+    // Especializa e registra metodos Go-style do template de struct generico.
+    StructNode* instNode = m_TypeAnalyzer.FindStructNode(mangledName);
+    if (instNode && !instNode->Methods.empty())
+    {
+        // Garante que o StructInfo existe e o layout ja foi calculado.
+        auto infoIt = m_Semantic.Structs.find(mangledName);
+        if (infoIt != m_Semantic.Structs.end() && infoIt->second.LaidOut)
+        {
+            StructInfo& info = infoIt->second;
+
+            const auto prevTemplateParams = m_TypeAnalyzer.TemplateTypeParams();
+            m_TypeAnalyzer.TemplateTypeParams().clear();
+
+            for (auto& methodDecl : instNode->Methods)
+            {
+                auto* fn = methodDecl.Function.get();
+                if (!fn) continue;
+
+                // Nome qualificado: 'mangledStruct::methodName'
+                std::string qualifiedName = mangledName + "::" + fn->Name.Text;
+
+                // Clona o FunctionNode com o nome qualificado.
+                auto methodFn = std::make_unique<FunctionNode>(
+                    Token{TokenType::Identifier, qualifiedName, fn->Name.Location},
+                    fn->Name.Location
+                );
+                methodFn->ReturnType = fn->ReturnType;
+                methodFn->IsExported = true;
+                methodFn->Attrs = fn->Attrs;
+                methodFn->IsTemplateInstance = true;
+                methodFn->TemplateParams.clear();
+
+                // Copia parametros (incluindo receiver).
+                for (auto& param : fn->Parameters)
+                {
+                    methodFn->Parameters.push_back(param);
+                }
+
+                // Copia o corpo.
+                for (auto& child : fn->Children)
+                {
+                    if (child)
+                    {
+                        methodFn->Children.push_back(CloneNode(*child));
+                    }
+                }
+
+                // DeclareFunction resolve tipos (incluindo 'T' via TemplateTypeParams).
+                auto savedOverrides = m_ParamTypeOverrides;
+                m_ParamTypeOverrides.clear();
+                DeclareFunction(*methodFn, m_Semantic.ModuleName);
+                m_ParamTypeOverrides = savedOverrides;
+
+                auto sigIt = m_Semantic.Functions.find(qualifiedName);
+                if (sigIt != m_Semantic.Functions.end())
+                {
+                    // Adiciona StructMethod ao layout da struct.
+                    StructMethod sm;
+                    sm.Name = fn->Name.Text;
+                    sm.ReceiverName = methodDecl.ReceiverName.Text;
+                    sm.IsPointerReceiver = methodDecl.IsPointerReceiver;
+                    sm.Signature = sigIt->second;
+                    info.Methods.push_back(std::move(sm));
+
+                    // Adiciona ao AST para codegen encontrar a funcao.
+                    bool inserted = false;
+                    for (auto& progChild : m_Program.Children)
+                    {
+                        if (progChild && progChild->GetType() == NodeType::Section)
+                        {
+                            auto* section = static_cast<SectionNode*>(progChild.get());
+                            section->Children.push_back(std::move(methodFn));
+                            inserted = true;
+                            break;
+                        }
+                    }
+                    if (!inserted)
+                    {
+                        m_Program.Children.push_back(std::move(methodFn));
+                    }
+                }
+            }
+
+            m_TypeAnalyzer.TemplateTypeParams() = prevTemplateParams;
+        }
+    }
+
+    return result;
+}
+
 void SemanticAnalyzer::AnalyzeTemplateInstance(
     FunctionNode& instance,
     const std::unordered_map<std::string, Type>& substitutions,
@@ -4277,10 +4383,11 @@ void SemanticAnalyzer::AnalyzeAssignment(
 
         targetType = AnalyzeExpression(*node.Target);
 
-        // Quando o alvo e um ponteiro lvalue (ex: static_cast<T*>(buf + K)),
-        // o valor escrito e do tipo do pointee, nao do ponteiro. Usa-se o
-        // pointee para a verificacao de compatibilidade abaixo.
-        if (targetType.IsPointer() && !isDereference)
+        // Quando o alvo e um cast para ponteiro lvalue (ex:
+        // static_cast<T*>(buf + K)), o valor escrito e do tipo do pointee, nao
+        // do ponteiro. Um campo struct de tipo ponteiro (s.ptr = p) e um
+        // lvalue do proprio ponteiro, por isso nao passa por esta regra.
+        if (targetKind == NodeType::Cast && targetType.IsPointer() && !isDereference)
         {
             if (auto pointee = targetType.Pointee(); pointee && !pointee->IsVoid())
             {
