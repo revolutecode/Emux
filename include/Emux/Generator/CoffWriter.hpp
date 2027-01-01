@@ -56,7 +56,7 @@ struct CoffSection
 };
 
 // Escritor COFF minimo para os alvos x86/x86_64. Produz objetos relocaveis
-// que o gcc/ld (e o link do Windows) consomem: secoes, simbolos e relocacoes.
+// consumidos pelo BuiltinLinker: secoes, simbolos e relocacoes.
 class CoffWriter
 {
 public:

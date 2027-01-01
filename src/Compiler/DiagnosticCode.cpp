@@ -276,7 +276,7 @@ std::string_view DiagnosticCodeToDescription(DiagnosticCode code)
         case DiagnosticCode::E0401_UnsupportedArchitecture: return "Arquitetura nao suportada";
         case DiagnosticCode::E0402_EntryPointNotFound: return "Ponto de entrada (Start) nao encontrado";
         case DiagnosticCode::E0403_DuplicateExport: return "Export duplicado de simbolo";
-        case DiagnosticCode::E0404_AssemblyFailed: return "Montagem com NASM falhou";
+        case DiagnosticCode::E0404_AssemblyFailed: return "Geracao de objeto falhou";
         case DiagnosticCode::E0405_LinkFailed: return "Link de executavel falhou";
         case DiagnosticCode::E0406_DependencyNotFound: return "Dependencia de projeto nao encontrada";
         case DiagnosticCode::E0408_InvalidProjectConfig: return "Configuracao de projeto invalida";

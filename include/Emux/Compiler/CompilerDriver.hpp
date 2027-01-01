@@ -27,7 +27,6 @@ struct BuildLayout
     std::filesystem::path ExePath;
     std::filesystem::path CacheRoot;
     std::filesystem::path ObjDir;
-    std::filesystem::path AsmDir;
     std::filesystem::path LinkDir;
     std::string ArchName;
     std::string CompilerKey;
@@ -130,6 +129,7 @@ private:
         std::vector<Module>& modules,
         const std::vector<Module>& sourceModules,
         const std::vector<std::filesystem::path>& cSources,
+        TargetFormat target,
         Diagnostics& diagnostics);
 
     // Copia as funcoes C importadas para o SemanticContext, para que o

@@ -1173,15 +1173,26 @@ ExprResult AddressOfValue(const ExprResult& value, LoweringContext& ctx)
         const std::uint32_t bytes = ty.IsValid() ? ty.GetByteSize() : 8;
         const std::uint32_t slotId = ctx.NewRegionLocal(bytes ? bytes : 8);
 
+        const std::uint32_t addrId = ctx.NewTempId();
+        const Exir::Type ptrTy = Exir::Type::MakePointer(
+            Exir::Type::MakeUnsigned(8), ctx.pointerBits);
+        Exir::Instruction addrInst;
+        addrInst.Op = Exir::OpCode::Addr;
+        addrInst.ResultTy = ptrTy;
+        addrInst.DstId = addrId;
+        addrInst.Operands[0] = Exir::Value::MakeLocal(
+            slotId, Exir::Type::MakeUnsigned(8));
+        ctx.Emit(std::move(addrInst));
+        const Exir::Value addr = Exir::Value::MakeTemp(addrId, ptrTy);
+
         Exir::Instruction store;
         store.Op = Exir::OpCode::Store;
         store.ResultTy = storage.Ty;
         store.Operands[0] = storage;
-        store.Operands[1] = Exir::Value::MakeLocal(
-            slotId, Exir::Type::MakeUnsigned(8));
+        store.Operands[1] = addr;
         ctx.Emit(std::move(store));
 
-        storage = Exir::Value::MakeLocal(slotId, storage.Ty);
+        return ExprResult{ addr, false };
     }
 
     const std::uint32_t addrId = ctx.NewTempId();
@@ -2832,24 +2843,70 @@ ExprResult GetValue(Node& node, LoweringContext& ctx)
 
                 if (width <= 64)
                 {
-                    // rt_bits_load64(base, bitOffset, width) -> u64
+                    // rt_bits_load64(base, bitOffset, width) -> u64. Em x86 o
+                    // retorno u64 excede a palavra nativa e usa o ponteiro
+                    // oculto (sret) como primeiro argumento.
+                    const Type u64Type = Type::MakeUnsigned(64);
+                    const bool hiddenRet = AbiUsesPointer(u64Type, ctx.pointerBits);
+                    std::uint32_t sretSlotId = 0;
+                    Exir::Value sretAddr = Exir::Value::MakeNone();
+                    if (hiddenRet)
+                    {
+                        sretSlotId = ctx.NewRegionLocal(8);
+                        const Exir::Type sretPtrTy = Exir::Type::MakePointer(
+                            Exir::Type::MakeUnsigned(8), ctx.pointerBits);
+                        const std::uint32_t addrId = ctx.NewTempId();
+                        Exir::Instruction addrInst;
+                        addrInst.Op = Exir::OpCode::Addr;
+                        addrInst.ResultTy = sretPtrTy;
+                        addrInst.DstId = addrId;
+                        addrInst.Operands[0] = Exir::Value::MakeLocal(
+                            sretSlotId, ToExirType(Type::MakeUnsigned(8)));
+                        ctx.Emit(std::move(addrInst));
+                        sretAddr = Exir::Value::MakeTemp(addrId, sretPtrTy);
+                    }
+
                     const std::uint32_t loadId = ctx.NewTempId();
                     Exir::Instruction callInst;
                     callInst.Op = Exir::OpCode::Call;
-                    callInst.ResultTy = Exir::Type::MakeUnsigned(64);
+                    callInst.ResultTy = hiddenRet
+                        ? Exir::Type::MakePointer(
+                            Exir::Type::MakeUnsigned(8), ctx.pointerBits)
+                        : Exir::Type::MakeUnsigned(64);
                     callInst.DstId = loadId;
                     callInst.Extra = std::make_unique<Exir::InstructionExtra>();
                     callInst.Extra->Text = "rt_bits_load64";
                     {
                         std::vector<Exir::Value> args;
+                        if (hiddenRet)
+                        {
+                            args.push_back(sretAddr);
+                        }
                         args.push_back(baseVal.Val);
                         args.push_back(bitOffset.Val);
                         args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
                         callInst.Extra->Arguments = std::move(args);
                     }
                     ctx.Emit(std::move(callInst));
-                    ExprResult loaded{
-                        Exir::Value::MakeTemp(loadId, Exir::Type::MakeUnsigned(64)), false };
+
+                    ExprResult loaded;
+                    if (hiddenRet)
+                    {
+                        const std::uint32_t valId = ctx.NewTempId();
+                        Exir::Instruction loadInst;
+                        loadInst.Op = Exir::OpCode::Load;
+                        loadInst.ResultTy = Exir::Type::MakeUnsigned(64);
+                        loadInst.DstId = valId;
+                        loadInst.Operands[0] = sretAddr;
+                        ctx.Emit(std::move(loadInst));
+                        loaded = ExprResult{
+                            Exir::Value::MakeTemp(valId, Exir::Type::MakeUnsigned(64)), false };
+                    }
+                    else
+                    {
+                        loaded = ExprResult{
+                            Exir::Value::MakeTemp(loadId, Exir::Type::MakeUnsigned(64)), false };
+                    }
 
                     // Coerce trunca para a largura alvo; o backend estende o
                     // sinal para tipos assinados (EmitIsolate usa sar).

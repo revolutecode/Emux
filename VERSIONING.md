@@ -275,15 +275,16 @@ disparada por um push de tag `v*`:
 2. configura e compila com `CMAKE_BUILD_TYPE=Release`;
 3. corre `tests/smoke.sh` contra o binário Release;
 4. empacota `emux-X.Y.Z-windows-x86_64.zip` com `emux.exe`, as DLLs de runtime
-   do MinGW usadas pelo binário (libstdc++, libgcc, libwinpthread), `README.md`
-   e `VERSIONING.md`;
+   do MinGW usadas pelo binário (libstdc++, libgcc, libwinpthread), `std/`,
+   `libs/tcc/`, `README.md` e `VERSIONING.md`;
 5. gera `SHA256SUMS.txt` e anexa ambos à GitHub Release, marcando `-rc.N` como
    pré-release.
 
-O pacote usa o ambiente MSYS2 UCRT64. O compilador pré-compilado não embute o
-assembler nem o linker: continua a invocar `nasm` e `gcc` do sistema, tal como
-a compilação local. Para produzir executáveis x86 de 32 bits, o MinGW 32-bit
-tem de estar disponível no `PATH`.
+O pacote usa o ambiente MSYS2 UCRT64. O compilador pré-compilado gera e liga
+objetos COFF/ELF diretamente: não invoca `nasm`, `gcc` nem `ld`, e a produção
+de executáveis x86 (PE32/ELF32) não exige o MinGW 32-bit. O `libs/tcc/`
+acompanha os headers e as tabelas `.def` usadas pelo `libtcc` para C embutido e
+pelo linker próprio nos alvos PE.
 
 O workflow usa os pacotes nativos `mingw-w64-ucrt-x86_64-cmake` e
 `mingw-w64-ucrt-x86_64-ninja`, não as variantes MSYS de `cmake`/`ninja`: a

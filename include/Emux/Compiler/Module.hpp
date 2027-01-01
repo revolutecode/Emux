@@ -49,7 +49,6 @@ struct Module
 
     // Caminhos dos artefactos de build.
     std::filesystem::path EmoPath;
-    std::filesystem::path AsmPath;
     std::filesystem::path ObjPath;
     std::filesystem::path LogPath;
 

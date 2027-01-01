@@ -258,7 +258,7 @@ Todo Bloco Básico termina obrigatoriamente com um terminador (`br`, `cbr`,
 - **Sintaxe**: `switch <T> %val, label %default_bb, %caso0 -> label %bb_0, ...`
 - **O que faz**: Terminador multi-vias. `Operands[0]` é o seletor, `Operands[1]`
   o bloco por omissão, e `Extra->Arguments` contém pares (valor, bloco).
-  Suportado pelos backends x86_64 (NASM e AsmJit) e pela otimização de CFG;
+  Suportado pelo backend x86_64 (AsmJit) e pela otimização de CFG;
   os backends x86 não o implementam. **Reservado**: o frontend ainda não emite
   `switch`.
 

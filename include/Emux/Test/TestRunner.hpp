@@ -38,6 +38,7 @@ struct TestDirective
     std::vector<std::string> expectedMessages;    // Substrings de diagnostico (suite consolidada)
     ExpectedTrap expectedTrap = ExpectedTrap::TrapUD2;
     std::vector<Emux::Architecture> archs = { Emux::Architecture::X86_64 };
+    bool archSpecified = false;
     std::vector<unsigned> optLevels = { 0 };
     std::vector<Emux::TargetFormat> targets = { Emux::TargetFormat::Pe, Emux::TargetFormat::Elf };
     std::string requiredExport;
@@ -84,6 +85,7 @@ public:
         unsigned jobs = 0;                // 0 = auto (threads de hardware)
         LinkerKind linker = LinkerKind::Builtin;
         GeneratorKind generator = GeneratorKind::AsmJit;
+        std::optional<Architecture> arch;
         TargetFormat target = DefaultTargetFormat();
         bool useWsl = false;
         std::string wslDistro;

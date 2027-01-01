@@ -215,7 +215,7 @@ No escopo de seção (nível de módulo):
 // Variável exportada para o linker
 global contador : i32 = 0
 
-// Variável privada ao módulo atual (não exportada no objeto NASM)
+// Variável privada ao módulo atual (não exportada no objeto COFF/ELF)
 local estado_interno : u32 = 100
 
 // Variável global constante imutável (reside em .rdata)

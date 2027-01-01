@@ -41,20 +41,30 @@ std::string ReadCString(std::span<const std::uint8_t> table, std::uint32_t offse
 
 } // namespace
 
+// Tamanhos de estruturas ELF por classe.
+constexpr std::size_t kElf32EhdrSize = 52;
+constexpr std::size_t kElf32ShdrSize = 40;
+constexpr std::size_t kElf32SymSize = 16;
+constexpr std::size_t kElf32RelSize = 8;
+
+constexpr std::size_t kElf64EhdrSize = 64;
+constexpr std::size_t kElf64ShdrSize = 64;
+constexpr std::size_t kElf64SymSize = 24;
+constexpr std::size_t kElf64RelaSize = 24;
+
 bool ParseElfObject(
     std::span<const std::uint8_t> bytes,
     ElfObject& out,
     std::string& error
 )
 {
-    constexpr std::size_t kEhdrSize = 64;
-    constexpr std::size_t kShdrSize = 64;
-    constexpr std::size_t kSymSize = 24;
-    constexpr std::size_t kRelaSize = 24;
+    bool is32 = false;
+    std::uint16_t type = 0, machine = 0, shentsize = 0, shnum = 0, shstrndx = 0;
+    std::uint64_t shoff = 0;
 
-    if (bytes.size() < kEhdrSize)
+    if (bytes.size() < 16)
     {
-        error = "ELF object truncated (missing header).";
+        error = "ELF object truncated (missing identification).";
         return false;
     }
 
@@ -63,21 +73,54 @@ bool ParseElfObject(
         error = "not an ELF file.";
         return false;
     }
-    if (bytes[4] != 2 || bytes[5] != 1) // ELFCLASS64, ELFDATA2LSB
+    if (bytes[5] != 1) // ELFDATA2LSB
     {
-        error = "only little-endian ELF64 objects are supported.";
+        error = "only little-endian ELF objects are supported.";
         return false;
     }
 
-    out = ElfObject{};
-    out.Type = Read16(bytes.data() + 16);
-    out.Machine = Read16(bytes.data() + 18);
-    const std::uint64_t shoff = Read64(bytes.data() + 40);
-    const std::uint16_t shentsize = Read16(bytes.data() + 58);
-    const std::uint16_t shnum = Read16(bytes.data() + 60);
-    const std::uint16_t shstrndx = Read16(bytes.data() + 62);
+    const std::uint8_t eiClass = bytes[4]; // 1 = ELFCLASS32, 2 = ELFCLASS64
+    if (eiClass != 1 && eiClass != 2)
+    {
+        error = "unsupported ELF class (only ELF32 and ELF64 are supported).";
+        return false;
+    }
+    is32 = (eiClass == 1);
 
-    if (shentsize < kShdrSize || shoff + static_cast<std::uint64_t>(shnum) * shentsize > bytes.size())
+    type = Read16(bytes.data() + 16);
+    machine = Read16(bytes.data() + 18);
+
+    if (is32)
+    {
+        if (bytes.size() < 52)
+        {
+            error = "ELF32 object truncated (missing header).";
+            return false;
+        }
+        shoff = Read32(bytes.data() + 32);
+        shentsize = Read16(bytes.data() + 46);
+        shnum = Read16(bytes.data() + 48);
+        shstrndx = Read16(bytes.data() + 50);
+    }
+    else
+    {
+        if (bytes.size() < 64)
+        {
+            error = "ELF64 object truncated (missing header).";
+            return false;
+        }
+        shoff = Read64(bytes.data() + 40);
+        shentsize = Read16(bytes.data() + 58);
+        shnum = Read16(bytes.data() + 60);
+        shstrndx = Read16(bytes.data() + 62);
+    }
+
+    out = ElfObject{};
+    out.Type = type;
+    out.Machine = machine;
+
+    const std::size_t shdrSize = is32 ? 40ull : 64ull;
+    if (shentsize < shdrSize || shoff + static_cast<std::uint64_t>(shnum) * shentsize > bytes.size())
     {
         error = "ELF section headers out of bounds.";
         return false;
@@ -102,13 +145,26 @@ bool ParseElfObject(
         const std::uint8_t* sp = bytes.data() + shoff + static_cast<std::size_t>(i) * shentsize;
         rawShdrs[i].NameOff = Read32(sp + 0);
         rawShdrs[i].Type = Read32(sp + 4);
-        rawShdrs[i].Flags = Read64(sp + 8);
-        rawShdrs[i].Offset = Read64(sp + 24);
-        rawShdrs[i].Size = Read64(sp + 32);
-        rawShdrs[i].Link = Read32(sp + 40);
-        rawShdrs[i].Info = Read32(sp + 44);
-        rawShdrs[i].Align = Read64(sp + 48);
-        rawShdrs[i].EntSize = Read64(sp + 56);
+        if (is32)
+        {
+            rawShdrs[i].Flags = Read32(sp + 8);
+            rawShdrs[i].Offset = Read32(sp + 16);
+            rawShdrs[i].Size = Read32(sp + 20);
+            rawShdrs[i].Link = Read32(sp + 24);
+            rawShdrs[i].Info = Read32(sp + 28);
+            rawShdrs[i].Align = Read32(sp + 32);
+            rawShdrs[i].EntSize = Read32(sp + 36);
+        }
+        else
+        {
+            rawShdrs[i].Flags = Read64(sp + 8);
+            rawShdrs[i].Offset = Read64(sp + 24);
+            rawShdrs[i].Size = Read64(sp + 32);
+            rawShdrs[i].Link = Read32(sp + 40);
+            rawShdrs[i].Info = Read32(sp + 44);
+            rawShdrs[i].Align = Read64(sp + 48);
+            rawShdrs[i].EntSize = Read64(sp + 56);
+        }
     }
 
     std::span<const std::uint8_t> shstrtab;
@@ -157,7 +213,8 @@ bool ParseElfObject(
             strtab = bytes.subspan(rawShdrs[symSh.Link].Offset, rawShdrs[symSh.Link].Size);
         }
 
-        const std::size_t entSize = symSh.EntSize >= kSymSize ? symSh.EntSize : kSymSize;
+        const std::size_t symSize = is32 ? kElf32SymSize : kElf64SymSize;
+        const std::size_t entSize = symSh.EntSize >= symSize ? symSh.EntSize : symSize;
         const std::size_t count = symSh.Size / entSize;
         out.Symbols.resize(count);
 
@@ -166,22 +223,37 @@ bool ParseElfObject(
             const std::uint8_t* sp = bytes.data() + symSh.Offset + i * entSize;
             ElfObjSymbol& sym = out.Symbols[i];
             sym.Name = ReadCString(strtab, Read32(sp + 0));
-            const std::uint8_t info = sp[4];
+            std::uint8_t info = 0;
+            if (is32)
+            {
+                sym.Value = Read32(sp + 4);
+                sym.Size = Read32(sp + 8);
+                info = sp[12];
+                sym.SectionIndex = Read16(sp + 14);
+            }
+            else
+            {
+                info = sp[4];
+                sym.SectionIndex = Read16(sp + 6);
+                sym.Value = Read64(sp + 8);
+                sym.Size = Read64(sp + 16);
+            }
             sym.Bind = static_cast<std::uint8_t>(info >> 4);
             sym.Type = static_cast<std::uint8_t>(info & 0x0Fu);
-            sym.SectionIndex = Read16(sp + 6);
-            sym.Value = Read64(sp + 8);
-            sym.Size = Read64(sp + 16);
         }
     }
 
     for (std::uint16_t i = 0; i < shnum; ++i)
     {
         const RawShdr& r = rawShdrs[i];
-        if (r.Type != 4) continue; // SHT_RELA
+        const bool isRela = (r.Type == 4);
+        if (!isRela && r.Type != 9) continue; // SHT_RELA (4) ou SHT_REL (9)
         if (r.Info >= shnum) continue;
 
-        const std::size_t entSize = r.EntSize >= kRelaSize ? r.EntSize : kRelaSize;
+        std::size_t entSize = 0;
+        if (is32) entSize = isRela ? 12u : kElf32RelSize;
+        else entSize = isRela ? kElf64RelaSize : 16u;
+        if (entSize == 0) continue;
         const std::size_t count = r.Size / entSize;
         ElfObjSection& target = out.Sections[r.Info];
         target.Relocations.reserve(target.Relocations.size() + count);
@@ -190,11 +262,22 @@ bool ParseElfObject(
         {
             const std::uint8_t* rp = bytes.data() + r.Offset + k * entSize;
             ElfObjRelocation rel;
-            rel.Offset = Read64(rp + 0);
-            const std::uint64_t info = Read64(rp + 8);
-            rel.SymbolIndex = static_cast<std::uint32_t>(info >> 32);
-            rel.Type = static_cast<std::uint32_t>(info & 0xFFFFFFFFull);
-            rel.Addend = static_cast<std::int64_t>(Read64(rp + 16));
+            if (is32)
+            {
+                rel.Offset = Read32(rp + 0);
+                const std::uint32_t info = Read32(rp + 4);
+                rel.SymbolIndex = static_cast<std::uint32_t>(info >> 8);
+                rel.Type = static_cast<std::uint32_t>(info & 0xFFu);
+                rel.Addend = isRela ? static_cast<std::int64_t>(Read32(rp + 8)) : 0;
+            }
+            else
+            {
+                rel.Offset = Read64(rp + 0);
+                const std::uint64_t info = Read64(rp + 8);
+                rel.SymbolIndex = static_cast<std::uint32_t>(info >> 32);
+                rel.Type = static_cast<std::uint32_t>(info & 0xFFFFFFFFull);
+                rel.Addend = isRela ? static_cast<std::int64_t>(Read64(rp + 16)) : 0;
+            }
             target.Relocations.push_back(rel);
         }
     }

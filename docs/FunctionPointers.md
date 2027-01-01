@@ -148,7 +148,7 @@ da chamada. O tipo antes da lista é o tipo de retorno.
 
 ## Codegen
 
-Quatro geradores (x64/x86 NASM, AsmJit x64/x86):
+Dois geradores (`AsmJitX64Generator` e `AsmJitX86Generator`):
 - `Addr` de símbolo: `lea reg, [símbolo]`
 - `CallPtr`: carrega ponteiro para registo livre, `call reg`
 

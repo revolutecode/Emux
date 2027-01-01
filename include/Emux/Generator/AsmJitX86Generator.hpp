@@ -6,8 +6,7 @@ namespace Emux
 {
 
 // Backend x86 (32 bits) baseado em AsmJit: emite codigo de maquina diretamente
-// e escreve um objeto relocavel COFF (linker gcc). Substitui o texto NASM
-// apenas no caminho `--generator asmjit`; o NASM continua a ser o default.
+// e escreve um objeto relocavel COFF (alvo PE x86).
 class AsmJitX86Generator final : public IGenerator
 {
 public:

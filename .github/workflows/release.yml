@@ -26,8 +26,6 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-i686-gcc
-            nasm
             python
             diffutils
             zip
@@ -69,8 +67,6 @@ jobs:
           "$pkg/emux.exe" --version
           "$pkg/emux.exe" tests/cases/fold.ex -o "dist/pkg-test.exe"
           "dist/pkg-test.exe"
-          "$pkg/emux.exe" tests/cases/fold.ex -o "dist/pkg-tcc.exe" --linker tcc
-          "dist/pkg-tcc.exe"
           printf '#include "windows.ex"\n\n[Main]\n\nglobal Start() i32 {\n    windows::Sleep(0)\n    return 0\n}\n' > "dist/pkg-std.ex"
           "$pkg/emux.exe" "dist/pkg-std.ex" -o "dist/pkg-std.exe"
           "dist/pkg-std.exe"

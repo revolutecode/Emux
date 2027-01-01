@@ -40,4 +40,6 @@ namespace Emux::Config
     };
 
     std::optional<Project> Load(const std::filesystem::path& path);
+    // Variante com mensagem de erro detalhada (validacao de campos/triplo).
+    std::optional<Project> Load(const std::filesystem::path& path, std::string& outError);
 }

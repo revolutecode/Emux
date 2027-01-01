@@ -16,10 +16,8 @@ out="$root/tests/out"
 
 if [ -n "${MINGW_PREFIX:-}" ]; then
     ucrt="$MINGW_PREFIX/bin"
-    mingw32="${MINGW_PREFIX%/ucrt64}/mingw32/bin"
 else
     ucrt="/c/Users/Ngola/scoop/apps/msys2/current/ucrt64/bin"
-    mingw32="/c/Users/Ngola/scoop/apps/msys2/current/mingw32/bin"
 fi
 
 if [ -d "$ucrt" ]; then
@@ -196,18 +194,16 @@ else
     fail=1
 fi
 
-# Generator AsmJit: objeto COFF (linker gcc) e objeto ELF (linker tcc).
-for linker in gcc tcc; do
-    asmjit_log="$out/asmjit_$linker.log"
-    if "$emux" --test "$root/tests/suite.json" --test-filter "exec_float" \
-        --generator asmjit --linker "$linker" > "$asmjit_log" 2>&1; then
-        echo "ok   generator asmjit (--linker $linker)"
-    else
-        echo "FAIL generator asmjit (--linker $linker)"
-        cat "$asmjit_log"
-        fail=1
-    fi
-done
+# Generator AsmJit + linker builtin no alvo PE x86_64.
+asmjit_log="$out/asmjit_pe.log"
+if "$emux" --test "$root/tests/suite.json" --test-filter "exec_float" \
+    --generator asmjit --linker builtin --target x86_64-windows-pe > "$asmjit_log" 2>&1; then
+    echo "ok   generator asmjit (--target x86_64-windows-pe)"
+else
+    echo "FAIL generator asmjit (--target x86_64-windows-pe)"
+    cat "$asmjit_log"
+    fail=1
+fi
 
 echo ""
 if [ "$fail" -eq 0 ]; then

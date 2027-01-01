@@ -374,8 +374,16 @@ type = "executable"
 sources = ["main.emx", "biblioteca.c"]
 
 [build]
-arch = "64"
+target = "x86_64-windows-pe"
 ```
+
+`build.target` usa os triplos canónicos `x86_64-windows-pe`,
+`x86-windows-pe`, `x86_64-linux-elf` e `x86-linux-elf` (atalhos `pe`/`elf`
+para x86_64 e aliases de arquitetura como `x64`/`i386`). O campo legado
+`build.arch` (`"64"`/`"32"`) continua aceite e combinado com `build.target`
+desde que selecione a mesma arquitetura. `build.linker` só aceita `"builtin"` e
+`build.generator` só aceita `"asmjit"`; valores antigos (`gcc`, `tcc`, `nasm`)
+falham com diagnóstico explícito.
 
 ### 9.5. Exir V3.1: ponteiros de função e variádicas C
 

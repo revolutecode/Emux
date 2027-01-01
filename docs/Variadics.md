@@ -300,16 +300,16 @@ O `project.json` lista os dois ficheiros em `sources`:
   - `f32` (float) → `f64` (double);
   - inteiros com menos de 32 bits → `i32` (com sinal) ou `u32` (sem sinal).
   O bit `InstructionExtra::IsVariadic` é propagado para a instrução `call`.
-- Nos geradores **x64** (`X64Generator`/NASM e `AsmJitX64Generator`), uma
+- No gerador **x64** (`AsmJitX64Generator`), uma
   chamada com `Extra->IsVariadic` aplica a ABI variádica:
   - **Win64**: um argumento `float`/`double` passado em registo GP é também
     copiado para o registo XMM correspondente (`movq xmm<i>, <reg>`) para que
     o callee (`va_arg`) o encontre em XMM;
-  - **System V AMD64**: o codegen apenas define `AL`/`eax` com a contagem de
-    argumentos `float`/`double` (`sysvXmmUsed`); não carrega esses valores
-    para XMM (todos os argumentos vão para registos GP). Assim, chamadas C
-    variádicas com `float`/`double` em SysV não estão ABI-corretas nem são
-    garantidas (ver §5).
+  - **System V AMD64**: `float`/`double` seguem para `xmm0..xmm7` e os
+    restantes argumentos para `rdi..r9`, com contadores GP e XMM
+    independentes; `AL`/`eax` recebe o número de registos XMM usados. O helper
+    SysV `__va_arg` (libtcc1 ausente no link freestanding) é injectado nos
+    objectos C compilados para ELF.
 - Um argumento `float` numa chamada C variádica é aceite; o diagnóstico
   genérico de ABI nativa que recusa `float` para funções importadas não se
   aplica quando `IsVariadic` está ativo.
@@ -362,10 +362,8 @@ promovido a `f64` e o `i16` a `i32` antes de chegar ao `va_arg`).
 - **Interop C variádica**:
   - apenas funções C importadas via `cimport`; funções Emux não declaram
     `...`;
-  - apenas backends x64; o único teste (`project_c_variadic`) é PE/Win64;
-  - em **System V AMD64**, o codegen só define `AL` com a contagem de
-    argumentos `float`/`double` (`sysvXmmUsed`) e não os carrega para XMM
-    (todos os argumentos vão para GP); chamadas C variádicas com
-    `float`/`double` em SysV não estão ABI-corretas/garantidas nem testadas;
+  - apenas backends x64; o backend x86 não implementa o marcador
+    `IsVariadic`;
+  - `project_c_variadic` cobre os alvos PE/Win64 e ELF64/SysV;
   - as promoções padrão aplicadas limitam-se a `f32 → f64` e inteiros com
     menos de 32 bits → `i32`/`u32`.

@@ -54,8 +54,7 @@ configure_file(
     @ONLY
 )
 
-# O runtime numerico vive como texto C dentro do emux e e compilado com o gcc
-# do utilizador na altura do link.
+# Diretorio de cabecalhos gerados pelo codegen.
 file(MAKE_DIRECTORY "${EMUX_GENERATED_INCLUDE_DIR}/Emux/Generator")
 
 add_executable(emux ${EMUX_SOURCES})
@@ -91,8 +90,9 @@ add_custom_target(emux-runtime ALL
 )
 add_dependencies(emux-runtime emux)
 
-# O linker TinyCC procura os headers, import libs (.def) e o stub alloca.S em
-# <dir do emux.exe>/libs/tcc, o mesmo modelo de distribuicao da std/.
+# Os assets do TinyCC (headers para compilar C embutido e tabelas .def de
+# import usadas pelo BuiltinLinker) acompanham o emux.exe em libs/tcc, o mesmo
+# modelo de distribuicao da std/.
 if(WIN32)
     add_custom_target(emux-tcc ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -135,5 +135,5 @@ target_link_libraries(
 )
 
 if(WIN32)
-    target_link_libraries(emux PRIVATE emux::tinycc)
+    target_link_libraries(emux PRIVATE emux::tinycc emux::tinycc_elf)
 endif()

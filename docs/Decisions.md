@@ -2642,3 +2642,64 @@ de versao/object_format).
   `docs/SyntaxAndFlow.md`, `docs/TypesAndMemory.md`, `docs/Modules.md`,
   `docs/FunctionPointers.md`, `docs/Concurrency.md`, `docs/ExirV3.md`,
   `CHANGELOG.md` e `VERSIONING.md`. Sem bump de versao/object_format (22).
+
+=== 2027-01-01: Fase B — remocao de NASM/GCC/TccLinker, --target unificado e PE32/ELF32 ===
+
+- Removidos os backends NASM (`NasmGeneratorBase`, `NasmPeephole`,
+  `NasmToolchain`, `NasmUtils`, `X64Generator`, `X86Generator`) e os linkers
+  externos (`GccLinker`, `TccLinker`); `AsmJitX64Generator`,
+  `AsmJitX86Generator`, `CoffWriter`, `ElfWriter`, `TccCompiler` e
+  `BuiltinLinker` sao o unico pipeline. O `TccCompiler` mantem-se apenas para
+  pre-processar `cimport` e compilar fontes `.c` em objecto. O `NasmPeephole`
+  deixa de existir; `-O2` usa apenas o `ExirOptimizer`, sem passe textual
+  sobre assembly. Flags antigas (`--generator nasm`, `--linker gcc`,
+  `--linker tcc`, `--arch`/`-a`) e valores de config equivalentes sao
+  rejeitados com diagnostico explicito de remocao.
+- `--target <triple>` unificado (estilo Clang): triplos canonicos
+  `x86_64-windows-pe`, `x86-windows-pe`, `x86_64-linux-elf`, `x86-linux-elf`,
+  com atalhos `pe`/`elf` (x86_64) e aliases de arquitectura (`x64`, `amd64`,
+  `i386`, `32`, `64`). `Config`: `build.target`; `build.arch` legado aceite
+  mas validado contra o triplo, com conflitos diagnosticados; `build.linker`
+  apenas `"builtin"` e `build.generator` apenas `"asmjit"`. A chave de cache
+  inclui o formato do alvo (`target:pe|elf`) alem de linker/generator.
+- PE32/x86: `AsmJitX86Generator` emite COFF i386 com entrada `_emux_entry` e
+  decoracao cdecl/stdcall/fastcall; `CoffReader`/`BuiltinLinker` ligam PE32
+  com imagem base e imports, sem MinGW 32-bit. O mangling de simbolos foi
+  centralizado em `SymbolMangling.hpp`: x86 PE decora conforme a convencao de
+  chamada e x86 ELF/x86_64 usam o nome cru.
+- ELF32/x86: `WriteElfI386Object` em `AsmJitX86Generator` emite `ET_REL` com
+  `SHT_REL` (`R_386_32`/`R_386_PC32`), simbolos locais antes dos globais
+  (`sh_info = localSymCount`) e secoes `.rel.*` ligadas a `symtab`/secao alvo;
+  o stub `emux_entry` inline em `CompilerDriver::CollectLinkObjects` usa o
+  addend -4 na instrucao `call`. `BuiltinLinker::LinkElf32` resolve e escreve
+  ELF32 `ET_EXEC` com stub de entrada `emux_entry`. `ElfWriter` continua
+  ELF64 hard-coded; o objecto ELF32 tem escritor dedicado.
+- Interop C em ELF64: segunda biblioteca `tinycc_elf` (sem `TCC_TARGET_PE`,
+  ABI SysV ELF64; simbolos publicos prefixados com `emux_tcc_elf_*` via
+  `objcopy --redefine-syms`) convive com a `tinycc` PE/Win64; `TccCompiler`
+  escolhe a variante conforme `TargetFormat` e os imports de runtime sao
+  prefixados para cada formato. O helper SysV `__va_arg` (libtcc1 ausente no
+  link freestanding) e injectado nos objectos C ELF como `weak`.
+- Codegen ABI x64: `AsmJitX64Generator` classifica `f32`/`f64` em XMM
+  (`xmm0..xmm7`) e inteiros/ponteiros em GP para argumentos, retornos e
+  parametros SysV, com contadores GP/XMM independentes e `AL` = numero de XMM
+  em variadicas; Win64 fica inalterado. `EmitWideCopy`/load/store de regiao
+  usam `rdi/rsi/rdx` em SysV e `rcx/rdx/r8` em Win64 (corrigindo
+  `__emux_wcopy` em ELF64). `IsPrivateDataLabel` em x86 PE reconhece
+  `__emux_str`/`__emux_c` e evita strings duplicadas.
+- B.4/CLI/config/testes: enums e opcoes antigas removidas de `GeneratorKind`,
+  `LinkerKind`, `Arguments`, `Config`, `TestRunner`, `CMakeLists.txt`, CI,
+  `tests/smoke.sh` e `README.md`; `DiagnosticCode` E0404 passa a
+  "Geracao de objeto falhou"; `StripOutputExtension` remove `.out` nos
+  artefactos de teste; CI/release deixam de instalar `nasm` e MinGW 32-bit;
+  `tests/smoke.sh` sem `--linker tcc`/`gcc` e sem a pasta `mingw32`.
+- Documentacao: `README.md`, `docs/Modules.md`, `docs/Variadics.md`,
+  `docs/Concurrency.md`, `docs/ExirV3.md`, `docs/FunctionPointers.md`,
+  `docs/SyntaxAndFlow.md`, `VERSIONING.md` e `CHANGELOG.md` atualizados para
+  triplos/`--target`, remocao de NASM/GCC/TccLinker, PE32/ELF32 e interop C
+  SysV.
+- Validacao: default e `x86_64-windows-pe` 139/139; `x86_64-linux-elf` via WSL
+  96/96; `x86-windows-pe` 112/139 e `x86-linux-elf` 85/96 com as falhas
+  conhecidas de tipos x86_64-only e C embutido; `project_c_sources` e
+  `project_c_variadic` (exit 42) passam em PE e ELF64. `object_format`
+  permanece 22 (sem mudanca de gramatica Exir, layout `.emo` ou ABI interna).

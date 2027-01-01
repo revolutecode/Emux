@@ -10,7 +10,6 @@ struct Arguments
     std::string file;
     std::string output;
     std::string config;
-    std::string arch;
     std::string subsystem;
     std::string semicolons;
     std::string opt;
@@ -24,6 +23,7 @@ struct Arguments
     bool dumpExir = false;
     bool help = false;
     bool version = false;
+    std::string error;
 
     // Project initialization (`emux init [dir]`)
     bool init = false;

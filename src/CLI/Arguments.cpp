@@ -4,6 +4,7 @@
 #include <iostream>
 #include <algorithm>
 #include <filesystem>
+#include <string_view>
 
 namespace Emux
 {
@@ -15,17 +16,31 @@ Arguments ParseArguments(
 {
     Arguments args;
 
+    // `-a/--arch` foi substituido por `--target <triple>`. Interceptar antes
+    // do cxxopts garante uma mensagem clara em vez de "unknown option".
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string_view arg(argv[i] ? argv[i] : "");
+        if (arg == "--") break;
+        if (arg == "-a" || arg.starts_with("--arch") ||
+            (arg.starts_with("-a") && !arg.starts_with("--")))
+        {
+            args.error = "Option '--arch' (-a) was removed; use --target <triple> "
+                "(e.g. x86_64-windows-pe or x86_64-linux-elf).";
+            return args;
+        }
+    }
+
     cxxopts::Options options("Emux", "Emux compiler");
 
     options.add_options()
         ("h,help", "Show help")
         ("v,version", "Show version")
-        ("a,arch", "Target architecture: x86 or x86_64", cxxopts::value<std::string>())
         ("s,subsystem", "PE subsystem: console or windows", cxxopts::value<std::string>())
         ("semicolons", "Semicolon requirement: optional or required", cxxopts::value<std::string>())
-        ("linker", "Link stage: gcc (default), tcc (ELF objects + libtcc), or builtin (native PE64 + embedded runtime)", cxxopts::value<std::string>())
-        ("generator", "Code generator: nasm (default, assembly text) or asmjit (direct COFF/ELF x64)", cxxopts::value<std::string>())
-        ("target", "Output executable format: pe or elf", cxxopts::value<std::string>())
+        ("linker", "Linker stage: builtin (default; native PE/ELF executable writer)", cxxopts::value<std::string>())
+        ("generator", "Code generator: asmjit (default; direct machine code)", cxxopts::value<std::string>())
+        ("target", "Target triple: x86_64-windows-pe, x86-windows-pe, x86_64-linux-elf or x86-linux-elf (aliases: pe, elf)", cxxopts::value<std::string>())
         ("O,opt", "Optimization level: 0 (none), 1 (Exir passes), 2 (Exir passes + register peephole)", cxxopts::value<std::string>())
         ("o,output", "Output file", cxxopts::value<std::string>())
         ("j,jobs", "Parallel jobs (default: hardware threads)", cxxopts::value<unsigned>())
@@ -42,7 +57,16 @@ Arguments ParseArguments(
    
     options.parse_positional({"input", "init-dir"});
 
-    auto result = options.parse(argc, argv);
+    cxxopts::ParseResult result;
+    try
+    {
+        result = options.parse(argc, argv);
+    }
+    catch (const cxxopts::exceptions::exception& ex)
+    {
+        args.error = std::string("Invalid command line: ") + ex.what();
+        return args;
+    }
 
     if (result.count("help"))
     {
@@ -95,11 +119,6 @@ Arguments ParseArguments(
     if (result.count("wsl-distro"))
     {
         args.wslDistro = result["wsl-distro"].as<std::string>();
-    }
-
-    if (result.count("arch"))
-    {
-        args.arch = result["arch"].as<std::string>();
     }
 
     if (result.count("subsystem"))

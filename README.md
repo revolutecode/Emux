@@ -13,7 +13,7 @@ Emux é uma linguagem de programação de sistemas e médio nível (situada estr
 - **Tipagem Flexível e Precisa**: Suporte a inteiros de largura arbitrária (de `u1` até `UINT32_MAX` bits, ex: `uN`/`iN` em bits ou `UN`/`IN` em bytes), ponto fixo (`q<bits>.<scale>` em bits ou `Q<bytes>.<scale>` em bytes), floats, e distinção de tipos por identidade nominal ou estrutural (`[[restrict]]` / `[[unrestrict]]`).
 - **Structs com Layout Controlado**: Agregados nomeados (`struct`) com campos tipados, acesso `s.campo` (incl. aninhado), literais agregados `{ 10, 20 }`, alinhamento natural ou `[[packed]]` sem padding, `[[align(N)]]` por struct/campo, identidade nominal ou estrutural (`[[unrestrict]]`), visibilidade `global`/`local` (privada ao módulo) e passagem/retorno por valor (cópia) de structs e arrays de qualquer tamanho. Uma struct converte-se para um buffer de tamanho igual ou superior (`local buf : B8 = s`), expondo o layout em bytes por cópia. O layout é calculado em comptime e a struct reusa o caminho de blocos, sem custo de runtime.
 - **Concorrência Nativa**: Operações atómicas (`atomic<T>` com `.exchange()` RMW real via `xchg`/`cmpxchg8b` e `.cas()`), threads de sistema com `thread f(args)` e `future<T>` (`.join()`/`.try_join(timeout)`), incluindo resultados/argumentos agregados e escalares largos por ponteiro oculto com limpeza do estado no join, mutexes com `lock`/`unlock` e `yield` não-bloqueante, com runtime injectado por módulo. Ver [`docs/Concurrency.md`](docs/Concurrency.md).
-- **Arquitetura de Compilação Moderna**: Pipeline baseado em Representação Intermediária (Exir), otimizador de passes e backends dedicados para `x86` e `x86_64` (via AsmJit nativo ou emissão NASM, com SSE2 nativo para `f32`/`f64`).
+- **Arquitetura de Compilação Moderna**: Pipeline baseado em Representação Intermediária (Exir), otimizador de passes e backends dedicados para `x86` e `x86_64` (AsmJit nativo, com SSE2 nativo para `f32`/`f64`).
 - **Cache Incremental Acelerado**: Recompilação apenas dos módulos alterados via arquivos `.emo` com invalidação automática de cache baseada em assinaturas de tipos e flags.
 - **Biblioteca Padrão Unificada (`std::`)**: Módulos unificados sob um único namespace com operações de E/S, memória, texto, caminhos e arquivos.
 - **Módulos Reais por Secção**: cada `[Nome]` é um módulo com identidade exata (case-sensitive). Reabrir `[Nome]` em vários ficheiros acumula declarações e produz um objeto por módulo; `import Nome` e `friend Nome` declaram dependências e o grafo é validado (módulos inexistentes e símbolos públicos duplicados; ciclos de import são permitidos). Ver `docs/Modules.md`.
@@ -38,13 +38,19 @@ e `sanitize` (ASan/UBSan, Linux). Os build presets fixam `jobs: 4`.
 ### Linha de Comando Rápida
 
 ```bash
-# Compilar para x86_64 (padrão)
+# Compilar para o alvo padrão do anfitrião (x86_64-windows-pe no Windows)
 ./emux arquivo.emx -o output
 
-# Compilar para x86 (32 bits)
-./emux arquivo.emx -a x86 -o output
+# Escolher o alvo com um triplo canónico (estilo Clang)
+./emux arquivo.emx -o output --target x86_64-windows-pe
+./emux arquivo.emx -o output --target x86-windows-pe
+./emux arquivo.emx -o output --target x86_64-linux-elf
+./emux arquivo.emx -o output --target x86-linux-elf
 
-# Otimizar: -O1 (passes sobre a Exir) ou -O2 (idem + peephole de registos); padrão -O0
+# Atalhos: pe/elf usam x86_64; também aceites aliases de arquitetura (x64, i386, ...)
+./emux arquivo.emx -o output --target elf
+
+# Otimizar: -O1/-O2 (passes sobre a Exir); padrão -O0
 ./emux arquivo.emx -o output -O 2
 
 # Inspecionar a AST e a Exir (antes e depois da otimização)
@@ -56,35 +62,22 @@ e `sanitize` (ASan/UBSan, Linux). Os build presets fixam `jobs: 4`.
 # Exigir ';' no fim de cada instrução (padrão: opcional)
 ./emux arquivo.emx -o output --semicolons required
 
-# Usar o linker TinyCC integrado (objetos ELF; padrão: gcc com objetos COFF)
-./emux arquivo.emx -o output --linker tcc
-
-# Usar o linker próprio PE32+ com runtime embutido (sem gcc/nasm/tcc)
-./emux arquivo.emx -o output --linker builtin
-
-# Cross-compile para um executável ELF64 x86_64 (linker próprio)
-./emux arquivo.emx -o output --linker builtin --target elf
-
-# Usar o generator AsmJit (COFF x64 com gcc, ELF64 com tcc/ELF; padrão: NASM)
-./emux arquivo.emx -o output --generator asmjit
+# Linker e generator são únicos (builtin e asmjit, padrão); as flags continuam aceites
+./emux arquivo.emx -o output --linker builtin --generator asmjit
 ```
 
-O linker TinyCC lê os seus headers, import libs e `alloca.S` de `libs/tcc`,
-copiado para junto do `emux.exe` no build e no pacote de release. Cobre PE
-x86_64; o default continua `gcc`.
+O linker próprio (`builtin`) liga objetos COFF/ELF e escreve o executável do
+alvo (`PE32`/`PE32+` ou `ELF32`/`ELF64`). Nos alvos PE o runtime numérico fica
+embutido no executável, sem invocar `nasm`, `gcc`, `ld` ou `libtcc` para ligar
+(o `libtcc` continua a ser usado apenas para compilar C embutido e
+pré-processar `cimport`).
 
-O linker `builtin` liga objetos COFF e escreve PE32+ diretamente, com o runtime
-numérico embutido no executável. Com `--target elf` lê objetos ELF64 e escreve
-um executável ELF64 (`ET_EXEC`) x86_64. Nenhum destes caminhos invoca `nasm`,
-`gcc`, `ld` ou `libtcc`.
-
-O generator AsmJit emite código de máquina sem texto NASM. O lowering tem
-paridade com o NASM na suite de testes: inteiros escalares e largos (>64 bits),
-ponteiros, floats, ponto fixo, decimal, bigint, branches, chamadas, globais,
-strings, `memcpy`/`memset`/`memcmp`, `trap`, atómicas e threads/futures. O
-formato do objeto acompanha o linker: COFF x64 no caminho `gcc`, ELF64 no
-caminho `tcc` ou `--target elf`.
-`--arch x86 --generator asmjit` emite COFF i386 para o linker `gcc`.
+O generator AsmJit emite código de máquina diretamente, sem texto assembly. O
+lowering cobre inteiros escalares e largos (>64 bits), ponteiros, floats,
+ponto fixo, decimal, bigint, branches, chamadas, globais, strings,
+`memcpy`/`memset`/`memcmp`, `trap`, atómicas e threads/futures. O formato do
+objeto acompanha o alvo: COFF nos alvos PE e ELF nos alvos ELF. O backend x86
+(32 bits) emite COFF para `x86-windows-pe` e ELF32 para `x86-linux-elf`.
 
 ### Projetos Multi-Arquivo (`project.toml`)
 
@@ -103,7 +96,7 @@ include = ["."]
 sources = ["main.emx"]
 
 [build]
-arch = "64"
+target = "x86_64-windows-pe"
 output = "build/"
 jobs = 4
 subsystem = "console"
@@ -164,7 +157,7 @@ global Start() i32 {
 - STD trata `INT64_MIN` em `abs`/`itoa`/`print_int`, preserva o separador de `path::join` e copia/preenche/compara memória por palavras de 8 bytes.
 - Divisão inteira por zero e o overflow `MIN / -1` terminam num trap explícito (`ud2`) nos dois backends, em vez de um SIGFPE silencioso; divisor zero conhecido em comptime é erro de compilação. Um `local`/frame que exceda 256 KiB é diagnosticado em comptime, com o mesmo limite em x86 e x64.
 - O preset `release` compila com `-Werror` e o CI corre o front-end com ASan/UBSan num job Linux.
-- Otimização em duas camadas: `-O1+` corre o `ExirOptimizer` sobre a IR tipada, depois do `Lowering` e antes do `Generator` (folding e propagação de constantes, *strength reduction*, forwarding de slots locais, simplificação de CFG, DCE de instruções e locais, inlining com `[[inline(on)]]`/`[[inline(off)]]`, e poda de funções/imports externos não usados); `-O2` acrescenta o `NasmPeephole` sobre o assembly (forwarding store→load, eliminação de `mov reg,reg` e `lea` redundantes). `-O0` mantém o código byte a byte. O codegen só aloca slots de stack para os locais realmente referenciados na Exir.
+- Otimização: `-O1+` corre o `ExirOptimizer` sobre a IR tipada, depois do `Lowering` e antes do `Generator` (folding e propagação de constantes, *strength reduction*, forwarding de slots locais, simplificação de CFG, DCE de instruções e locais, inlining com `[[inline(on)]]`/`[[inline(off)]]`, e poda de funções/imports externos não usados); `-O2` segue o mesmo pipeline, sem passe textual sobre assembly porque o AsmJit emite código de máquina diretamente. `-O0` mantém o código byte a byte. O codegen só aloca slots de stack para os locais realmente referenciados na Exir.
 - `struct` com campos nomeados e acesso `s.campo` (incl. aninhado): layout `[[packed]]`/natural (compatível com C: alinhamento igual ao maior campo, sem piso de palavra nativa)/`[[align(N)]]` calculado em comptime, cópia por bloco e identidade nominal ou estrutural (`[[unrestrict]]`). Structs com nomes distintos são tipos distintos; a atribuição direta entre elas é erro. Literais agregados anónimos `{ 10, 20 }` inicializam e atribuem structs pela ordem dos campos (incl. campos struct aninhados); uma struct global nasce zero e recebe os campos em runtime. Visibilidade `global`/`local`: `local struct` é privada ao módulo (o nome não resolve fora dele); `global struct` ou `struct` sem qualificador é exportada e resolve-se cross-module pelo nome qualificado (`Types::Shared`). Structs e arrays tipados (`T[N]`) passam e retornam por valor (cópia própria no callee) em qualquer tamanho: na ABI C/Win64, structs de tamanho potência de dois até à palavra nativa (1, 2, 4 ou 8 bytes em x86_64; 1, 2 ou 4 em x86) viajam em registos e as restantes/arrays usam um ponteiro oculto (*byval*/*sret* com retorno em `rax`). Na chamada, o argumento segue a mesma compatibilidade da cópia (nominal, ou estrutural com `[[unrestrict]]`); `[[restrict]]` no parâmetro exige o tipo nominal exato, rejeitando structs apenas com o mesmo layout e literais anónimos. Uma struct converte-se para um buffer de tamanho igual ou superior por cópia (`local buf : B8 = s`, `buf = o.inner`, `local buf : B8 = Make()`), expondo o layout em bytes (incl. padding); um alvo menor é erro de compilação e os bytes restantes ficam a zero. Lowering para `addr + offset` sobre o caminho de blocos existente, nos dois backends.
 - Cada palavra-chave tem um valor próprio em `TokenType`; o parser compara tipos em vez de textos e `func`/`var` foram removidos (`global`/`local` são a única sintaxe). Atribuições têm sempre um alvo lvalue único (`VariableCall`, `Index`, `MemberAccess` ou deref), declarações `global`/`local` partilham `DeclarationNode` com `StorageClass`, e corpos de controlo são `BlockNode`, eliminando as flags e vetores duplicados da AST antiga.
 - Propriedades de seção: o cabeçalho `[nome]` aceita atributos inline com sintaxe de vírgula (`[[const] Main]`, `[[const],[volatile] Main]`), equivalentes a `[[attr]]` numa linha anterior. Os atributos do escopo propagam-se uniformemente às variáveis, funções e enums desse escopo (ex.: `[[const] Main]` torna todas as globais imutáveis). Atributos que definem um tipo (`[[packed]]`/`[[align]]`/`[[restrict]]`/`[[unrestrict]]`) não se propagam do escopo para `struct`/`using`, para não alterar silenciosamente todos os tipos.

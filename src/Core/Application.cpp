@@ -2,9 +2,12 @@
 #include <Emux/CLI/Arguments.hpp>
 #include <Emux/Compiler/CompilerDriver.hpp>
 #include <Emux/Core/Logger.hpp>
+#include <Emux/Core/TargetTriple.hpp>
 #include <Emux/Core/Version.hpp>
 #include <Emux/Test/TestRunner.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -17,6 +20,65 @@ namespace Emux
 
 namespace
 {
+
+std::string LowerCopy(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+}
+
+bool ParseLinkerValue(const std::string& value, LinkerKind& out)
+{
+    if (const auto parsed = LinkerKindFromString(value))
+    {
+        out = *parsed;
+        return true;
+    }
+    const std::string lower = LowerCopy(value);
+    if (lower == "gcc" || lower == "tcc" || lower == "nasm")
+    {
+        Logger::Fatal("The '" + lower + "' linker was removed; use --linker builtin.");
+    }
+    else
+    {
+        Logger::Fatal("Unknown linker '" + value + "' (use builtin).");
+    }
+    return false;
+}
+
+bool ParseGeneratorValue(const std::string& value, GeneratorKind& out)
+{
+    if (const auto parsed = GeneratorKindFromString(value))
+    {
+        out = *parsed;
+        return true;
+    }
+    const std::string lower = LowerCopy(value);
+    if (lower == "nasm")
+    {
+        Logger::Fatal("The NASM generator was removed; use --generator asmjit.");
+    }
+    else
+    {
+        Logger::Fatal("Unknown generator '" + value + "' (use asmjit).");
+    }
+    return false;
+}
+
+bool ParseCliTarget(const Arguments& args, std::optional<TargetTriple>& out)
+{
+    if (args.target.empty()) return true;
+    const auto parsed = TargetTripleFromString(args.target);
+    if (!parsed)
+    {
+        Logger::Fatal("Invalid target '" + args.target + "'. Use a canonical triple: " +
+            TargetTripleCanonicalList() + " (short aliases: pe, elf).");
+        return false;
+    }
+    out = *parsed;
+    return true;
+}
 
 int RunInit(const Arguments& args)
 {
@@ -89,7 +151,7 @@ int RunInit(const Arguments& args)
                    << "sources = [\"main.emx\"]\n"
                    << "\n"
                    << "[build]\n"
-                   << "arch = \"64\"\n"
+                   << "target = \"" << TargetTripleName(Architecture::X86_64, DefaultTargetFormat()) << "\"\n"
                    << "output = \"build/\"\n";
     }
 
@@ -108,35 +170,26 @@ int RunTests(const Arguments& args, const char* executablePath)
     testOptions.jobs = args.jobs;
     if (!args.linker.empty())
     {
-        const auto parsed = LinkerKindFromString(args.linker);
-        if (!parsed)
-        {
-            Logger::Fatal("Unknown linker '" + args.linker + "' (use builtin).");
-            return EXIT_FAILURE;
-        }
-        testOptions.linker = *parsed;
+        if (!ParseLinkerValue(args.linker, testOptions.linker)) return EXIT_FAILURE;
     }
     if (!args.generator.empty())
     {
-        const auto parsed = GeneratorKindFromString(args.generator);
-        if (!parsed)
-        {
-            Logger::Fatal("Unknown generator '" + args.generator + "' (use asmjit).");
-            return EXIT_FAILURE;
-        }
-        testOptions.generator = *parsed;
+        if (!ParseGeneratorValue(args.generator, testOptions.generator)) return EXIT_FAILURE;
     }
     testOptions.useWsl = args.wsl;
     testOptions.wslDistro = args.wslDistro;
-    if (!args.target.empty())
+
+    std::optional<TargetTriple> cliTarget;
+    if (!ParseCliTarget(args, cliTarget)) return EXIT_FAILURE;
+    if (cliTarget)
     {
-        const auto parsed = TargetFormatFromString(args.target);
-        if (!parsed)
+        const std::string canonical = TargetTripleName(*cliTarget);
+        if (LowerCopy(args.target) != canonical)
         {
-            Logger::Fatal("Unknown target '" + args.target + "' (use pe or elf).");
-            return EXIT_FAILURE;
+            Logger::Info("Target '" + args.target + "' resolved to '" + canonical + "'.");
         }
-        testOptions.target = *parsed;
+        testOptions.arch = cliTarget->Arch;
+        testOptions.target = cliTarget->Format;
     }
     else if (args.wsl)
     {
@@ -157,14 +210,15 @@ std::optional<unsigned> ParseOptLevel(const std::string& text)
 bool LoadSingleFileProject(
     const fs::path& filePath,
     const fs::path& executablePath,
-    std::optional<Architecture> cliArch,
+    const std::optional<TargetTriple>& cliTarget,
     Config::Project& project
 )
 {
     const fs::path abs = fs::absolute(filePath).lexically_normal();
     project.name = abs.filename().string();
     project.type = "executable";
-    project.arch = cliArch.value_or(Architecture::X86_64);
+    project.arch = cliTarget ? cliTarget->Arch : Architecture::X86_64;
+    project.target = cliTarget ? cliTarget->Format : DefaultTargetFormat();
     project.output = abs.stem();
     project.include = CompilerDriver::DefaultIncludeDirectories(abs.parent_path(), executablePath);
     project.sources = { abs };
@@ -173,7 +227,7 @@ bool LoadSingleFileProject(
 
 bool LoadConfigProject(
     const fs::path& configPath,
-    std::optional<Architecture> cliArch,
+    const std::optional<TargetTriple>& cliTarget,
     Config::Project& project
 )
 {
@@ -187,15 +241,21 @@ bool LoadConfigProject(
         return false;
     }
 
-    auto loaded = Config::Load(resolvedPath);
+    std::string loadError;
+    auto loaded = Config::Load(resolvedPath, loadError);
     if (!loaded)
     {
-        Logger::Fatal("Could not read config file - " + resolvedPath.string());
+        Logger::Fatal("Could not read config file - " + resolvedPath.string() +
+            (loadError.empty() ? std::string() : " (" + loadError + ")"));
         return false;
     }
 
     project = *loaded;
-    if (cliArch) project.arch = *cliArch;
+    if (cliTarget)
+    {
+        project.arch = cliTarget->Arch;
+        project.target = cliTarget->Format;
+    }
 
     std::unordered_set<std::string> visited;
     visited.insert(fs::absolute(resolvedPath).lexically_normal().string());
@@ -208,20 +268,22 @@ bool LoadConfigProject(
     return true;
 }
 
-bool LoadProjectFromArgs(const Arguments& args, const fs::path& executablePath, Config::Project& project)
+bool LoadProjectFromArgs(
+    const Arguments& args,
+    const fs::path& executablePath,
+    const std::optional<TargetTriple>& cliTarget,
+    Config::Project& project
+)
 {
-    const std::optional<Architecture> cliArch =
-        args.arch.empty() ? std::nullopt : std::optional<Architecture>(ArchFromString(args.arch));
-
     if (!args.file.empty() && fs::exists(args.file))
-        return LoadSingleFileProject(args.file, executablePath, cliArch, project);
+        return LoadSingleFileProject(args.file, executablePath, cliTarget, project);
     if (!args.config.empty())
     {
         const fs::path resolved = fs::is_directory(args.config)
             ? (fs::path(args.config) / "project.toml")
             : fs::path(args.config);
         if (fs::exists(resolved))
-            return LoadConfigProject(resolved, cliArch, project);
+            return LoadConfigProject(resolved, cliTarget, project);
     }
 
     if (!args.file.empty()) Logger::Fatal("Input file not found - " + args.file);
@@ -230,8 +292,18 @@ bool LoadProjectFromArgs(const Arguments& args, const fs::path& executablePath, 
     return false;
 }
 
-bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
+bool ApplyCliOverrides(
+    Config::Project& project,
+    const Arguments& args,
+    const std::optional<TargetTriple>& cliTarget
+)
 {
+    if (cliTarget)
+    {
+        project.arch = cliTarget->Arch;
+        project.target = cliTarget->Format;
+    }
+
     if (!args.output.empty()) project.output = args.output;
 
     if (!args.subsystem.empty())
@@ -269,45 +341,35 @@ bool ApplyCliOverrides(Config::Project& project, const Arguments& args)
 
     if (!args.linker.empty())
     {
-        const auto parsed = LinkerKindFromString(args.linker);
-        if (!parsed)
-        {
-            Logger::Fatal("Unknown linker '" + args.linker + "' (use builtin).");
-            return false;
-        }
-        project.linker = *parsed;
+        if (!ParseLinkerValue(args.linker, project.linker)) return false;
     }
 
     if (!args.generator.empty())
     {
-        const auto parsed = GeneratorKindFromString(args.generator);
-        if (!parsed)
-        {
-            Logger::Fatal("Unknown generator '" + args.generator + "' (use asmjit).");
-            return false;
-        }
-        project.generator = *parsed;
-    }
-
-    if (!args.target.empty())
-    {
-        const auto parsed = TargetFormatFromString(args.target);
-        if (!parsed)
-        {
-            Logger::Fatal("Unknown target '" + args.target + "' (use pe or elf).");
-            return false;
-        }
-        project.target = *parsed;
+        if (!ParseGeneratorValue(args.generator, project.generator)) return false;
     }
     return true;
 }
 
 int RunBuild(const Arguments& args, const fs::path& executablePath)
 {
-    Config::Project project;
-    if (!LoadProjectFromArgs(args, executablePath, project)) return EXIT_FAILURE;
-    if (!ApplyCliOverrides(project, args)) return EXIT_FAILURE;
+    std::optional<TargetTriple> cliTarget;
+    if (!ParseCliTarget(args, cliTarget)) return EXIT_FAILURE;
 
+    Config::Project project;
+    if (!LoadProjectFromArgs(args, executablePath, cliTarget, project)) return EXIT_FAILURE;
+    if (!ApplyCliOverrides(project, args, cliTarget)) return EXIT_FAILURE;
+
+    if (cliTarget)
+    {
+        const std::string canonical = TargetTripleName(*cliTarget);
+        if (LowerCopy(args.target) != canonical)
+        {
+            Logger::Info("Target '" + args.target + "' resolved to '" + canonical + "'.");
+        }
+    }
+
+    Logger::Info("Target: " + TargetTripleName(project.arch, project.target) + ".");
     Logger::Info(std::string("Subsystem: ") + SubsystemName(project.subsystem) + ".");
     Logger::Info(std::string("Semicolons: ") + SemicolonModeName(project.semicolons) + ".");
     Logger::Info(std::string("Linker: ") + LinkerKindName(project.linker) + ".");
@@ -316,6 +378,8 @@ int RunBuild(const Arguments& args, const fs::path& executablePath)
     Logger::Info("Project loaded successfully.");
 
     CompilerDriverOptions options;
+    options.arch = project.arch;
+    options.target = project.target;
     options.executablePath = executablePath;
     options.forceRebuild = args.force;
     options.dumpAst = args.dumpAst;
@@ -339,6 +403,11 @@ int Application::Run(int argc, char** argv)
     Logger::Info("Starting Emux...");
     auto args = ParseArguments(argc, argv);
 
+    if (!args.error.empty())
+    {
+        Logger::Fatal(args.error);
+        return EXIT_FAILURE;
+    }
     if (args.version)
     {
         Logger::Info("Emux " + std::string(kEmuxVersion) + " (object format " + std::to_string(kObjectFormatVersion) + ")");

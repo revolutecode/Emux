@@ -14,7 +14,7 @@ namespace Emux
 
 // Pedido de ligacao independente do gerador: objetos relocaveis + runtime +
 // bibliotecas de import -> executavel. O gerador so produz objetos; esta
-// etapa e a unica que conhece o formato final (PE/ELF) e as ferramentas de link.
+// etapa e a unica que conhece o formato final (PE/ELF) e o layout do binario.
 struct LinkRequest
 {
     std::vector<std::filesystem::path> Objects;
@@ -28,16 +28,9 @@ struct LinkRequest
     TargetFormat Target = DefaultTargetFormat();
 
     bool CreateArchive = false;
-    // Diretorio com os assets do TinyCC (include/, lib/*.def, alloca.S),
-    // tipicamente <dir do emux.exe>/libs/tcc.
+    // Diretorio com os assets do TinyCC (include/ para compilar C e lib/*.def
+    // para as tabelas de import PE), tipicamente <dir do emux.exe>/libs/tcc.
     std::filesystem::path TccRuntimeDir;
-
-    // Código C (em formato de string) para compilar via libtcc e linkar
-    // no executável. Cada string é um bloco de código C completo.
-    std::vector<std::string> CCode;
-
-    // Diretorios de include para a compilacao do codigo C pelo libtcc.
-    std::vector<std::filesystem::path> IncludeDirs;
 };
 
 class ILinker
@@ -48,7 +41,7 @@ public:
 };
 
 // Linker proprio do Emux: le objetos COFF/ELF x86_64/x86 + runtime numerico
-// embutido e escreve o executavel do alvo diretamente, sem gcc nem libtcc.
+// embutido e escreve o executavel do alvo diretamente.
 class BuiltinLinker final : public ILinker
 {
 public:

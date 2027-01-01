@@ -291,6 +291,7 @@ std::optional<TestDirective> TestRunner::ParseDirectives(const fs::path& file)
             }
             else if (key == "arch")
             {
+                directive.archSpecified = true;
                 directive.archs.clear();
                 AppendArchTokens(val, directive.archs);
                 if (directive.archs.empty())
@@ -425,6 +426,7 @@ std::vector<TestItem> TestRunner::DiscoverTests()
 
                         if (item.contains("arch"))
                         {
+                            dir.archSpecified = true;
                             dir.archs.clear();
                             const auto& archVal = item.at("arch");
                             if (archVal.is_string())
@@ -523,12 +525,14 @@ std::vector<TestItem> TestRunner::ExpandMatrix(std::vector<TestItem> items)
     std::vector<TestItem> expanded;
     expanded.reserve(items.size());
 
-    for (const auto& item : items)
+    for (auto item : items)
     {
         // Testes de diagnostico nao geram binario: o nivel de otimizacao
         // nao se aplica.
         if (item.directive.kind == ExpectationKind::Diagnostic)
         {
+            if (m_Options.arch && !item.directive.archSpecified)
+                item.directive.archs = { *m_Options.arch };
             if (m_Options.filter.empty() || item.name.find(m_Options.filter) != std::string::npos)
                 expanded.push_back(item);
             continue;
@@ -541,15 +545,20 @@ std::vector<TestItem> TestRunner::ExpandMatrix(std::vector<TestItem> items)
             continue;
         }
 
-        const auto archs = item.directive.archs.empty()
-            ? std::vector<Emux::Architecture>{ Emux::Architecture::X86_64 }
-            : item.directive.archs;
+        // Uma arquitetura selecionada na CLI (--target) aplica-se aos testes
+        // que nao declaram arquitetura explicita.
+        const auto archs = (m_Options.arch && !item.directive.archSpecified)
+            ? std::vector<Emux::Architecture>{ *m_Options.arch }
+            : (item.directive.archs.empty()
+                ? std::vector<Emux::Architecture>{ Emux::Architecture::X86_64 }
+                : item.directive.archs);
         const auto opts = item.directive.optLevels.empty()
             ? std::vector<unsigned>{ 0 }
             : item.directive.optLevels;
 
         for (const auto arch : archs)
         {
+            if (m_Options.arch && *m_Options.arch != arch) continue;
             for (const auto opt : opts)
             {
                 TestItem run = item;
@@ -764,11 +773,13 @@ TestResult TestRunner::RunBuildTest(const TestItem& item, Emux::Architecture arc
 
     if (item.path.filename() == "project.toml" || item.path.extension() == ".toml")
     {
-        auto loaded = Config::Load(item.path);
+        std::string loadError;
+        auto loaded = Config::Load(item.path, loadError);
         if (!loaded)
         {
             result.passed = false;
-            result.message = "Could not load project config: " + item.path.string();
+            result.message = "Could not load project config: " + item.path.string() +
+                (loadError.empty() ? std::string() : " (" + loadError + ")");
             auto end = std::chrono::high_resolution_clock::now();
             result.durationMs = std::chrono::duration<double, std::milli>(end - start).count();
             return result;
@@ -949,11 +960,13 @@ CompiledTest TestRunner::CompileTest(const TestItem& item)
 
     if (item.path.filename() == "project.toml" || item.path.extension() == ".toml")
     {
-        auto loaded = Config::Load(item.path);
+        std::string loadError;
+        auto loaded = Config::Load(item.path, loadError);
         if (!loaded)
         {
             compiled.compileOk = false;
-            compiled.compileError = "Could not load project config: " + item.path.string();
+            compiled.compileError = "Could not load project config: " + item.path.string() +
+                (loadError.empty() ? std::string() : " (" + loadError + ")");
             auto end = std::chrono::high_resolution_clock::now();
             compiled.compileDurationMs = std::chrono::duration<double, std::milli>(end - start).count();
             return compiled;

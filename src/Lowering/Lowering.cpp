@@ -1213,23 +1213,66 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
                 ExpressionLowering::ExprResult current;
                 if (width <= 64)
                 {
+                    const Type u64Type = Type::MakeUnsigned(64);
+                    const bool hiddenRet = ExpressionLowering::AbiUsesPointer(
+                        u64Type, m_Context->pointerBits);
+                    std::uint32_t sretSlotId = 0;
+                    Exir::Value sretAddr = Exir::Value::MakeNone();
+                    if (hiddenRet)
+                    {
+                        sretSlotId = m_Context->NewRegionLocal(8);
+                        const Exir::Type sretPtrTy = Exir::Type::MakePointer(
+                            Exir::Type::MakeUnsigned(8), m_Context->pointerBits);
+                        const std::uint32_t addrId = m_Context->NewTempId();
+                        Exir::Instruction addrInst;
+                        addrInst.Op = Exir::OpCode::Addr;
+                        addrInst.ResultTy = sretPtrTy;
+                        addrInst.DstId = addrId;
+                        addrInst.Operands[0] = Exir::Value::MakeLocal(
+                            sretSlotId, ToExirType(Type::MakeUnsigned(8)));
+                        m_Context->Emit(std::move(addrInst));
+                        sretAddr = Exir::Value::MakeTemp(addrId, sretPtrTy);
+                    }
+
                     const std::uint32_t loadId = m_Context->NewTempId();
                     Exir::Instruction callInst;
                     callInst.Op = Exir::OpCode::Call;
-                    callInst.ResultTy = Exir::Type::MakeUnsigned(64);
+                    callInst.ResultTy = hiddenRet
+                        ? Exir::Type::MakePointer(
+                            Exir::Type::MakeUnsigned(8), m_Context->pointerBits)
+                        : Exir::Type::MakeUnsigned(64);
                     callInst.DstId = loadId;
                     callInst.Extra = std::make_unique<Exir::InstructionExtra>();
                     callInst.Extra->Text = "rt_bits_load64";
                     {
                         std::vector<Exir::Value> args;
+                        if (hiddenRet)
+                        {
+                            args.push_back(sretAddr);
+                        }
                         args.push_back(baseVal.Val);
                         args.push_back(bitOffset.Val);
                         args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
                         callInst.Extra->Arguments = std::move(args);
                     }
                     m_Context->Emit(std::move(callInst));
-                    current = ExpressionLowering::ExprResult{
-                        Exir::Value::MakeTemp(loadId, Exir::Type::MakeUnsigned(64)), false };
+                    if (hiddenRet)
+                    {
+                        const std::uint32_t valId = m_Context->NewTempId();
+                        Exir::Instruction loadInst;
+                        loadInst.Op = Exir::OpCode::Load;
+                        loadInst.ResultTy = Exir::Type::MakeUnsigned(64);
+                        loadInst.DstId = valId;
+                        loadInst.Operands[0] = sretAddr;
+                        m_Context->Emit(std::move(loadInst));
+                        current = ExpressionLowering::ExprResult{
+                            Exir::Value::MakeTemp(valId, Exir::Type::MakeUnsigned(64)), false };
+                    }
+                    else
+                    {
+                        current = ExpressionLowering::ExprResult{
+                            Exir::Value::MakeTemp(loadId, Exir::Type::MakeUnsigned(64)), false };
+                    }
                     current = ExpressionLowering::Coerce(current, bitType, *m_Context);
                 }
                 else
@@ -1285,7 +1328,18 @@ void Lowering::LowerAssignment(const AssignmentNode& node)
                     args.push_back(baseVal.Val);
                     args.push_back(bitOffset.Val);
                     args.push_back(Exir::Value::MakeConstant(width, Exir::Type::MakeUnsigned(32)));
-                    args.push_back(val.Val);
+                    if (ExpressionLowering::AbiUsesPointer(
+                            Type::MakeUnsigned(64), m_Context->pointerBits))
+                    {
+                        val = ExpressionLowering::Coerce(
+                            val, Type::MakeUnsigned(64), *m_Context);
+                        args.push_back(
+                            ExpressionLowering::AddressOfValue(val, *m_Context).Val);
+                    }
+                    else
+                    {
+                        args.push_back(val.Val);
+                    }
                     callInst.Extra->Arguments = std::move(args);
                 }
                 m_Context->Emit(std::move(callInst));

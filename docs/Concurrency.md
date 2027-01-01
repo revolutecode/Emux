@@ -151,9 +151,9 @@ Os helpers disponíveis são:
 Notas de portabilidade:
 
 - Em x86 (32 bits), os agregados e resultados/argumentos por ponteiro seguem o
-  mesmo ABI; o código gerado x86 foi validado por emissão de assembly/objecto
-  (a ligação PE32 requer uma toolchain MinGW 32-bit não disponível neste
-  ambiente). Escalares largos acima do suporte x86 do compilador continuam
-  sujeitos às restantes regras de tipo da linguagem.
+  mesmo ABI; o backend emite COFF PE32 (`x86-windows-pe`) e ELF32
+  (`x86-linux-elf`), e o linker próprio produz os executáveis sem toolchain
+  MinGW 32-bit. Escalares largos (>64 bits), float, ponto fixo e C embutido
+  continuam exclusivos de x86_64.
 - `yield` é uma chamada de sistema (`SwitchToThread`), não uma suspensão de
   corrotina/fibra; o modelo actual é 1 thread de sistema por `thread`.

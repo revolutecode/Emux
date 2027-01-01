@@ -44,8 +44,9 @@ struct ElfSection
     std::vector<ElfRelocation> Relocations;
 };
 
-// Escritor ELF64 relocavel minimo para o alvo x86_64. Produz objetos que o
-// libtcc consome (SHT_RELA, symtab/strtab e relocacoes R_X86_64_64/PC32).
+// Escritor ELF64 relocavel minimo para o alvo x86_64. Produz objetos
+// consumidos pelo BuiltinLinker (SHT_RELA, symtab/strtab e relocacoes
+// R_X86_64_64/PC32).
 class ElfWriter
 {
 public:

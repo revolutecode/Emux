@@ -10,6 +10,7 @@
 #include "Emux/Core/ObjectFormat.hpp"
 #include "Emux/Core/Parallel.hpp"
 #include "Emux/Core/Subsystem.hpp"
+#include "Emux/Core/SymbolMangling.hpp"
 #include "Emux/Core/Version.hpp"
 #include "Emux/Exir/ExirOptimizer.hpp"
 #include "Emux/Exir/ExirPrinter.hpp"
@@ -41,6 +42,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -168,7 +170,7 @@ std::string Sanitize(std::string text)
 fs::path StripOutputExtension(fs::path path)
 {
     const std::string ext = path.extension().string();
-    if (ext == ".exe" || ext == ".obj" || ext == ".asm" || ext == ".exir")
+    if (ext == ".exe" || ext == ".obj" || ext == ".asm" || ext == ".exir" || ext == ".out")
     {
         path.replace_extension();
     }
@@ -636,15 +638,15 @@ void PopulateModuleCacheMetadata(
     module.CacheKey = keyHasher.Hex();
 
     module.EmoPath = layout.ObjDir / (module.Id + ".emo");
-    module.AsmPath = layout.AsmDir / (module.Id + ".asm");
     module.ObjPath = layout.LinkDir / (module.Id + ".obj");
-    module.LogPath = module.AsmPath;
+    module.LogPath = module.ObjPath;
     module.LogPath += ".log";
 }
 
 std::string CodegenSingleModule(Module& module, const Config::Project& project, const std::string& archName)
 {
-    const ObjectFormat objectFormat = ObjectFormat::Coff;
+    const ObjectFormat objectFormat =
+        project.target == TargetFormat::Elf ? ObjectFormat::Elf : ObjectFormat::Coff;
 
     std::unique_ptr<IGenerator> generator = project.arch == Architecture::X86
         ? std::unique_ptr<IGenerator>(std::make_unique<AsmJitX86Generator>())
@@ -667,20 +669,18 @@ std::string CodegenSingleModule(Module& module, const Config::Project& project, 
     return {};
 }
 
-static std::string MangleEntrySymbol(std::string_view name, Abi cc, Architecture arch)
+static std::string MangleEntrySymbol(std::string_view name, Abi cc, Architecture arch, ObjectFormat fmt)
 {
-    // Para x86_64 Windows (COFF/PE) cdecl nao decora o nome.
-    // Para x86 (32-bit) cdecl adiciona prefixo '_'.
-    if (arch == Architecture::X86 && cc == Abi::Cdecl)
-    {
-        return std::string("_") + std::string(name);
-    }
-    return std::string(name);
+    // Entrada nao tem parametros: x86 decora conforme a convencao (cdecl
+    // `_name`, stdcall `_name@0`, fastcall `@name@0`); x86_64 usa nome cru.
+    // Em ELF (qualquer arquitetura) os nomes ficam crus.
+    return MangleSymbolName(name, cc, arch, fmt, 0);
 }
 
 std::optional<std::string> ResolveEntrySymbol(
     const SemanticContext& projectInterface,
     Architecture arch,
+    ObjectFormat fmt,
     Diagnostics& diagnostics
 )
 {
@@ -712,7 +712,7 @@ std::optional<std::string> ResolveEntrySymbol(
         return std::nullopt;
     }
 
-    return MangleEntrySymbol(entryName, sig.CallingConvention, arch);
+    return MangleEntrySymbol(entryName, sig.CallingConvention, arch, fmt);
 }
 
 void WriteDebugExirSidecar(
@@ -803,7 +803,6 @@ bool CollectLinkObjects(
     Diagnostics& diagnostics
 )
 {
-    const fs::path entryAsm = layout.LinkDir / "emux_entry.asm";
     const fs::path entryObj = layout.LinkDir / "emux_entry.obj";
     const fs::path linkLog = layout.LinkDir / "link.log";
 
@@ -868,28 +867,201 @@ bool CollectLinkObjects(
         }
         else
         {
-            // x86 (32-bit) COFF entry stub.
-            CoffWriter writer;
-            CoffSection text;
-            text.Name = ".text";
-            text.Characteristics = 0x60500020u;
-            text.Data = {
-                0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
-                0x50,                               // push eax
-                0xE8, 0x00, 0x00, 0x00, 0x00        // call ExitProcess
-            };
-            text.Relocations.push_back(CoffRelocation{ 1, entry, CoffRelocationType::Relative32 });
-            text.Relocations.push_back(CoffRelocation{ 6, "ExitProcess", CoffRelocationType::Relative32 });
-            writer.AddSection(std::move(text));
-            writer.AddSymbol(CoffSymbol{ "emux_entry", 1, 0, 0x20, 2 });
-            writer.AddUndefinedSymbol(entry);
-            writer.AddUndefinedSymbol("ExitProcess");
-
-            std::string err;
-            if (!writer.Write(entryObj, err))
+            // x86 (32-bit) entry stub: ELF32 (linux-elf) or COFF (windows-pe).
+            if (project.target == TargetFormat::Elf)
             {
-                diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
-                return false;
+                // Stub ELF32 ET_REL i386:
+                //   emux_entry:
+                //     call <entry>        ; E8 rel32 (reloc R_386_PC32 -> entry)
+                //     mov ebx, eax        ; 89 C3
+                //     mov eax, 1          ; B8 01 00 00 00 (SYS_exit)
+                //     int 0x80            ; CD 80
+                std::vector<std::uint8_t> code = {
+                    0xE8, 0xFC, 0xFF, 0xFF, 0xFF,  // call <entry> (addend -4 em SHT_REL)
+                    0x89, 0xC3,                     // mov ebx, eax
+                    0xB8, 0x01, 0x00, 0x00, 0x00,   // mov eax, 1
+                    0xCD, 0x80                      // int 0x80
+                };
+
+                const std::uint32_t textSize = static_cast<std::uint32_t>(code.size());
+
+                // String tables (com construtor por comprimento: "\0..." em
+                // std::string a partir de const char* pararia no primeiro NUL).
+                const std::string shstr("\0.shstrtab\0.text\0.symtab\0.strtab\0.rel.text\0", 43);
+                const std::string strtabStr = std::string("\0emux_entry\0", 12) + entry + '\0';
+
+                // File layout.
+                const std::size_t ehdrSize = 52;
+                const std::size_t shdrSize = 40;
+                const std::size_t symSize = 16;
+                const std::size_t relSize = 8;
+                const std::uint16_t eShnum = 6; // NULL + .text + .symtab + .strtab + .shstrtab + .rel.text
+                const std::size_t shdrsEnd = ehdrSize + static_cast<std::size_t>(eShnum) * shdrSize;
+                std::size_t cur = (shdrsEnd + 3) & ~3;
+
+                const std::uint32_t textOff = static_cast<std::uint32_t>(cur);
+                cur += textSize;
+                cur = (cur + 15) & ~15; // align .text to 16
+
+                const std::uint32_t relTextOff = static_cast<std::uint32_t>(cur);
+                cur += relSize;
+                cur = (cur + 3) & ~3;
+
+                const std::uint32_t shstrOff = static_cast<std::uint32_t>(cur);
+                cur += shstr.size();
+                cur = (cur + 3) & ~3;
+
+                const std::uint32_t symtabOff = static_cast<std::uint32_t>(cur);
+                cur += 3u * symSize;
+                cur = (cur + 3) & ~3;
+
+                const std::uint32_t strtabOff = static_cast<std::uint32_t>(cur);
+                cur += strtabStr.size();
+
+                std::vector<std::uint8_t> image(static_cast<std::size_t>(cur), 0);
+
+                // Ehdr ELF32.
+                image[0] = 0x7F; image[1] = 'E'; image[2] = 'L'; image[3] = 'F';
+                image[4] = 1; image[5] = 1; image[6] = 1; // ELFCLASS32, ELFDATA2LSB, EV_CURRENT
+                auto w16 = [&](std::size_t off, std::uint16_t v)
+                {
+                    image[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+                    image[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+                };
+                auto w32 = [&](std::size_t off, std::uint32_t v)
+                {
+                    image[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+                    image[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+                    image[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+                    image[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+                };
+                w16(16u, 1u);   // ET_REL
+                w16(18u, 3u);   // EM_386
+                w32(20u, 1u);   // e_version
+                w32(24u, 0u);   // e_entry
+                w32(28u, 0u);   // e_phoff
+                w32(32u, 52u);  // e_shoff (shdr table logo apos o Ehdr)
+                w32(36u, 0u);   // e_flags
+                w16(40u, 52u);  // e_ehsize
+                w16(42u, 0u);   // e_phentsize
+                w16(44u, 0u);   // e_phnum
+                w16(46u, 40u);  // e_shentsize
+                w16(48u, eShnum); // e_shnum
+                w16(50u, 4u);   // e_shstrndx (.shstrtab = index 4)
+
+                auto writeShdr = [&](std::size_t idx, std::uint32_t name, std::uint32_t type,
+                                     std::uint32_t flags, std::uint32_t offset, std::uint32_t size,
+                                     std::uint32_t link, std::uint32_t info,
+                                     std::uint32_t align, std::uint32_t entsize)
+                {
+                    std::size_t base = ehdrSize + idx * shdrSize;
+                    w32(base + 0, name);
+                    w32(base + 4, type);
+                    w32(base + 8, flags);
+                    w32(base + 12, 0u); // sh_addr
+                    w32(base + 16, offset);
+                    w32(base + 20, size);
+                    w32(base + 24, link);
+                    w32(base + 28, info);
+                    w32(base + 32, align);
+                    w32(base + 36, entsize);
+                };
+
+                // Section-header string offsets:
+                //   1: ".shstrtab", 11: ".text", 17: ".symtab", 25: ".strtab", 33: ".rel.text"
+                // Symbol-string offsets:
+                //   1: "emux_entry", 12: "entry"
+                // index 0: SHN_NULL (already zero)
+                // index 1: .text
+                writeShdr(1, 11u, 1u, 0x6u, textOff, textSize, 0, 0, 16u, 0u);
+                // index 2: .symtab (null + emux_entry + entry), sh_link = .strtab (3)
+                writeShdr(2, 17u, 2u, 0u, symtabOff, 48u, 3u, 1u, 4u, 16u);
+                // index 3: .strtab
+                writeShdr(3, 25u, 3u, 0u, strtabOff, static_cast<std::uint32_t>(strtabStr.size()), 0, 0, 1u, 0u);
+                // index 4: .shstrtab
+                writeShdr(4, 1u, 3u, 0u, shstrOff, static_cast<std::uint32_t>(shstr.size()), 0, 0, 1u, 0u);
+                // index 5: .rel.text
+                writeShdr(5, 33u, 9u, 0u, relTextOff, 8u, 2u, 1u, 4u, 8u);
+
+                // .text content
+                std::memcpy(image.data() + textOff, code.data(), code.size());
+
+                // .rel.text: one R_386_PC32 relocation for 'call <entry>' no
+                // offset 1 dentro da secao .text (r_offset e relativo a secao).
+                w32(relTextOff + 0, 1u);                                     // r_offset (section-relative)
+                w32(relTextOff + 4, (2u << 8) | 2u);                          // r_info = (sym=2 << 8) | type=R_386_PC32(2)
+
+                // shstrtab
+                std::memcpy(image.data() + shstrOff, shstr.data(), shstr.size());
+
+                // strtab
+                std::memcpy(image.data() + strtabOff, strtabStr.data(), strtabStr.size());
+
+                // Symbol table (ELF32: st_name 0, st_value 4, st_size 8,
+                // st_info 12, st_other 13, st_shndx 14):
+                // symbol 0 = null (already zero)
+                // symbol 1: emux_entry (GLOBAL FUNC, .text, value 0)
+                w32(symtabOff + 16 + 0, 1u);                                    // st_name -> "emux_entry"
+                w32(symtabOff + 16 + 4, 0u);                                    // st_value
+                w32(symtabOff + 16 + 8, 0u);                                    // st_size
+                image[symtabOff + 16 + 12] = static_cast<std::uint8_t>((1 << 4) | 2); // st_info GLOBAL:FUNC
+                image[symtabOff + 16 + 13] = 0;                                 // st_other
+                w16(symtabOff + 16 + 14, 1u);                                   // st_shndx = .text (index 1)
+                // symbol 2: <entry> (GLOBAL NOTYPE, SHN_UNDEF)
+                w32(symtabOff + 32 + 0, 12u);                                   // st_name -> entry
+                w32(symtabOff + 32 + 4, 0u);                                    // st_value
+                w32(symtabOff + 32 + 8, 0u);                                    // st_size
+                image[symtabOff + 32 + 12] = static_cast<std::uint8_t>((1 << 4) | 0); // st_info GLOBAL:NOTYPE
+                image[symtabOff + 32 + 13] = 0;
+                w16(symtabOff + 32 + 14, 0u);                                   // st_shndx = SHN_UNDEF
+
+                std::string err;
+                std::ofstream out(entryObj, std::ios::binary | std::ios::trunc);
+                if (!out)
+                {
+                    err = "could not open '" + entryObj.string() + "'.";
+                }
+                else
+                {
+                    out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
+                    if (!out) err = "could not write '" + entryObj.string() + "'.";
+                }
+                if (!err.empty())
+                {
+                    diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin ELF32 entry stub: " + err);
+                    return false;
+                }
+            }
+            else
+            {
+                // x86 (32-bit) COFF entry stub:
+                //   _emux_entry:
+                //     call <entry>
+                //     push eax
+                //     call _ExitProcess@4   ; stdcall, 1 argument
+                CoffWriter writer;
+                writer.SetMachine(CoffMachine::I386);
+                CoffSection text;
+                text.Name = ".text";
+                text.Characteristics = 0x60500020u;
+                text.Data = {
+                    0xE8, 0x00, 0x00, 0x00, 0x00,       // call <entry>
+                    0x50,                               // push eax
+                    0xE8, 0x00, 0x00, 0x00, 0x00        // call _ExitProcess@4
+                };
+                text.Relocations.push_back(CoffRelocation{ 1, entry, CoffRelocationType::I386Relative32 });
+                text.Relocations.push_back(CoffRelocation{ 7, "_ExitProcess@4", CoffRelocationType::I386Relative32 });
+                writer.AddSection(std::move(text));
+                writer.AddSymbol(CoffSymbol{ "_emux_entry", 1, 0, 0x20, 2 });
+                writer.AddUndefinedSymbol(entry);
+                writer.AddUndefinedSymbol("_ExitProcess@4");
+
+                std::string err;
+                if (!writer.Write(entryObj, err))
+                {
+                    diagnostics.Add(DiagnosticCode::E0404_AssemblyFailed, DiagnosticLevel::Fatal, SourceLocation{}, "Could not write builtin entry stub: " + err);
+                    return false;
+                }
             }
         }
         objects.push_back(entryObj);
@@ -1267,6 +1439,7 @@ bool CompilerDriver::ProcessCImports(
     std::vector<Module>& modules,
     const std::vector<Module>& sourceModules,
     const std::vector<fs::path>& cSources,
+    TargetFormat target,
     Diagnostics& diagnostics
 )
 {
@@ -1403,7 +1576,7 @@ bool CompilerDriver::ProcessCImports(
                     ExecutableDirectory(m_Options.executablePath) / "libs" / "tcc";
                 std::string preprocessed;
                 std::string ppErr;
-                if (PreprocessCFile(resolvedPath, ppIncludeDirs, tccRuntimeDir, preprocessed, &ppErr))
+                if (PreprocessCFile(resolvedPath, ppIncludeDirs, tccRuntimeDir, target, preprocessed, &ppErr))
                 {
                     parsed = translator->TranslateString(
                         preprocessed, resolvedPath.filename().string(), &err);
@@ -1761,11 +1934,10 @@ bool CompilerDriver::PrepareBuildLayout(
     layout.CacheRoot = layout.Base;
     layout.CacheRoot += ".emux";
     layout.ObjDir = layout.CacheRoot / "obj" / layout.ArchName;
-    layout.AsmDir = layout.CacheRoot / "asm" / layout.ArchName;
     layout.LinkDir = layout.CacheRoot / "link" / layout.ArchName;
 
     std::error_code ec;
-    for (const fs::path& dir : { layout.Base.parent_path(), layout.ObjDir, layout.AsmDir, layout.LinkDir })
+    for (const fs::path& dir : { layout.Base.parent_path(), layout.ObjDir, layout.LinkDir })
     {
         if (dir.empty()) continue;
         fs::create_directories(dir, ec);
@@ -2247,11 +2419,13 @@ bool CompilerDriver::RunLink(
     // só é exigido para executáveis. Resolver a entrada antes de saber o tipo
     // fazia uma biblioteca estática falhar com E0405.
     const bool isStatic = project.type == "static";
+    const ObjectFormat fmt =
+        project.target == TargetFormat::Elf ? ObjectFormat::Elf : ObjectFormat::Coff;
 
     std::optional<std::string> entry;
     if (!isStatic)
     {
-        entry = ResolveEntrySymbol(projectInterface, project.arch, diagnostics);
+        entry = ResolveEntrySymbol(projectInterface, project.arch, fmt, diagnostics);
         if (!entry) return false;
     }
 
@@ -2312,7 +2486,9 @@ bool CompilerDriver::RunLink(
     request.LogPath = linkLog;
     request.Arch = project.arch;
     request.Subsystem = project.subsystem;
-    request.Entry = (project.arch == Architecture::X86) ? "_emux_entry" : "emux_entry";
+    request.Entry = (project.target == TargetFormat::Elf)
+        ? "emux_entry"
+        : ((project.arch == Architecture::X86) ? "_emux_entry" : "emux_entry");
     request.Libraries = libraries;
     request.Kind = project.linker;
     request.Target = project.target;
@@ -2340,7 +2516,6 @@ bool CompilerDriver::RunLink(
             cIncludeDirs.push_back(source.parent_path());
         }
     }
-    request.IncludeDirs = cIncludeDirs;
 
     if (!cCodeBlocks.empty())
     {
@@ -2355,7 +2530,7 @@ bool CompilerDriver::RunLink(
 
         const fs::path cObjectPath = layout.LinkDir / "emux_c_code.o";
         std::string cError;
-        if (!CompileCToObjectFile(cCodeBlocks, cIncludeDirs, cObjectPath, request.TccRuntimeDir, &cError))
+        if (!CompileCToObjectFile(cCodeBlocks, cIncludeDirs, cObjectPath, request.TccRuntimeDir, project.target, &cError))
         {
             diagnostics.Add(DiagnosticCode::E0400_CodegenError, DiagnosticLevel::Fatal, SourceLocation{},
                 "Could not compile embedded C code: " + cError);
@@ -2441,7 +2616,7 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
             break;
         }
     }
-    if (hasCImports && !ProcessCImports(modules, sourceModules, cSources, diagnostics)) return false;
+    if (hasCImports && !ProcessCImports(modules, sourceModules, cSources, project.target, diagnostics)) return false;
 
     // Primeira passagem de tipos, por modulo: classifica os tipos obvios e
     // guarda todas as expressões no TypeContext antes da semântica.
@@ -2499,6 +2674,7 @@ bool CompilerDriver::CompileProject(Config::Project& project, Diagnostics& diagn
                     cIncludeDirs,
                     objectPath,
                     tccRuntimeDir,
+                    project.target,
                     &cError))
             {
                 diagnostics.Add(

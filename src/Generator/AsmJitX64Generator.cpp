@@ -734,17 +734,22 @@ void EmitWideCopy(
     bool sourceIsPointer
 )
 {
+    const bool sysv = IsSysVAbi(e, Abi::Cdecl);
+    const x86::Gp srcArg = sysv ? x86::rsi : x86::rdx;
+    const x86::Gp dstArg = sysv ? x86::rdi : x86::rcx;
+    const x86::Gp countArg = sysv ? x86::edx : x86::r8d;
+
     if (sourceIsPointer)
     {
-        EmitPointer(e, source, x86::rdx, slots);
+        EmitPointer(e, source, srcArg, slots);
     }
     else
     {
-        EmitOperandAddress(e, source, slots, x86::rdx, 0);
+        EmitOperandAddress(e, source, slots, srcArg, 0);
     }
 
-    EMUX_ASM(e.Asm->lea(x86::rcx, SlotMem(slots, dstId)));
-    EMUX_ASM(e.Asm->mov(x86::r8d, imm(static_cast<int>(bytes))));
+    EMUX_ASM(e.Asm->lea(dstArg, SlotMem(slots, dstId)));
+    EMUX_ASM(e.Asm->mov(countArg, imm(static_cast<int>(bytes))));
     EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wcopy")));
 }
 
@@ -790,8 +795,12 @@ void EmitWideExtendFill(
     {
         const std::uint32_t srcBytes = StorageBytes(sourceType);
         const std::uint32_t copyBytes = std::min(srcBytes, dstBytes);
+        const bool sysv = IsSysVAbi(e, Abi::Cdecl);
+        const x86::Gp srcArg = sysv ? x86::rsi : x86::rdx;
+        const x86::Gp dstArg = sysv ? x86::rdi : x86::rcx;
+        const x86::Gp countArg = sysv ? x86::edx : x86::r8d;
 
-        EmitOperandAddress(e, source, slots, x86::rdx, 0);
+        EmitOperandAddress(e, source, slots, srcArg, 0);
         EMUX_ASM(e.Asm->lea(x86::r11, dstMem));
 
         // Preencher acima do que vai ser copiado com o byte de sinal da
@@ -800,7 +809,7 @@ void EmitWideExtendFill(
         if (srcBytes < dstBytes)
         {
             EMUX_ASM(e.Asm->movzx(x86::eax,
-                Sized(x86::ptr(x86::rdx, static_cast<std::int32_t>(srcBytes - 1)), 1)));
+                Sized(x86::ptr(srcArg, static_cast<std::int32_t>(srcBytes - 1)), 1)));
             if (signedFill)
             {
                 EMUX_ASM(e.Asm->sar(x86::al, imm(7)));
@@ -812,8 +821,8 @@ void EmitWideExtendFill(
             EmitByteFill(e, x86::r11, srcBytes, dstBytes, x86::al);
         }
 
-        EMUX_ASM(e.Asm->lea(x86::rcx, dstMem));
-        EMUX_ASM(e.Asm->mov(x86::r8d, imm(static_cast<int>(copyBytes))));
+        EMUX_ASM(e.Asm->lea(dstArg, dstMem));
+        EMUX_ASM(e.Asm->mov(countArg, imm(static_cast<int>(copyBytes))));
         EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wcopy")));
         return;
     }
@@ -1390,14 +1399,113 @@ void EmitCast(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     StoreSlot(e, slots, inst.DstId, x86::rax);
 }
 
+struct SysVArgLocation
+{
+    enum class Where { Gp, Xmm, Stack };
+    Where Location = Where::Gp;
+    int Index = 0;
+};
+
+struct SysVArgLayout
+{
+    std::vector<SysVArgLocation> Args;
+    int GpCount = 0;
+    int XmmCount = 0;
+    int StackCount = 0;
+};
+
+SysVArgLayout ComputeSysVLayout(const std::vector<Exir::Type>& types)
+{
+    SysVArgLayout layout;
+    layout.Args.reserve(types.size());
+    for (const Exir::Type& type : types)
+    {
+        SysVArgLocation location;
+        if (IsNativeSseFloat(type))
+        {
+            if (layout.XmmCount < 8)
+            {
+                location.Location = SysVArgLocation::Where::Xmm;
+                location.Index = layout.XmmCount++;
+            }
+            else
+            {
+                location.Location = SysVArgLocation::Where::Stack;
+                location.Index = layout.StackCount++;
+            }
+        }
+        else
+        {
+            if (layout.GpCount < 6)
+            {
+                location.Location = SysVArgLocation::Where::Gp;
+                location.Index = layout.GpCount++;
+            }
+            else
+            {
+                location.Location = SysVArgLocation::Where::Stack;
+                location.Index = layout.StackCount++;
+            }
+        }
+        layout.Args.push_back(location);
+    }
+    return layout;
+}
+
+std::vector<Exir::Type> CallArgumentTypes(const std::vector<Exir::Value>& arguments)
+{
+    std::vector<Exir::Type> types;
+    types.reserve(arguments.size());
+    for (const Exir::Value& argument : arguments)
+    {
+        types.push_back(argument.Ty);
+    }
+    return types;
+}
+
+void EmitSseOperand(
+    Emitter& e,
+    const Exir::Value& value,
+    const Exir::Type& type,
+    const x86::Vec& vec,
+    StackSlots& slots
+)
+{
+    EmitOperand(e, value, type, x86::rax, slots);
+    if (StorageBytes(type) <= 4)
+    {
+        EMUX_ASM(e.Asm->movd(vec, x86::eax));
+    }
+    else
+    {
+        EMUX_ASM(e.Asm->movq(vec, x86::rax));
+    }
+}
+
+void StoreSseResult(Emitter& e, StackSlots& slots, std::uint32_t dstId, const Exir::Type& type)
+{
+    if (StorageBytes(type) <= 4)
+    {
+        EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+    }
+    else
+    {
+        EMUX_ASM(e.Asm->movq(x86::rax, x86::xmm0));
+    }
+    StoreSlot(e, slots, dstId, x86::rax);
+}
+
 void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 {
     const bool isSysV = IsSysVAbi(e, inst.Extra ? inst.Extra->CallConv : Abi::Cdecl);
     const bool callerIsSysV = IsSysVAbi(e, e.currentAbi);
     static const x86::Gp sysvArgRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
     static const x86::Gp win64ArgRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
-    const x86::Gp* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
-    const int argRegCount = isSysV ? 6 : 4;
+    static const x86::Vec sysvXmmRegs[8] = {
+        x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,
+        x86::xmm4, x86::xmm5, x86::xmm6, x86::xmm7
+    };
+    static const x86::Vec win64XmmRegs[4] = { x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3 };
 
     if (!inst.Extra || inst.Extra->Text.empty())
     {
@@ -1406,9 +1514,19 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
     const std::vector<Exir::Value>& arguments = inst.Extra->Arguments;
     const std::size_t count = arguments.size();
-    const std::size_t stackCount = count > static_cast<std::size_t>(argRegCount)
-        ? count - static_cast<std::size_t>(argRegCount)
-        : 0;
+    const bool isVariadic = inst.Extra->IsVariadic;
+
+    SysVArgLayout sysvLayout;
+    std::size_t stackCount = 0;
+    if (isSysV)
+    {
+        sysvLayout = ComputeSysVLayout(CallArgumentTypes(arguments));
+        stackCount = static_cast<std::size_t>(sysvLayout.StackCount);
+    }
+    else
+    {
+        stackCount = count > 4 ? count - 4 : 0;
+    }
 
     // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
     // No Win64: 32 bytes de shadow space + argumentos na pilha.
@@ -1422,10 +1540,6 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
         EMUX_ASM(e.Asm->sub(x86::rsp, imm(reserved)));
     }
 
-    static const x86::Vec win64XmmRegs[4] = { x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3 };
-    const bool isVariadic = inst.Extra->IsVariadic;
-    std::uint8_t sysvXmmUsed = 0;
-
     for (std::size_t i = 0; i < count; ++i)
     {
         const Exir::Value& argument = arguments[i];
@@ -1437,26 +1551,42 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
                 "asmjit x64: argument wider than 64 bits in a call ('" + type.ToString() + "').");
         }
 
-        if (i < static_cast<std::size_t>(argRegCount))
+        if (isSysV)
         {
-            EmitOperand(e, argument, type, argRegs[i], slots);
+            const SysVArgLocation& location = sysvLayout.Args[i];
+            if (location.Location == SysVArgLocation::Where::Gp)
+            {
+                EmitOperand(e, argument, type, sysvArgRegs[location.Index], slots);
+            }
+            else if (location.Location == SysVArgLocation::Where::Xmm)
+            {
+                EmitSseOperand(e, argument, type, sysvXmmRegs[location.Index], slots);
+            }
+            else
+            {
+                const std::uint32_t stackOffset =
+                    static_cast<std::uint32_t>(8 * location.Index);
+                EmitOperand(e, argument, type, x86::rax, slots);
+                EMUX_ASM(e.Asm->mov(
+                    Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
+                    x86::rax));
+            }
+            continue;
+        }
+
+        if (i < 4)
+        {
+            EmitOperand(e, argument, type, win64ArgRegs[i], slots);
             if (isVariadic && type.IsFloat())
             {
-                if (!isSysV)
-                {
-                    // Win64 variadico: float/double precisa estar em GP e XMM.
-                    EMUX_ASM(e.Asm->movq(win64XmmRegs[i], argRegs[i]));
-                }
-                else if (sysvXmmUsed < 8)
-                {
-                    ++sysvXmmUsed;
-                }
+                // Win64 variadico: float/double precisa estar em GP e XMM.
+                EMUX_ASM(e.Asm->movq(win64XmmRegs[i], win64ArgRegs[i]));
             }
             continue;
         }
 
         const std::uint32_t stackOffset = shadowBytes +
-            static_cast<std::uint32_t>(8 * (i - argRegCount));
+            static_cast<std::uint32_t>(8 * (i - 4));
         EmitOperand(e, argument, type, x86::rax, slots);
         EMUX_ASM(e.Asm->mov(
             Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
@@ -1466,7 +1596,7 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     if (isVariadic && isSysV)
     {
         // System V AMD64 variadico: AL indica o numero de registradores XMM usados.
-        EMUX_ASM(e.Asm->mov(x86::eax, imm(sysvXmmUsed)));
+        EMUX_ASM(e.Asm->mov(x86::eax, imm(sysvLayout.XmmCount)));
     }
 
     EMUX_ASM(e.Asm->call(GetExternal(e, inst.Extra->Text)));
@@ -1484,7 +1614,14 @@ void EmitCall(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
                 "asmjit x64: return wider than 64 bits ('" + inst.ResultTy.ToString() + "').");
         }
 
-        StoreSlot(e, slots, inst.DstId, x86::rax);
+        if (isSysV && IsNativeSseFloat(inst.ResultTy))
+        {
+            StoreSseResult(e, slots, inst.DstId, inst.ResultTy);
+        }
+        else
+        {
+            StoreSlot(e, slots, inst.DstId, x86::rax);
+        }
         EmitNormalizeSlot(e, slots, inst.DstId, inst.ResultTy);
     }
 }
@@ -1495,8 +1632,10 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
     const bool callerIsSysV = IsSysVAbi(e, e.currentAbi);
     static const x86::Gp sysvArgRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
     static const x86::Gp win64ArgRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
-    const x86::Gp* argRegs = isSysV ? sysvArgRegs : win64ArgRegs;
-    const int argRegCount = isSysV ? 6 : 4;
+    static const x86::Vec sysvXmmRegs[8] = {
+        x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,
+        x86::xmm4, x86::xmm5, x86::xmm6, x86::xmm7
+    };
 
     if (!inst.Extra)
     {
@@ -1505,9 +1644,18 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
 
     const std::vector<Exir::Value>& arguments = inst.Extra->Arguments;
     const std::size_t count = arguments.size();
-    const std::size_t stackCount = count > static_cast<std::size_t>(argRegCount)
-        ? count - static_cast<std::size_t>(argRegCount)
-        : 0;
+
+    SysVArgLayout sysvLayout;
+    std::size_t stackCount = 0;
+    if (isSysV)
+    {
+        sysvLayout = ComputeSysVLayout(CallArgumentTypes(arguments));
+        stackCount = static_cast<std::size_t>(sysvLayout.StackCount);
+    }
+    else
+    {
+        stackCount = count > 4 ? count - 4 : 0;
+    }
 
     // No SysV nao ha shadow space; apenas alinhamento de 16 bytes.
     // No Win64: 32 bytes de shadow space + argumentos na pilha.
@@ -1532,18 +1680,46 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
                 "asmjit x64: argument wider than 64 bits in callptr ('" + type.ToString() + "').");
         }
 
-        if (i < static_cast<std::size_t>(argRegCount))
+        if (isSysV)
         {
-            EmitOperand(e, argument, type, argRegs[i], slots);
+            const SysVArgLocation& location = sysvLayout.Args[i];
+            if (location.Location == SysVArgLocation::Where::Gp)
+            {
+                EmitOperand(e, argument, type, sysvArgRegs[location.Index], slots);
+            }
+            else if (location.Location == SysVArgLocation::Where::Xmm)
+            {
+                EmitSseOperand(e, argument, type, sysvXmmRegs[location.Index], slots);
+            }
+            else
+            {
+                const std::uint32_t stackOffset =
+                    static_cast<std::uint32_t>(8 * location.Index);
+                EmitOperand(e, argument, type, x86::rax, slots);
+                EMUX_ASM(e.Asm->mov(
+                    Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
+                    x86::rax));
+            }
+            continue;
+        }
+
+        if (i < 4)
+        {
+            EmitOperand(e, argument, type, win64ArgRegs[i], slots);
             continue;
         }
 
         const std::uint32_t stackOffset = shadowBytes +
-            static_cast<std::uint32_t>(8 * (i - argRegCount));
+            static_cast<std::uint32_t>(8 * (i - 4));
         EmitOperand(e, argument, type, x86::rax, slots);
         EMUX_ASM(e.Asm->mov(
             Sized(x86::ptr(x86::rsp, static_cast<std::int32_t>(stackOffset)), 8),
             x86::rax));
+    }
+
+    if (isSysV && inst.Extra->IsVariadic)
+    {
+        EMUX_ASM(e.Asm->mov(x86::eax, imm(sysvLayout.XmmCount)));
     }
 
     // Carrega o ponteiro da funcao em r11 (caller-saved em SysV e Win64) e
@@ -1564,7 +1740,14 @@ void EmitCallPtr(Emitter& e, const Exir::Instruction& inst, StackSlots& slots)
                 "asmjit x64: return wider than 64 bits in callptr ('" + inst.ResultTy.ToString() + "').");
         }
 
-        StoreSlot(e, slots, inst.DstId, x86::rax);
+        if (isSysV && IsNativeSseFloat(inst.ResultTy))
+        {
+            StoreSseResult(e, slots, inst.DstId, inst.ResultTy);
+        }
+        else
+        {
+            StoreSlot(e, slots, inst.DstId, x86::rax);
+        }
         EmitNormalizeSlot(e, slots, inst.DstId, inst.ResultTy);
     }
 }
@@ -1888,10 +2071,20 @@ void EmitInstruction(
                         EmitByteFill(e, x86::r11, srcBytes, dstBytes, x86::al);
                     }
 
-                    EMUX_ASM(e.Asm->mov(x86::rcx, x86::r11));
-                    EMUX_ASM(e.Asm->mov(x86::rdx, x86::r10));
-                    EMUX_ASM(e.Asm->mov(x86::r8d,
-                        imm(static_cast<int>(std::min(srcBytes, dstBytes)))));
+                    if (IsSysVAbi(e, Abi::Cdecl))
+                    {
+                        EMUX_ASM(e.Asm->mov(x86::rdi, x86::r11));
+                        EMUX_ASM(e.Asm->mov(x86::rsi, x86::r10));
+                        EMUX_ASM(e.Asm->mov(x86::edx,
+                            imm(static_cast<int>(std::min(srcBytes, dstBytes)))));
+                    }
+                    else
+                    {
+                        EMUX_ASM(e.Asm->mov(x86::rcx, x86::r11));
+                        EMUX_ASM(e.Asm->mov(x86::rdx, x86::r10));
+                        EMUX_ASM(e.Asm->mov(x86::r8d,
+                            imm(static_cast<int>(std::min(srcBytes, dstBytes)))));
+                    }
                     EMUX_ASM(e.Asm->call(GetExternal(e, "__emux_wcopy")));
                     return;
                 }
@@ -2108,7 +2301,14 @@ void EmitTerminator(
                         "asmjit x64: return wider than 64 bits ('" + type.ToString() + "').");
                 }
 
-                EmitOperand(e, value, type, x86::rax, slots);
+                if (IsSysVAbi(e, e.currentAbi) && IsNativeSseFloat(type))
+                {
+                    EmitSseOperand(e, value, type, x86::xmm0, slots);
+                }
+                else
+                {
+                    EmitOperand(e, value, type, x86::rax, slots);
+                }
             }
 
             epilogue();
@@ -2359,14 +2559,25 @@ void EmitFunction(
     e.currentAbi = function.Convention;
 
     // Modo frameless quando [[noframe]] esta ativo e nao ha parametros
-    // empilhados (6+ no SysV, 5+ no Win64).
+    // empilhados (mais de 6 GP ou 8 XMM no SysV, mais de 4 no Win64).
     const bool isSysV = IsSysVAbi(e, function.Convention);
-    const int sysvParamRegCount = 6;
-    const int win64ParamRegCount = 4;
-    const int maxParamRegs = isSysV ? sysvParamRegCount : win64ParamRegCount;
+    SysVArgLayout sysvParamLayout;
+    if (isSysV)
+    {
+        std::vector<Exir::Type> paramTypes;
+        paramTypes.reserve(function.Parameters.size());
+        for (const Exir::Parameter& parameter : function.Parameters)
+        {
+            paramTypes.push_back(parameter.Ty);
+        }
+        sysvParamLayout = ComputeSysVLayout(paramTypes);
+    }
+    const bool parametersFitRegs = isSysV
+        ? sysvParamLayout.StackCount == 0
+        : function.Parameters.size() <= 4;
     const bool frameless = function.IsNoFrame &&
         !function.HasDynamicAlloca &&
-        function.Parameters.size() <= static_cast<std::size_t>(maxParamRegs);
+        parametersFitRegs;
     slots.Mode = frameless ? StackSlots::FrameMode::StackPointer : StackSlots::FrameMode::FramePointer;
 
     // Tamanho total da frame: locais + shadow space (32) apenas para Win64.
@@ -2399,8 +2610,10 @@ void EmitFunction(
 
     static const x86::Gp sysvParamRegs[6] = { x86::rdi, x86::rsi, x86::rdx, x86::rcx, x86::r8, x86::r9 };
     static const x86::Gp win64ParamRegs[4] = { x86::rcx, x86::rdx, x86::r8, x86::r9 };
-    const x86::Gp* paramRegs = isSysV ? sysvParamRegs : win64ParamRegs;
-    const int paramRegCount = isSysV ? sysvParamRegCount : win64ParamRegCount;
+    static const x86::Vec sysvParamXmmRegs[8] = {
+        x86::xmm0, x86::xmm1, x86::xmm2, x86::xmm3,
+        x86::xmm4, x86::xmm5, x86::xmm6, x86::xmm7
+    };
     for (std::size_t i = 0; i < function.Parameters.size(); ++i)
     {
         const x86::Mem mem = Sized(
@@ -2409,18 +2622,50 @@ void EmitFunction(
                 : x86::ptr(x86::rbp, slots.GetLocal(function.Locals[i].Id)),
             8);
 
-        if (i < static_cast<std::size_t>(paramRegCount))
+        if (isSysV)
         {
-            EMUX_ASM(e.Asm->mov(mem, paramRegs[i]));
+            const SysVArgLocation& location = sysvParamLayout.Args[i];
+            if (location.Location == SysVArgLocation::Where::Gp)
+            {
+                EMUX_ASM(e.Asm->mov(mem, sysvParamRegs[location.Index]));
+                continue;
+            }
+            if (location.Location == SysVArgLocation::Where::Xmm)
+            {
+                if (StorageBytes(function.Parameters[i].Ty) <= 4)
+                {
+                    EMUX_ASM(e.Asm->movd(x86::eax, sysvParamXmmRegs[location.Index]));
+                }
+                else
+                {
+                    EMUX_ASM(e.Asm->movq(x86::rax, sysvParamXmmRegs[location.Index]));
+                }
+                EMUX_ASM(e.Asm->mov(mem, x86::rax));
+                continue;
+            }
+
+            const std::uint32_t stackOffset = (frameless ? 8u : 16u) +
+                8u * static_cast<std::uint32_t>(location.Index);
+            EMUX_ASM(e.Asm->mov(x86::rax,
+                Sized(frameless
+                    ? x86::ptr(x86::rsp, slots.FrameSize + stackOffset)
+                    : x86::ptr(x86::rbp, static_cast<std::int32_t>(stackOffset)), 8)));
+            EMUX_ASM(e.Asm->mov(mem, x86::rax));
+            continue;
+        }
+
+        if (i < 4)
+        {
+            EMUX_ASM(e.Asm->mov(mem, win64ParamRegs[i]));
             continue;
         }
 
         // Argumentos empilhados: acima do endereco de retorno (8), do
         // push rbp (8, quando nao frameless) e do shadow space de 32 bytes
         // exigido pelo Win64.
-        const std::uint32_t shadowArgBytes = isSysV ? 0u : 32u;
+        const std::uint32_t shadowArgBytes = 32u;
         const std::uint32_t stackOffset = (frameless ? 8u : 16u) +
-            shadowArgBytes + 8u * static_cast<std::uint32_t>(i - paramRegCount);
+            shadowArgBytes + 8u * static_cast<std::uint32_t>(i - 4);
         EMUX_ASM(e.Asm->mov(x86::rax,
             Sized(frameless
                 ? x86::ptr(x86::rsp, slots.FrameSize + stackOffset)
@@ -2451,7 +2696,7 @@ bool IsPrivateDataLabel(const std::string& name)
 }
 
 // Modelo de objeto independente do formato. O mesmo resultado do lowering e
-// escrito como COFF (gcc) ou ELF (libtcc), sem o backend conhecer o linker.
+// escrito como COFF (alvo PE) ou ELF (alvo ELF), sem o backend conhecer o formato final.
 struct OutputRelocation
 {
     std::uint32_t Offset = 0;
@@ -2665,7 +2910,7 @@ int AsmJitX64Generator::GenerateModule(
                 }
                 else
                 {
-                    // Como no NASM, uma const sem inicializador ocupa um byte.
+                    // Uma const sem inicializador ocupa um byte.
                     const std::uint8_t zero = 0;
                     EMUX_ASM(assembler.embed(&zero, 1));
                 }
@@ -2718,7 +2963,7 @@ int AsmJitX64Generator::GenerateModule(
         }
 
         // Modelo de objeto independente do formato: o mesmo lowering alimenta
-        // o COFF (linker gcc) e o ELF (libtcc).
+        // o COFF (alvo PE) e o ELF (alvo ELF).
         std::vector<OutputSection> sections(4);
         sections[0].Name = ".text";
         sections[1].Name = ".data";
