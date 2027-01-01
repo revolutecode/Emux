@@ -11,11 +11,8 @@ namespace
 {
 
 constexpr std::uint16_t kElfTypeRel = 1;
+constexpr std::uint16_t kElfMachineX86 = 3;
 constexpr std::uint16_t kElfMachineX8664 = 62;
-constexpr std::size_t kElfHeaderSize = 64;
-constexpr std::size_t kSectionHeaderSize = 64;
-constexpr std::size_t kSymbolSize = 24;
-constexpr std::size_t kRelaSize = 24;
 
 constexpr std::uint32_t kSectionNull = 0;
 constexpr std::uint32_t kSectionProgBits = 1;
@@ -23,6 +20,7 @@ constexpr std::uint32_t kSectionSymTab = 2;
 constexpr std::uint32_t kSectionStrTab = 3;
 constexpr std::uint32_t kSectionRela = 4;
 constexpr std::uint32_t kSectionNoBits = 8;
+constexpr std::uint32_t kSectionRel = 9;
 
 constexpr std::uint64_t kFlagWrite = 0x1;
 constexpr std::uint64_t kFlagAlloc = 0x2;
@@ -96,8 +94,12 @@ void Align(std::vector<std::uint8_t>& out, std::uint64_t alignment)
     }
 }
 
-std::uint64_t SectionAlignment(std::string_view name)
+std::uint64_t SectionAlignment(std::string_view name, bool is32)
 {
+    if (is32)
+    {
+        return 4;
+    }
     if (name == ".text")
     {
         return 16;
@@ -150,6 +152,11 @@ std::uint32_t AddString(
 
 } // namespace
 
+ElfWriter::ElfWriter(Architecture arch)
+    : m_Arch(arch)
+{
+}
+
 void ElfWriter::AddSection(ElfSection section)
 {
     m_Sections.push_back(std::move(section));
@@ -189,19 +196,30 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
         return false;
     }
 
+    const bool is32 = m_Arch == Architecture::X86;
+    const std::size_t elfHeaderSize = is32 ? 52 : 64;
+    const std::size_t sectionHeaderSize = is32 ? 40 : 64;
+    const std::size_t symbolSize = is32 ? 16 : 24;
+    const std::size_t relocationSize = is32 ? 8 : 24;
+    const std::size_t wordAlign = is32 ? 4 : 8;
+    const std::size_t sectionAlign = is32 ? 4 : 8;
+    const std::uint16_t machine = is32 ? kElfMachineX86 : kElfMachineX8664;
+    const std::uint32_t relocationSectionType = is32 ? kSectionRel : kSectionRela;
+    const std::string relocationPrefix = is32 ? ".rel" : ".rela";
+
     // Indice das seccoes de relocacao, na ordem em que aparecem no ficheiro.
-    std::vector<std::uint32_t> relaIndex(sectionCount, 0);
-    std::uint32_t relaCount = 0;
+    std::vector<std::uint32_t> relocationIndex(sectionCount, 0);
+    std::uint32_t relocationCount = 0;
     for (std::size_t i = 0; i < sectionCount; ++i)
     {
         if (!m_Sections[i].Relocations.empty())
         {
-            relaIndex[i] = static_cast<std::uint32_t>(sectionCount) + 1 + relaCount;
-            ++relaCount;
+            relocationIndex[i] = static_cast<std::uint32_t>(sectionCount) + 1 + relocationCount;
+            ++relocationCount;
         }
     }
 
-    const std::uint32_t symtabIndex = static_cast<std::uint32_t>(sectionCount) + 1 + relaCount;
+    const std::uint32_t symtabIndex = static_cast<std::uint32_t>(sectionCount) + 1 + relocationCount;
     const std::uint32_t strtabIndex = symtabIndex + 1;
     const std::uint32_t shstrtabIndex = strtabIndex + 1;
     const std::uint32_t sectionHeaderCount = shstrtabIndex + 1;
@@ -221,7 +239,7 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
     }
 
     std::unordered_map<std::string, std::uint32_t> symbolIndices;
-    std::vector<std::uint8_t> symtab(kSymbolSize, 0); // simbolo nulo (indice 0)
+    std::vector<std::uint8_t> symtab(symbolSize, 0); // simbolo nulo (indice 0)
 
     std::uint32_t nextIndex = 1;
     auto emitSymbol = [&](const ElfSymbol* symbol)
@@ -233,11 +251,22 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
             : (symbol->Section != 0 ? kTypeObject : kTypeNoType);
 
         Append32(symtab, nameOffset);
-        Append8(symtab, static_cast<std::uint8_t>((bind << 4) | type));
-        Append8(symtab, 0); // st_other
-        Append16(symtab, static_cast<std::uint16_t>(symbol->Section));
-        Append64(symtab, symbol->Value);
-        Append64(symtab, 0); // st_size
+        if (is32)
+        {
+            Append32(symtab, symbol->Value);
+            Append32(symtab, 0); // st_size
+            Append8(symtab, static_cast<std::uint8_t>((bind << 4) | type));
+            Append8(symtab, 0); // st_other
+            Append16(symtab, static_cast<std::uint16_t>(symbol->Section));
+        }
+        else
+        {
+            Append8(symtab, static_cast<std::uint8_t>((bind << 4) | type));
+            Append8(symtab, 0); // st_other
+            Append16(symtab, static_cast<std::uint16_t>(symbol->Section));
+            Append64(symtab, symbol->Value);
+            Append64(symtab, 0); // st_size
+        }
 
         symbolIndices.emplace(symbol->Name, nextIndex);
         ++nextIndex;
@@ -253,9 +282,10 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
         emitSymbol(symbol);
     }
 
-    // Conteudo das seccoes de relocacao.
-    std::vector<std::vector<std::uint8_t>> relaData(relaCount);
-    std::size_t relaCursor = 0;
+    // Conteudo das seccoes de relocacao. Em ELF32 (SHT_REL) o addend vive nos
+    // dados da seccao alvo e e aplicado mais abaixo.
+    std::vector<std::vector<std::uint8_t>> relocationData(relocationCount);
+    std::size_t relocationCursor = 0;
     for (std::size_t i = 0; i < sectionCount; ++i)
     {
         const ElfSection& section = m_Sections[i];
@@ -264,7 +294,7 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
             continue;
         }
 
-        std::vector<std::uint8_t>& data = relaData[relaCursor++];
+        std::vector<std::uint8_t>& data = relocationData[relocationCursor++];
         for (const ElfRelocation& relocation : section.Relocations)
         {
             const auto it = symbolIndices.find(relocation.Symbol);
@@ -274,15 +304,23 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
                 return false;
             }
 
-            const std::uint64_t addend =
-                relocation.Type == ElfRelocationType::PcRelative32
-                    ? static_cast<std::uint64_t>(static_cast<std::int64_t>(-4))
-                    : 0;
+            if (is32)
+            {
+                Append32(data, relocation.Offset);
+                Append32(data, (it->second << 8) | static_cast<std::uint32_t>(relocation.Type));
+            }
+            else
+            {
+                const std::uint64_t addend =
+                    relocation.Type == ElfRelocationType::PcRelative32
+                        ? static_cast<std::uint64_t>(static_cast<std::int64_t>(-4))
+                        : 0;
 
-            Append64(data, relocation.Offset);
-            Append64(data, (static_cast<std::uint64_t>(it->second) << 32) |
-                static_cast<std::uint64_t>(relocation.Type));
-            Append64(data, addend);
+                Append64(data, relocation.Offset);
+                Append64(data, (static_cast<std::uint64_t>(it->second) << 32) |
+                    static_cast<std::uint64_t>(relocation.Type));
+                Append64(data, addend);
+            }
         }
     }
 
@@ -297,17 +335,18 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
         sectionNameOffsets[i] = AddString(shstrtab, shstrOffsets, m_Sections[i].Name);
     }
 
-    std::vector<std::uint32_t> relaNameOffsets(relaCount, 0);
+    std::vector<std::uint32_t> relocationNameOffsets(relocationCount, 0);
     for (std::size_t i = 0; i < sectionCount; ++i)
     {
-        if (relaIndex[i] == 0)
+        if (relocationIndex[i] == 0)
         {
             continue;
         }
 
-        const std::uint32_t cursor = relaIndex[i] - static_cast<std::uint32_t>(sectionCount) - 1;
-        relaNameOffsets[cursor] = AddString(
-            shstrtab, shstrOffsets, ".rela" + m_Sections[i].Name);
+        const std::uint32_t cursor =
+            relocationIndex[i] - static_cast<std::uint32_t>(sectionCount) - 1;
+        relocationNameOffsets[cursor] = AddString(
+            shstrtab, shstrOffsets, relocationPrefix + m_Sections[i].Name);
     }
 
     const std::uint32_t symtabName = AddString(shstrtab, shstrOffsets, ".symtab");
@@ -315,7 +354,7 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
     const std::uint32_t shstrtabName = AddString(shstrtab, shstrOffsets, ".shstrtab");
 
     // Layout do ficheiro.
-    std::vector<std::uint8_t> out(kElfHeaderSize, 0);
+    std::vector<std::uint8_t> out(elfHeaderSize, 0);
 
     struct SectionPlacement
     {
@@ -327,7 +366,7 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
     for (std::size_t i = 0; i < sectionCount; ++i)
     {
         const ElfSection& section = m_Sections[i];
-        Align(out, SectionAlignment(section.Name));
+        Align(out, SectionAlignment(section.Name, is32));
         placement[i].Offset = out.size();
         if (IsNoBits(section))
         {
@@ -340,16 +379,16 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
         }
     }
 
-    std::vector<SectionPlacement> relaPlacement(relaCount);
-    for (std::size_t i = 0; i < relaCount; ++i)
+    std::vector<SectionPlacement> relocationPlacement(relocationCount);
+    for (std::size_t i = 0; i < relocationCount; ++i)
     {
-        Align(out, 8);
-        relaPlacement[i].Offset = out.size();
-        relaPlacement[i].Size = relaData[i].size();
-        out.insert(out.end(), relaData[i].begin(), relaData[i].end());
+        Align(out, sectionAlign);
+        relocationPlacement[i].Offset = out.size();
+        relocationPlacement[i].Size = relocationData[i].size();
+        out.insert(out.end(), relocationData[i].begin(), relocationData[i].end());
     }
 
-    Align(out, 8);
+    Align(out, wordAlign);
     const std::uint64_t symtabOffset = out.size();
     out.insert(out.end(), symtab.begin(), symtab.end());
 
@@ -359,26 +398,41 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
     const std::uint64_t shstrtabOffset = out.size();
     out.insert(out.end(), shstrtab.begin(), shstrtab.end());
 
-    Align(out, 8);
+    Align(out, wordAlign);
     const std::uint64_t sectionHeaderOffset = out.size();
-    out.resize(out.size() + sectionHeaderCount * kSectionHeaderSize, 0);
+    out.resize(out.size() + sectionHeaderCount * sectionHeaderSize, 0);
 
     auto writeSectionHeader = [&](std::uint32_t index, std::uint32_t name,
         std::uint32_t type, std::uint64_t flags, std::uint64_t offset,
         std::uint64_t size, std::uint32_t link, std::uint32_t info,
         std::uint64_t alignment, std::uint64_t entrySize)
     {
-        const std::size_t base = sectionHeaderOffset + index * kSectionHeaderSize;
+        const std::size_t base = static_cast<std::size_t>(sectionHeaderOffset) +
+            index * sectionHeaderSize;
         Write32(out, base + 0, name);
         Write32(out, base + 4, type);
-        Write64(out, base + 8, flags);
-        Write64(out, base + 16, 0); // sh_addr
-        Write64(out, base + 24, offset);
-        Write64(out, base + 32, size);
-        Write32(out, base + 40, link);
-        Write32(out, base + 44, info);
-        Write64(out, base + 48, alignment);
-        Write64(out, base + 56, entrySize);
+        if (is32)
+        {
+            Write32(out, base + 8, static_cast<std::uint32_t>(flags));
+            Write32(out, base + 12, 0); // sh_addr
+            Write32(out, base + 16, static_cast<std::uint32_t>(offset));
+            Write32(out, base + 20, static_cast<std::uint32_t>(size));
+            Write32(out, base + 24, link);
+            Write32(out, base + 28, info);
+            Write32(out, base + 32, static_cast<std::uint32_t>(alignment));
+            Write32(out, base + 36, static_cast<std::uint32_t>(entrySize));
+        }
+        else
+        {
+            Write64(out, base + 8, flags);
+            Write64(out, base + 16, 0); // sh_addr
+            Write64(out, base + 24, offset);
+            Write64(out, base + 32, size);
+            Write32(out, base + 40, link);
+            Write32(out, base + 44, info);
+            Write64(out, base + 48, alignment);
+            Write64(out, base + 56, entrySize);
+        }
     };
 
     // Indice 0: SHT_NULL (ja esta a zero).
@@ -396,68 +450,116 @@ bool ElfWriter::Write(const std::filesystem::path& path, std::string& error) con
             placement[i].Size,
             0,
             0,
-            SectionAlignment(section.Name),
+            SectionAlignment(section.Name, is32),
             0);
     }
 
-    for (std::size_t i = 0; i < relaCount; ++i)
+    for (std::size_t i = 0; i < relocationCount; ++i)
     {
         const std::uint32_t target = static_cast<std::uint32_t>(sectionCount) + 1 + i;
         std::uint32_t targetSection = 0;
         std::size_t cursor = 0;
         for (std::size_t j = 0; j < sectionCount; ++j)
         {
-            if (relaIndex[j] == target)
+            if (relocationIndex[j] == target)
             {
                 targetSection = static_cast<std::uint32_t>(j) + 1;
-                cursor = relaIndex[j] - static_cast<std::uint32_t>(sectionCount) - 1;
+                cursor = relocationIndex[j] - static_cast<std::uint32_t>(sectionCount) - 1;
                 break;
             }
         }
 
         writeSectionHeader(
             target,
-            relaNameOffsets[cursor],
-            kSectionRela,
+            relocationNameOffsets[cursor],
+            relocationSectionType,
             0,
-            relaPlacement[i].Offset,
-            relaPlacement[i].Size,
+            relocationPlacement[i].Offset,
+            relocationPlacement[i].Size,
             symtabIndex,
             targetSection,
-            8,
-            kRelaSize);
+            sectionAlign,
+            relocationSize);
     }
 
     writeSectionHeader(symtabIndex, symtabName, kSectionSymTab, 0,
-        symtabOffset, symtab.size(), strtabIndex, firstGlobal, 8, kSymbolSize);
+        symtabOffset, symtab.size(), strtabIndex, firstGlobal,
+        wordAlign, symbolSize);
     writeSectionHeader(strtabIndex, strtabName, kSectionStrTab, 0,
         strtabOffset, strtab.size(), 0, 0, 1, 0);
     writeSectionHeader(shstrtabIndex, shstrtabName, kSectionStrTab, 0,
         shstrtabOffset, shstrtab.size(), 0, 0, 1, 0);
+
+    // Em ELF32 (SHT_REL) o addend PC-relative fica embutido nos dados da
+    // seccao alvo (o CPU soma o disp ao PC apos a instrucao, logo -4).
+    if (is32)
+    {
+        for (std::size_t i = 0; i < sectionCount; ++i)
+        {
+            const ElfSection& section = m_Sections[i];
+            for (const ElfRelocation& relocation : section.Relocations)
+            {
+                if (relocation.Type != ElfRelocationType::PcRelative32)
+                {
+                    continue;
+                }
+                if (IsNoBits(section))
+                {
+                    error = "ELF relocation in NOBITS section '" + section.Name + "'";
+                    return false;
+                }
+                if (static_cast<std::uint64_t>(relocation.Offset) + 4 > placement[i].Size)
+                {
+                    error = "ELF relocation out of bounds in section '" + section.Name + "'";
+                    return false;
+                }
+                Write32(out,
+                    static_cast<std::size_t>(placement[i].Offset) + relocation.Offset,
+                    0xFFFFFFFCu);
+            }
+        }
+    }
 
     // ELF header.
     out[0] = 0x7F;
     out[1] = 'E';
     out[2] = 'L';
     out[3] = 'F';
-    out[4] = 2; // ELFCLASS64
+    out[4] = is32 ? 1 : 2; // ELFCLASS32 / ELFCLASS64
     out[5] = 1; // ELFDATA2LSB
     out[6] = 1; // EV_CURRENT
     out[7] = 0; // ELFOSABI_NONE
 
     Write16(out, 16, kElfTypeRel);
-    Write16(out, 18, kElfMachineX8664);
+    Write16(out, 18, machine);
     Write32(out, 20, 1); // e_version
-    Write64(out, 24, 0); // e_entry
-    Write64(out, 32, 0); // e_phoff
-    Write64(out, 40, sectionHeaderOffset);
-    Write32(out, 48, 0); // e_flags
-    Write16(out, 52, static_cast<std::uint16_t>(kElfHeaderSize));
-    Write16(out, 54, 0); // e_phentsize
-    Write16(out, 56, 0); // e_phnum
-    Write16(out, 58, static_cast<std::uint16_t>(kSectionHeaderSize));
-    Write16(out, 60, static_cast<std::uint16_t>(sectionHeaderCount));
-    Write16(out, 62, static_cast<std::uint16_t>(shstrtabIndex));
+
+    if (is32)
+    {
+        Write32(out, 24, 0); // e_entry
+        Write32(out, 28, 0); // e_phoff
+        Write32(out, 32, static_cast<std::uint32_t>(sectionHeaderOffset));
+        Write32(out, 36, 0); // e_flags
+        Write16(out, 40, static_cast<std::uint16_t>(elfHeaderSize));
+        Write16(out, 42, 0); // e_phentsize
+        Write16(out, 44, 0); // e_phnum
+        Write16(out, 46, static_cast<std::uint16_t>(sectionHeaderSize));
+        Write16(out, 48, static_cast<std::uint16_t>(sectionHeaderCount));
+        Write16(out, 50, static_cast<std::uint16_t>(shstrtabIndex));
+    }
+    else
+    {
+        Write64(out, 24, 0); // e_entry
+        Write64(out, 32, 0); // e_phoff
+        Write64(out, 40, sectionHeaderOffset);
+        Write32(out, 48, 0); // e_flags
+        Write16(out, 52, static_cast<std::uint16_t>(elfHeaderSize));
+        Write16(out, 54, 0); // e_phentsize
+        Write16(out, 56, 0); // e_phnum
+        Write16(out, 58, static_cast<std::uint16_t>(sectionHeaderSize));
+        Write16(out, 60, static_cast<std::uint16_t>(sectionHeaderCount));
+        Write16(out, 62, static_cast<std::uint16_t>(shstrtabIndex));
+    }
 
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file)

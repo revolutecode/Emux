@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Emux/Core/Arch.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -9,12 +11,14 @@
 namespace Emux
 {
 
-// Tipos de relocacao x86_64 que o backend AsmJit precisa de emitir. O objeto
-// ELF relocavel so transporta a referencia; quem resolve e o linker.
+// Tipos de relocacao x86/x86_64 que o backend AsmJit precisa de emitir. O
+// objeto ELF relocavel so transporta a referencia; quem resolve e o linker.
+// Em ELF64 o absoluto e R_X86_64_64 (8 bytes) e o relativo R_X86_64_PC32; em
+// ELF32 sao R_386_32 (4 bytes) e R_386_PC32. Os valores numericos coincidem.
 enum class ElfRelocationType : std::uint32_t
 {
-    Absolute64 = 1,   // R_X86_64_64
-    PcRelative32 = 2  // R_X86_64_PC32
+    Absolute = 1,     // R_X86_64_64 / R_386_32
+    PcRelative32 = 2  // R_X86_64_PC32 / R_386_PC32
 };
 
 struct ElfRelocation
@@ -44,12 +48,15 @@ struct ElfSection
     std::vector<ElfRelocation> Relocations;
 };
 
-// Escritor ELF64 relocavel minimo para o alvo x86_64. Produz objetos
-// consumidos pelo BuiltinLinker (SHT_RELA, symtab/strtab e relocacoes
-// R_X86_64_64/PC32).
+// Escritor ELF relocavel minimo para x86 (ELF32) e x86_64 (ELF64). Produz
+// objetos ET_REL consumidos pelo BuiltinLinker: ELF64 usa SHT_RELA e
+// R_X86_64_64/R_X86_64_PC32; ELF32 usa SHT_REL com addend nos dados e
+// R_386_32/R_386_PC32.
 class ElfWriter
 {
 public:
+    explicit ElfWriter(Architecture arch = Architecture::X86_64);
+
     void AddSection(ElfSection section);
     void AddSymbol(ElfSymbol symbol);
     void AddUndefinedSymbol(std::string name);
@@ -59,6 +66,7 @@ public:
     bool Write(const std::filesystem::path& path, std::string& error) const;
 
 private:
+    Architecture m_Arch = Architecture::X86_64;
     std::vector<ElfSection> m_Sections;
     std::vector<ElfSymbol> m_Symbols;
 };

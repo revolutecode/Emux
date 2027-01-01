@@ -2805,7 +2805,7 @@ bool WriteElfObject(
             relocation.Offset = sourceReloc.Offset;
             relocation.Symbol = sourceReloc.Symbol;
             relocation.Type = sourceReloc.Width == 8
-                ? ElfRelocationType::Absolute64
+                ? ElfRelocationType::Absolute
                 : ElfRelocationType::PcRelative32;
             section.Relocations.push_back(std::move(relocation));
         }

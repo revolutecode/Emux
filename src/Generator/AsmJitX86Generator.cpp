@@ -4,6 +4,7 @@
 #include "Emux/Core/ObjectFormat.hpp"
 #include "Emux/Core/SymbolMangling.hpp"
 #include "Emux/Generator/CoffWriter.hpp"
+#include "Emux/Generator/ElfWriter.hpp"
 #include "Emux/Lowering/LoweringContext.hpp"
 
 #include <asmjit/x86.h>
@@ -2449,51 +2450,7 @@ std::uint32_t CoffCharacteristics(const std::string& name)
 namespace
 {
 
-// ---------- Escritor de objetos ELF32 (i386, ET_REL) para o alvo x86-linux-elf ----------
-// Produz um objeto relocavel minimo com secoes .text/.data/.rdata/.bss,
-// tabela de simbolos e secoes .rel.<nome> para relocacoes R_386_32 / R_386_PC32.
-
-struct Elf32SecInfo
-{
-    std::string Name;
-    std::uint32_t Type = 1;            // SHT_PROGBITS
-    std::uint32_t Flags = 0;
-    std::uint32_t Addr = 0;
-    std::uint32_t Offset = 0;
-    std::uint32_t Size = 0;
-    std::uint32_t Align = 4;
-    const std::vector<std::uint8_t>* Data = nullptr;
-    std::vector<OutputRelocation> Relocs;
-};
-
-struct Elf32SymInfo
-{
-    std::string Name;
-    std::uint32_t Value = 0;
-    std::uint16_t Section = 0;         // 0 = SHN_UNDEF
-    std::uint8_t Info = 0;             // bind:type
-};
-
-std::uint8_t Elf32SymInfoFrom(bool isFunction, bool isLocalOrUndef)
-{
-    const std::uint8_t bind = isLocalOrUndef ? 0 : 1;      // LOCAL / GLOBAL
-    const std::uint8_t type = isFunction ? 2 : 0;          // FUNC / NOTYPE
-    return static_cast<std::uint8_t>((bind << 4) | type);
-}
-
-void Elf32Write32(std::vector<std::uint8_t>& buf, std::size_t off, std::uint32_t v)
-{
-    buf[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
-    buf[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
-    buf[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
-    buf[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
-}
-
-void Elf32Write16(std::vector<std::uint8_t>& buf, std::size_t off, std::uint16_t v)
-{
-    buf[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
-    buf[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
-}
+// ---------- Conversao para objeto ELF32 (i386, ET_REL) para o alvo x86-linux-elf ----------
 
 bool WriteElfI386Object(
     const std::vector<OutputSection>& sections,
@@ -2501,314 +2458,55 @@ bool WriteElfI386Object(
     const std::filesystem::path& output,
     std::string& error)
 {
-    // Mapeia secoes de saida para secoes ELF (1-based, como no COFF).
-    std::vector<Elf32SecInfo> secInfos;
-    auto secIndex = [&](const std::string& name) -> std::uint16_t
-    {
-        for (std::size_t i = 0; i < secInfos.size(); ++i)
-            if (secInfos[i].Name == name) return static_cast<std::uint16_t>(i + 1);
-        return 0;
-    };
+    ElfWriter writer(Architecture::X86);
 
-    for (const OutputSection& s : sections)
+    for (const OutputSection& source : sections)
     {
-        Elf32SecInfo info;
-        info.Name = s.Name;
-        info.Size = static_cast<std::uint32_t>(s.Data.size());
-        info.Align = 4;
-        info.Data = &s.Data;
-        info.Relocs = s.Relocations;
+        ElfSection section;
+        section.Name = source.Name;
+        section.Data = source.Data;
+        section.VirtualSize = source.VirtualSize;
 
-        if (s.Name == ".text")
-            info.Flags = 0x6u; // SHF_ALLOC | SHF_EXECINSTR
-        else if (s.Name == ".data")
-            info.Flags = 0x3u; // SHF_ALLOC | SHF_WRITE
-        else if (s.Name == ".rdata")
-            info.Flags = 0x2u; // SHF_ALLOC
-        else if (s.Name == ".bss")
+        for (const OutputRelocation& sourceReloc : source.Relocations)
         {
-            info.Type = 8u;    // SHT_NOBITS
-            info.Flags = 0x3u; // SHF_ALLOC | SHF_WRITE
-            info.Size = s.VirtualSize;
-            info.Data = nullptr;
+            ElfRelocation relocation;
+            relocation.Offset = sourceReloc.Offset;
+            relocation.Symbol = sourceReloc.Symbol;
+            relocation.Type = sourceReloc.IsRelative
+                ? ElfRelocationType::PcRelative32
+                : ElfRelocationType::Absolute;
+            section.Relocations.push_back(std::move(relocation));
         }
-        secInfos.push_back(std::move(info));
+
+        writer.AddSection(std::move(section));
     }
 
-    // Simbolos: exportados/globais definidos + undefs para referencias.
-    std::vector<Elf32SymInfo> symInfos;
-    symInfos.push_back(Elf32SymInfo{}); // simbolo 0: STN_UNDEF
-    auto addSym = [&](std::string name, std::uint32_t value, std::uint16_t section,
-                      bool isFunction, bool isLocalOrUndef)
+    for (const OutputSymbol& source : symbols)
     {
-        Elf32SymInfo sym;
-        sym.Name = std::move(name);
-        sym.Value = value;
-        sym.Section = section;
-        sym.Info = Elf32SymInfoFrom(isFunction, isLocalOrUndef);
-        symInfos.push_back(std::move(sym));
-    };
-
-    for (const OutputSymbol& s : symbols)
-    {
-        const bool isLocal = !s.IsExported && s.Section != 0;
-        addSym(s.Name, s.Value, static_cast<std::uint16_t>(s.Section), s.IsFunction, isLocal);
+        ElfSymbol symbol;
+        symbol.Name = source.Name;
+        symbol.Section = source.Section;
+        symbol.Value = source.Value;
+        symbol.IsFunction = source.IsFunction;
+        symbol.IsExported = source.IsExported;
+        writer.AddSymbol(std::move(symbol));
     }
 
-    // Garante que todo simbolo referenciado nas relocs exista na tabela.
-    for (const OutputSection& s : sections)
+    // Garante que todo o simbolo referenciado nas relocacoes existe na
+    // tabela, mesmo que o emissor nao o tenha listado explicitamente.
+    for (const OutputSection& source : sections)
     {
-        std::uint16_t sIdx = secIndex(s.Name);
-        if (sIdx == 0) continue;
-        for (const OutputRelocation& r : s.Relocations)
+        for (const OutputRelocation& relocation : source.Relocations)
         {
-            bool found = false;
-            for (const Elf32SymInfo& sym : symInfos)
+            if (!writer.HasSymbol(relocation.Symbol))
             {
-                if (sym.Name == r.Symbol) { found = true; break; }
-            }
-            if (!found)
-            {
-                Elf32SymInfo usym;
-                usym.Name = r.Symbol;
-                usym.Value = 0;
-                usym.Section = 0;
-                usym.Info = Elf32SymInfoFrom(false, false); // GLOBAL NOTYPE (undef)
-                symInfos.push_back(std::move(usym));
+                writer.AddUndefinedSymbol(relocation.Symbol);
             }
         }
     }
 
-    // ELF exige todos os simbolos locais antes dos globais. O simbolo 0
-    // (STN_UNDEF) fica sempre na posicao 0.
-    std::stable_partition(symInfos.begin() + 1, symInfos.end(),
-        [](const Elf32SymInfo& s) { return (s.Info >> 4) == 0; });
-    std::uint32_t localSymCount = 0;
-    for (const Elf32SymInfo& sym : symInfos)
-        if ((sym.Info >> 4) == 0) ++localSymCount;
-
-    // Tabelas de strings.
-    std::vector<std::uint8_t> shstrtab = { 0 };
-    std::vector<std::uint8_t> strtab = { 0 };
-    auto addShStr = [&](std::string_view s) -> std::uint32_t
-    {
-        std::uint32_t off = static_cast<std::uint32_t>(shstrtab.size());
-        shstrtab.insert(shstrtab.end(), s.begin(), s.end());
-        shstrtab.push_back(0);
-        return off;
-    };
-    auto addStr = [&](std::string_view s) -> std::uint32_t
-    {
-        if (s.empty()) return 0;
-        std::uint32_t off = static_cast<std::uint32_t>(strtab.size());
-        strtab.insert(strtab.end(), s.begin(), s.end());
-        strtab.push_back(0);
-        return off;
-    };
-
-    std::vector<std::uint32_t> shNameOffs(secInfos.size());
-    for (std::size_t i = 0; i < secInfos.size(); ++i)
-        shNameOffs[i] = addShStr(secInfos[i].Name);
-    const std::uint32_t shstrNameOff = addShStr(".shstrtab");
-    const std::uint32_t symtabNameOff = addShStr(".symtab");
-    const std::uint32_t strtabNameOff = addShStr(".strtab");
-    std::vector<std::uint32_t> symNameOffs(symInfos.size(), 0);
-    for (std::size_t i = 0; i < symInfos.size(); ++i)
-        symNameOffs[i] = addStr(symInfos[i].Name);
-
-    // Nomes das secoes .rel.* (precisam estar no shstrtab antes de escrever os shdrs).
-    std::vector<std::uint32_t> relNameOffs(secInfos.size(), 0);
-    std::size_t numRelSecs = 0;
-    for (std::size_t i = 0; i < secInfos.size(); ++i)
-    {
-        if (secInfos[i].Relocs.empty()) continue;
-        ++numRelSecs;
-        std::string relName = ".rel." + secInfos[i].Name;
-        relNameOffs[i] = addShStr(relName.c_str());
-    }
-
-    const std::uint16_t eShnum = static_cast<std::uint16_t>(1 + secInfos.size() + 3 + numRelSecs);
-    const std::uint16_t eShstrndx = static_cast<std::uint16_t>(1 + secInfos.size());
-
-    const std::size_t ehdrSize = 52;
-    const std::size_t shdrSize = 40;
-    const std::size_t symSize = 16;
-    const std::size_t relSize = 8;
-
-    // Layout de offsets de arquivo.
-    std::size_t curOff = ehdrSize + static_cast<std::size_t>(eShnum) * shdrSize;
-    curOff = (curOff + 15) & ~15; // alinhar inicio dos dados
-
-    for (Elf32SecInfo& info : secInfos)
-    {
-        info.Offset = static_cast<std::uint32_t>(curOff);
-        if (info.Data && !info.Data->empty())
-            curOff += info.Data->size();
-        curOff = (curOff + info.Align - 1) & ~(info.Align - 1);
-    }
-
-    const std::uint32_t shstrOff = static_cast<std::uint32_t>(curOff);
-    curOff += shstrtab.size();
-    curOff = (curOff + 3) & ~3;
-
-    const std::uint32_t symtabOff = static_cast<std::uint32_t>(curOff);
-    curOff += static_cast<std::size_t>(symInfos.size()) * symSize;
-    curOff = (curOff + 3) & ~3;
-
-    const std::uint32_t strtabOff = static_cast<std::uint32_t>(curOff);
-    curOff += strtab.size();
-
-    std::vector<std::uint32_t> relSecOff(secInfos.size(), 0);
-    curOff = (curOff + 3) & ~static_cast<std::size_t>(3);
-    for (std::size_t i = 0; i < secInfos.size(); ++i)
-    {
-        if (secInfos[i].Relocs.empty()) continue;
-        relSecOff[i] = static_cast<std::uint32_t>(curOff);
-        curOff += static_cast<std::size_t>(secInfos[i].Relocs.size()) * relSize;
-    }
-
-    std::vector<std::uint8_t> image(static_cast<std::size_t>(curOff), 0);
-
-    // Ehdr ELF32 (52 bytes).
-    image[0] = 0x7F; image[1] = 'E'; image[2] = 'L'; image[3] = 'F';
-    image[4] = 1; image[5] = 1; image[6] = 1; // ELFCLASS32, ELFDATA2LSB, EV_CURRENT
-    Elf32Write16(image, 16, 1u); // ET_REL
-    Elf32Write16(image, 18, 3u); // EM_386
-    Elf32Write32(image, 20, 1u); // e_version
-    Elf32Write32(image, 24, 0u); // e_entry
-    Elf32Write32(image, 28, 0u); // e_phoff (sem program headers)
-    Elf32Write32(image, 32, static_cast<std::uint32_t>(ehdrSize)); // e_shoff
-    Elf32Write32(image, 36, 0u); // e_flags
-    Elf32Write16(image, 40, static_cast<std::uint16_t>(ehdrSize)); // e_ehsize
-    Elf32Write16(image, 42, 0u); // e_phentsize
-    Elf32Write16(image, 44, 0u); // e_phnum
-    Elf32Write16(image, 46, static_cast<std::uint16_t>(shdrSize)); // e_shentsize
-    Elf32Write16(image, 48, eShnum); // e_shnum
-    Elf32Write16(image, 50, eShstrndx); // e_shstrndx
-
-    auto writeShdr = [&](std::size_t idx, std::uint32_t name, std::uint32_t type,
-                         std::uint32_t flags, std::uint32_t addr, std::uint32_t offset,
-                         std::uint32_t size, std::uint32_t link, std::uint32_t info,
-                         std::uint32_t align, std::uint32_t entsize)
-    {
-        std::size_t off = ehdrSize + idx * shdrSize;
-        Elf32Write32(image, off + 0, name);
-        Elf32Write32(image, off + 4, type);
-        Elf32Write32(image, off + 8, flags);
-        Elf32Write32(image, off + 12, addr);
-        Elf32Write32(image, off + 16, offset);
-        Elf32Write32(image, off + 20, size);
-        Elf32Write32(image, off + 24, link);
-        Elf32Write32(image, off + 28, info);
-        Elf32Write32(image, off + 32, align);
-        Elf32Write32(image, off + 36, entsize);
-    };
-
-    // SHN_NULL (index 0)
-    writeShdr(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    // Secoes de saida (indices 1..N)
-    for (std::size_t i = 0; i < secInfos.size(); ++i)
-    {
-        const Elf32SecInfo& info = secInfos[i];
-        std::uint32_t entSize = (info.Type == 8u) ? 0u : 4u;
-        writeShdr(i + 1, shNameOffs[i], info.Type, info.Flags, info.Addr,
-                  info.Offset, info.Size, 0, 0, info.Align, entSize);
-    }
-    // .shstrtab
-    std::size_t shstrIdx = 1 + secInfos.size();
-    writeShdr(shstrIdx, shstrNameOff, 3, 0, 0, shstrOff,
-              static_cast<std::uint32_t>(shstrtab.size()), 0, 0, 1, 0);
-    // .symtab
-    std::size_t symtabIdx = shstrIdx + 1;
-    std::size_t strtabIdx = symtabIdx + 1;
-    writeShdr(symtabIdx, symtabNameOff, 2, 0, 0, symtabOff,
-              static_cast<std::uint32_t>(symInfos.size() * symSize),
-              static_cast<std::uint32_t>(strtabIdx), localSymCount,
-              4, symSize);
-    // .strtab
-    writeShdr(strtabIdx, strtabNameOff, 3, 0, 0, strtabOff,
-              static_cast<std::uint32_t>(strtab.size()), 0, 0, 1, 0);
-    // Secoes .rel.<nome>
-    std::size_t relIdx = strtabIdx + 1;
-    for (std::size_t i = 0; i < secInfos.size(); ++i)
-    {
-        if (secInfos[i].Relocs.empty()) continue;
-        writeShdr(relIdx, relNameOffs[i], 9, 0, 0, relSecOff[i], // SHT_REL = 9
-                  static_cast<std::uint32_t>(secInfos[i].Relocs.size() * relSize),
-                  static_cast<std::uint32_t>(symtabIdx), // sh_link = .symtab
-                  static_cast<std::uint32_t>(i + 1),     // sh_info = secao alvo
-                  4, relSize);
-        ++relIdx;
-    }
-
-    // Dados das secoes de saida.
-    for (const Elf32SecInfo& info : secInfos)
-    {
-        if (info.Data && !info.Data->empty())
-            std::memcpy(image.data() + info.Offset, info.Data->data(), info.Data->size());
-    }
-
-    // shstrtab
-    std::memcpy(image.data() + shstrOff, shstrtab.data(), shstrtab.size());
-    // symtab
-    std::size_t symWrite = symtabOff;
-    for (std::size_t i = 0; i < symInfos.size(); ++i)
-    {
-        const Elf32SymInfo& sym = symInfos[i];
-        Elf32Write32(image, symWrite + 0, symNameOffs[i]);
-        Elf32Write32(image, symWrite + 4, sym.Value);
-        Elf32Write32(image, symWrite + 8, 0u);
-        image[symWrite + 12] = sym.Info;
-        image[symWrite + 13] = 0;
-        Elf32Write16(image, symWrite + 14, sym.Section);
-        symWrite += symSize;
-    }
-    // strtab
-    std::memcpy(image.data() + strtabOff, strtab.data(), strtab.size());
-    // secoes .rel.<nome>
-    for (std::size_t i = 0; i < secInfos.size(); ++i)
-    {
-        if (secInfos[i].Relocs.empty()) continue;
-        std::size_t relWrite = relSecOff[i];
-        for (const OutputRelocation& r : secInfos[i].Relocs)
-        {
-            // Resolve indice do simbolo.
-            std::uint32_t symIdx = 0;
-            for (std::size_t j = 0; j < symInfos.size(); ++j)
-            {
-                if (symInfos[j].Name == r.Symbol) { symIdx = static_cast<std::uint32_t>(j); break; }
-            }
-            if (r.IsRelative)
-            {
-                // SHT_REL nao tem campo addend: o addend fica embutido nos
-                // bytes da secao. Para chamadas PC-relative (E8 disp32), o
-                // addend padrao e -4 (o CPU soma o disp ao PC apos a instrucao).
-                Elf32Write32(image,
-                    static_cast<std::size_t>(secInfos[i].Offset) + r.Offset,
-                    0xFFFFFFFCu);
-            }
-            Elf32Write32(image, relWrite + 0, r.Offset);
-            // ELF32 r_info = (sym << 8) | type
-            Elf32Write32(image, relWrite + 4, (symIdx << 8) | (r.IsRelative ? 2u : 1u));
-            relWrite += relSize;
-        }
-    }
-
-    std::ofstream out(output, std::ios::binary | std::ios::trunc);
-    if (!out)
-    {
-        error = "could not open output '" + output.string() + "'.";
-        return false;
-    }
-    out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
-    if (!out)
-    {
-        error = "could not write output '" + output.string() + "'.";
-        return false;
-    }
-    return true;
+    return writer.Write(output, error);
 }
-
 } // namespace
 
 bool WriteCoffI386Object(

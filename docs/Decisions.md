@@ -2703,3 +2703,22 @@ de versao/object_format).
   conhecidas de tipos x86_64-only e C embutido; `project_c_sources` e
   `project_c_variadic` (exit 42) passam em PE e ELF64. `object_format`
   permanece 22 (sem mudanca de gramatica Exir, layout `.emo` ou ABI interna).
+
+=== 2027-01-02: ElfWriter generalizado para ELF32/ELF64 ===
+
+- `ElfWriter` passa a receber `Architecture` no construtor (padrao
+  `Architecture::X86_64`): ELF64 mantem `Elf64_Ehdr/Shdr/Sym` e `SHT_RELA`
+  (`R_X86_64_64`/`R_X86_64_PC32`); ELF32 emite `Elf32_Ehdr/Shdr/Sym`,
+  `SHT_REL` (`R_386_32`/`R_386_PC32`) e o addend PC-relative -4 embutido nos
+  dados da seccao alvo. `ElfRelocationType::Absolute64` passa a `Absolute`
+  (valor 1 em ambos os formatos; 8 bytes em ELF64, 4 em ELF32).
+- O escritor ELF32 dedicado de `AsmJitX86Generator.cpp`
+  (`WriteElfI386Object` + estruturas `Elf32*`) foi removido; o gerador
+  converte `OutputSection`/`OutputSymbol` para `ElfSection`/`ElfSymbol` e usa
+  `ElfWriter(Architecture::X86)`, tal como o `AsmJitX64Generator` usa o mesmo
+  escritor para ELF64. `CompilerDriver` continua a usar o construtor por
+  omissao (ELF64) para o stub `emux_entry`.
+- Validacao: build release ok; suite default e `x86_64-windows-pe` 139/139;
+  `x86_64-linux-elf` via WSL 96/96; `x86-windows-pe` 112/139;
+  `x86-linux-elf` via WSL 85/96 (falhas conhecidas x86_64-only/C embutido,
+  sem regressoes face ao commit anterior).
