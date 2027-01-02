@@ -839,6 +839,11 @@
       ]
     },
     {
+      "name": "exec_struct_lock",
+      "path": "src/exec/exec_struct_lock.emx",
+      "exit": 42
+    },
+    {
       "name": "exec_atomic_exchange",
       "path": "src/exec/exec_atomic_exchange.emx",
       "exit": 0,

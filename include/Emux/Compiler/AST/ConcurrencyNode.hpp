@@ -2,6 +2,8 @@
 
 #include <Emux/Compiler/AST/Node.hpp>
 #include <Emux/Compiler/Token.hpp>
+#include <Emux/Compiler/Semantic/Type.hpp>
+#include <string>
 
 namespace Emux
 {
@@ -41,6 +43,18 @@ public:
     {
         return m_Kind;
     }
+
+    // Metadados preenchidos pela semantica para lock estrutural (Q20):
+    //   lock expr { .metodo(...) }
+    // quando 'expr' e uma struct (ou ponteiro) com metodos lock() e unlock().
+    bool IsStructLock = false;
+    bool LockTakesPointer = false;
+    bool UnlockOnGuard = false;
+    bool UnlockTakesPointer = false;
+    std::string LockFuncName;
+    std::string UnlockFuncName;
+    std::string GuardLocalName;
+    Type GuardType;
 
 private:
     ConcurrencyKind m_Kind;

@@ -821,7 +821,8 @@ void SemanticAnalyzer::RegisterDeclarations()
     for (Node* child : TopLevelNodes(m_Program))
     {
         if (!child || child->GetType() != NodeType::Function) continue;
-        DeclareFunction(*static_cast<FunctionNode*>(child));
+        auto* fn = static_cast<FunctionNode*>(child);
+        DeclareFunction(*fn, fn->IsMethod ? m_Semantic.ModuleName : std::string{});
     }
 
     // Registra métodos Go-style de structs como funções na tabela de símbolos.
@@ -6408,14 +6409,115 @@ Type SemanticAnalyzer::AnalyzeExpression(
             {
                 case ConcurrencyKind::Lock:
                 {
-                    // lock mtx { bloco }: analisa o mutex e o bloco.
-                    if (node.Children.size() >= 1 && node.Children[0])
+                    auto& concNode = static_cast<ConcurrencyNode&>(node);
+                    Type targetType = Type::MakeInvalid();
+                    if (concNode.Children.size() >= 1 && concNode.Children[0])
                     {
-                        AnalyzeExpression(*node.Children[0]);
+                        targetType = AnalyzeExpression(*concNode.Children[0]);
                     }
-                    if (node.Children.size() >= 2 && node.Children[1])
+
+                    // Lock estrutural (Q20): se o alvo for uma struct (ou ponteiro
+                    // para struct) com metodos lock() e unlock(), guarda o retorno
+                    // em '__emux_lock_target' para acesso implicito via '.'.
+                    Type baseType = targetType.IsPointer() && targetType.Pointee()
+                        ? *targetType.Pointee()
+                        : targetType;
+                    const StructInfo* targetStruct = baseType.IsValid() ? FindStruct(baseType) : nullptr;
+                    bool hasLockMethod = false;
+                    if (targetStruct)
                     {
-                        AnalyzeStatements(static_cast<BlockNode*>(node.Children[1].get())->Statements);
+                        for (const auto& m : targetStruct->Methods)
+                        {
+                            if (m.Name == "lock")
+                            {
+                                hasLockMethod = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (hasLockMethod && targetStruct)
+                    {
+                        const std::string lockFnName = targetStruct->Name + "::lock";
+                        auto lockIt = m_Semantic.Functions.find(lockFnName);
+                        if (lockIt != m_Semantic.Functions.end() && !lockIt->second.ParameterTypes.empty())
+                        {
+                            const FunctionSignature& lockSig = lockIt->second;
+                            const Type& retTy = lockSig.ReturnType;
+                            const bool hasGuard = retTy.IsValid() && !retTy.IsVoid();
+
+                            std::string unlockFnName;
+                            bool unlockOnGuard = false;
+                            bool unlockTakesPtr = false;
+
+                            if (hasGuard)
+                            {
+                                const Type guardBase = retTy.IsPointer() && retTy.Pointee()
+                                    ? *retTy.Pointee() : retTy;
+                                if (const StructInfo* guardStruct = FindStruct(guardBase))
+                                {
+                                    for (const auto& m : guardStruct->Methods)
+                                    {
+                                        if (m.Name == "unlock")
+                                        {
+                                            unlockFnName = guardStruct->Name + "::unlock";
+                                            unlockOnGuard = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if (unlockFnName.empty())
+                            {
+                                for (const auto& m : targetStruct->Methods)
+                                {
+                                    if (m.Name == "unlock")
+                                    {
+                                        unlockFnName = targetStruct->Name + "::unlock";
+                                        unlockOnGuard = false;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if (!unlockFnName.empty())
+                            {
+                                if (auto unlockIt = m_Semantic.Functions.find(unlockFnName);
+                                    unlockIt != m_Semantic.Functions.end() &&
+                                    !unlockIt->second.ParameterTypes.empty())
+                                {
+                                    unlockTakesPtr = unlockIt->second.ParameterTypes[0].IsPointer();
+                                }
+
+                                concNode.IsStructLock = true;
+                                concNode.LockFuncName = lockFnName;
+                                concNode.LockTakesPointer = lockSig.ParameterTypes[0].IsPointer();
+                                concNode.UnlockFuncName = unlockFnName;
+                                concNode.UnlockOnGuard = unlockOnGuard;
+                                concNode.UnlockTakesPointer = unlockTakesPtr;
+                                concNode.GuardLocalName = "__emux_lock_target";
+                                concNode.GuardType = hasGuard ? retTy : targetType;
+
+                                const auto prevIt = m_Semantic.Variables.find("__emux_lock_target");
+                                const bool hadPrev = prevIt != m_Semantic.Variables.end();
+                                const Type prevType = hadPrev ? prevIt->second : Type::MakeInvalid();
+                                m_Semantic.Variables["__emux_lock_target"] = concNode.GuardType;
+
+                                if (concNode.Children.size() >= 2 && concNode.Children[1])
+                                {
+                                    AnalyzeStatements(static_cast<BlockNode*>(concNode.Children[1].get())->Statements);
+                                }
+
+                                if (hadPrev) m_Semantic.Variables["__emux_lock_target"] = prevType;
+                                else m_Semantic.Variables.erase("__emux_lock_target");
+                                break;
+                            }
+                        }
+                    }
+
+                    if (concNode.Children.size() >= 2 && concNode.Children[1])
+                    {
+                        AnalyzeStatements(static_cast<BlockNode*>(concNode.Children[1].get())->Statements);
                     }
                     break;
                 }

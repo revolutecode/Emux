@@ -87,8 +87,19 @@ public:
     {
         Exir::BasicBlock* BreakBlock = nullptr;
         Exir::BasicBlock* ContinueBlock = nullptr;
+        std::size_t LockDepth = 0;
     };
     std::vector<LoopTargets> loopStack;
+
+    // Pilha de locks estruturais ativos para emitir unlock() em
+    // return / break / continue / fim do bloco (decisao Q20).
+    struct LockCleanup
+    {
+        std::string UnlockFuncName;
+        Exir::Value Arg;
+        bool TakesPointer = false;
+    };
+    std::vector<LockCleanup> lockCleanupStack;
 
     const LoopTargets* InnerLoop() const
     {

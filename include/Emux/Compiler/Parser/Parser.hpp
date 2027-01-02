@@ -273,6 +273,7 @@ private:
     std::vector<RenameEntry> m_FileRenames;
     std::vector<RenameEntry> m_ModuleRenames;
     std::vector<std::vector<RenameEntry>> m_BlockRenames;
+    int m_LockDepth = 0;
 
     void PushRenameScope();
     void PopRenameScope();

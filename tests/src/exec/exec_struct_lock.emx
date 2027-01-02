@@ -1,0 +1,46 @@
+// case: exec_struct_lock - LockNode estrutural com '.' implicito (Q20)
+[Main]
+
+global struct counter_guard {
+    c : counter*
+}
+
+global struct counter {
+    val   : i32
+    locks : i32
+    held  : i32
+}
+
+global (c : counter*) lock() counter_guard {
+    c.locks = c.locks + 1
+    c.held = c.held + 1
+    local g : counter_guard
+    g.c = c
+    return g
+}
+
+global (g : counter_guard*) add(x : i32) void {
+    g.c.val = g.c.val + x
+}
+
+global (g : counter_guard*) unlock() void {
+    g.c.held = g.c.held - 1
+}
+
+global Start() i32 {
+    local c : counter
+    c.val = 0
+    c.locks = 0
+    c.held = 0
+
+    lock c {
+        .add(10)
+        .add(30)
+    }
+
+    // locks == 1, held == 0, val == 40 -> 40 + 1 + 1 = 42
+    if (c.held == 0 && c.locks == 1) {
+        return c.val + 2
+    }
+    return 1
+}

@@ -1952,8 +1952,9 @@ std::optional<MethodDecl> Parser::ParseMethod()
         return std::nullopt;
     }
 
-    // Nome do metodo
-    if (!Check(TokenType::Identifier))
+    // Nome do metodo (tambem aceita 'lock'/'unlock' como nomes contextuais para
+    // permitir structs compatíveis com LockNode estrutural — Q20).
+    if (!Check(TokenType::Identifier) && !Check(TokenType::Lock) && !Check(TokenType::Unlock))
     {
         m_Context.Diagnostics.Add(
             DiagnosticLevel::Error,
@@ -1964,6 +1965,7 @@ std::optional<MethodDecl> Parser::ParseMethod()
         return std::nullopt;
     }
     Token methodName = Current();
+    methodName.Type = TokenType::Identifier;
     Advance(); // Consome o nome do metodo
 
     auto funcNode = std::make_unique<FunctionNode>(
@@ -2689,6 +2691,23 @@ std::unique_ptr<Node> Parser::ParsePrimary()
         return ParsePostfix(std::move(concurrencyNode));
     }
 
+    // 3.9. Acesso implicito ao guard de um lock estrutural: lock s { .write(...) }
+    if (m_LockDepth > 0 && Check(TokenType::Dot) &&
+        (Peek(1).Type == TokenType::Identifier ||
+         Peek(1).Type == TokenType::Lock ||
+         Peek(1).Type == TokenType::Unlock))
+    {
+        const SourceLocation dotLoc = Current().Location;
+        Advance(); // consome '.'
+        Token fieldTok = Current();
+        fieldTok.Type = TokenType::Identifier;
+        Advance(); // consome identificador
+        Token targetTok{ TokenType::Identifier, "__emux_lock_target", dotLoc };
+        auto base = std::make_unique<VariableCallNode>(targetTok, dotLoc);
+        auto member = std::make_unique<MemberAccessNode>(std::move(base), fieldTok, dotLoc);
+        return ParsePostfix(std::move(member));
+    }
+
     // 4. Identificadores (Variáveis e Chamadas de Função)
     if (Check(TokenType::Identifier))
     {
@@ -2844,21 +2863,33 @@ std::unique_ptr<Node> Parser::ParsePostfix(std::unique_ptr<Node> base)
             continue;
         }
 
-        // Acesso a campo: base.campo (encadeavel: s.inner.x).
+        // Acesso a campo/metodo: base.campo (encadeavel: s.inner.x).
+        // Aceita tambem 'lock' e 'unlock' como nomes contextuais (Q20).
         if (Check(TokenType::Dot))
         {
             Advance(); // Consome '.'
 
-            auto field = Consume(TokenType::Identifier, "Expected field name after '.'.");
-            if (!field)
+            Token fieldTok;
+            if (Check(TokenType::Identifier) || Check(TokenType::Lock) || Check(TokenType::Unlock))
             {
+                fieldTok = Current();
+                fieldTok.Type = TokenType::Identifier;
+                Advance();
+            }
+            else
+            {
+                m_Context.Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    Current().Location,
+                    "Expected field name after '.'."
+                );
                 Synchronize();
                 break;
             }
 
             base = std::make_unique<MemberAccessNode>(
                 std::move(base),
-                *field,
+                fieldTok,
                 location
             );
             continue;
@@ -4307,7 +4338,10 @@ void Parser::ParseStatement(Node& node)
 
             // ParseBlock consome o '{' e o '}' do corpo do lock.
             auto body = std::make_unique<BlockNode>(Current().Location);
-            if (!ParseBlock(*body))
+            ++m_LockDepth;
+            const bool parsedLockBody = ParseBlock(*body);
+            --m_LockDepth;
+            if (!parsedLockBody)
             {
                 Synchronize();
                 return;

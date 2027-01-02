@@ -1011,6 +1011,108 @@ void Lowering::LowerStatements(const std::vector<NodePtr>& statements)
                 {
                     case ConcurrencyKind::Lock:
                     {
+                        if (concNode.IsStructLock)
+                        {
+                            // Lock estrutural (decisao Q20):
+                            //   lock expr { .metodo(...) }
+                            // 1. Avalia o alvo (ponteiro ou valor).
+                            Exir::Value lockArg;
+                            if (concNode.LockTakesPointer)
+                            {
+                                lockArg = ExpressionLowering::GetAddress(*concNode.Children[0], *m_Context).Val;
+                            }
+                            else
+                            {
+                                lockArg = ExpressionLowering::GetValue(*concNode.Children[0], *m_Context).Val;
+                            }
+
+                            // 2. Chama expr.lock() e guarda o retorno (guard) se houver.
+                            const bool hasGuard = concNode.GuardType.IsValid() && !concNode.GuardType.IsVoid();
+                            Exir::Value guardLocalPtr;
+                            if (hasGuard)
+                            {
+                                const std::uint32_t guardBytes = std::max<std::uint32_t>(
+                                    concNode.GuardType.Representation().GetByteSize(), 1);
+                                const std::uint32_t guardSlot = m_Context->NewRegionLocal(guardBytes);
+                                m_Context->localSlotIds[concNode.GuardLocalName] = guardSlot;
+                                m_Context->localTypes[concNode.GuardLocalName] = concNode.GuardType;
+                                guardLocalPtr = ExpressionLowering::AddressOfLocal(
+                                    *m_Context, guardSlot, concNode.GuardType).Val;
+
+                                Exir::Instruction lockCall;
+                                lockCall.Op = Exir::OpCode::Call;
+                                lockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+                                lockCall.Extra->Text = LoweringContext::ReplaceDoublePoints(concNode.LockFuncName);
+                                if (ExpressionLowering::AbiUsesPointer(concNode.GuardType, m_Context->pointerBits))
+                                {
+                                    lockCall.ResultTy = Exir::Type::MakeVoid();
+                                    lockCall.DstId = m_Context->NewTempId();
+                                    lockCall.Extra->Arguments.push_back(guardLocalPtr);
+                                    lockCall.Extra->Arguments.push_back(lockArg);
+                                    m_Context->Emit(std::move(lockCall));
+                                }
+                                else
+                                {
+                                    const Exir::Type exirRet = ToExirType(concNode.GuardType);
+                                    const std::uint32_t retId = m_Context->NewTempId();
+                                    lockCall.ResultTy = exirRet;
+                                    lockCall.DstId = retId;
+                                    lockCall.Extra->Arguments.push_back(lockArg);
+                                    m_Context->Emit(std::move(lockCall));
+
+                                    Exir::Instruction storeGuard;
+                                    storeGuard.Op = Exir::OpCode::Store;
+                                    storeGuard.ResultTy = exirRet;
+                                    storeGuard.Operands[0] = Exir::Value::MakeTemp(retId, exirRet);
+                                    storeGuard.Operands[1] = guardLocalPtr;
+                                    m_Context->Emit(std::move(storeGuard));
+                                }
+                            }
+                            else
+                            {
+                                Exir::Instruction lockCall;
+                                lockCall.Op = Exir::OpCode::Call;
+                                lockCall.ResultTy = Exir::Type::MakeVoid();
+                                lockCall.DstId = m_Context->NewTempId();
+                                lockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+                                lockCall.Extra->Text = LoweringContext::ReplaceDoublePoints(concNode.LockFuncName);
+                                lockCall.Extra->Arguments.push_back(lockArg);
+                                m_Context->Emit(std::move(lockCall));
+                            }
+
+                            // 3. Registra cleanup para return / break / continue / fim do bloco.
+                            LoweringContext::LockCleanup cleanup;
+                            cleanup.UnlockFuncName = LoweringContext::ReplaceDoublePoints(concNode.UnlockFuncName);
+                            cleanup.TakesPointer = concNode.UnlockTakesPointer;
+                            if (concNode.UnlockOnGuard && hasGuard)
+                            {
+                                cleanup.Arg = guardLocalPtr;
+                            }
+                            else
+                            {
+                                cleanup.Arg = lockArg;
+                            }
+                            m_Context->lockCleanupStack.push_back(cleanup);
+
+                            // 4. Executa o bloco.
+                            LowerStatements(static_cast<const BlockNode&>(*concNode.Children[1]).Statements);
+
+                            // 5. Emite unlock() se o bloco nao terminou por return/break/continue.
+                            m_Context->lockCleanupStack.pop_back();
+                            if (m_Context->CurrentBlock && !m_Context->CurrentBlock->Terminator.IsTerminator())
+                            {
+                                Exir::Instruction unlockCall;
+                                unlockCall.Op = Exir::OpCode::Call;
+                                unlockCall.ResultTy = Exir::Type::MakeVoid();
+                                unlockCall.DstId = m_Context->NewTempId();
+                                unlockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+                                unlockCall.Extra->Text = cleanup.UnlockFuncName;
+                                unlockCall.Extra->Arguments.push_back(cleanup.Arg);
+                                m_Context->Emit(std::move(unlockCall));
+                            }
+                            break;
+                        }
+
                         // lock mtx { bloco }
                         // 1. Obtem o endereco do mutex.
                         ExpressionLowering::ExprResult mtxAddr = ExpressionLowering::GetAddress(*concNode.Children[0], *m_Context);
@@ -1590,6 +1692,20 @@ void Lowering::LowerReturn(const ReturnNode& node)
     {
         auto val = ExpressionLowering::GetValue(*node.Children[0], *m_Context);
 
+        // Emite unlock() de todos os locks estruturais ativos antes do return.
+        for (auto it = m_Context->lockCleanupStack.rbegin();
+             it != m_Context->lockCleanupStack.rend(); ++it)
+        {
+            Exir::Instruction unlockCall;
+            unlockCall.Op = Exir::OpCode::Call;
+            unlockCall.ResultTy = Exir::Type::MakeVoid();
+            unlockCall.DstId = m_Context->NewTempId();
+            unlockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+            unlockCall.Extra->Text = it->UnlockFuncName;
+            unlockCall.Extra->Arguments.push_back(it->Arg);
+            m_Context->Emit(std::move(unlockCall));
+        }
+
         // Retorno por ponteiro oculto (sret): GetValue devolve o endereco da
         // regiao de origem; copia os bytes para o destino do chamador e
         // termina com 'ret void'.
@@ -1793,7 +1909,7 @@ void Lowering::LowerFor(const ForNode& node)
     }
 
     // Body
-    m_Context->loopStack.push_back({ exitBb, stepBb });
+    m_Context->loopStack.push_back({ exitBb, stepBb, m_Context->lockCleanupStack.size() });
     m_Context->SetInsertPoint(bodyBb);
     if (node.Body)
     {
@@ -1840,6 +1956,21 @@ void Lowering::LowerBreakContinue(const Node& node)
     if (!target)
     {
         return;
+    }
+
+    // Emite unlock() para locks estruturais abertos dentro do loop antes de
+    // saltar com break/continue (sem alterar a pilha para os ramos seguintes).
+    for (std::size_t i = m_Context->lockCleanupStack.size(); i > loop->LockDepth; --i)
+    {
+        const auto& cleanup = m_Context->lockCleanupStack[i - 1];
+        Exir::Instruction unlockCall;
+        unlockCall.Op = Exir::OpCode::Call;
+        unlockCall.ResultTy = Exir::Type::MakeVoid();
+        unlockCall.DstId = m_Context->NewTempId();
+        unlockCall.Extra = std::make_unique<Exir::InstructionExtra>();
+        unlockCall.Extra->Text = cleanup.UnlockFuncName;
+        unlockCall.Extra->Arguments.push_back(cleanup.Arg);
+        m_Context->Emit(std::move(unlockCall));
     }
 
     Exir::Instruction brInst;
