@@ -1,0 +1,64 @@
+// Codigo de status estruturado da STD (tipo nominal [[restrict]]).
+// Layout de 32 bits:
+//   bit 31      : severidade (0 = ok/info, 1 = erro)
+//   bits 30..16 : subsistema / facility (15 bits)
+//   bits 15..0  : codigo especifico (16 bits)
+// Zero (0) representa sucesso (ok).
+
+#ifndef EMUX_STD_STATUS
+#define EMUX_STD_STATUS
+
+[std]
+
+enum status_facility : u32 {
+    ok          = 0,
+    io          = 1,
+    fs          = 2,
+    mem         = 3,
+    str         = 4,
+    os          = 5,
+    parse       = 6,
+    concurrency = 7
+}
+
+[[restrict]]
+global struct status {
+    raw : u32
+}
+
+global make_status(is_error : u32, facility : status_facility, code : u32) status {
+    local s : status
+    local fac : u32 = static_cast<u32>(facility)
+    s.raw = ((is_error & 1) << 31) | ((fac & 0x7FFF) << 16) | (code & 0xFFFF)
+    return s
+}
+
+global status_ok() status {
+    return make_status(0, status_facility::ok, 0)
+}
+
+global status_err(facility : status_facility, code : u32) status {
+    return make_status(1, facility, code)
+}
+
+global (s : status) is_ok() bool {
+    return static_cast<bool>((s.raw & 0x80000000) == 0)
+}
+
+global (s : status) is_err() bool {
+    return static_cast<bool>((s.raw & 0x80000000) != 0)
+}
+
+global (s : status) severity() u32 {
+    return (s.raw >> 31) & 1
+}
+
+global (s : status) facility() status_facility {
+    return static_cast<status_facility>((s.raw >> 16) & 0x7FFF)
+}
+
+global (s : status) code() u32 {
+    return s.raw & 0xFFFF
+}
+
+#endif

@@ -327,6 +327,11 @@
       ]
     },
     {
+      "name": "exec_std_status_strcmp",
+      "path": "src/exec/exec_std_status_strcmp.emx",
+      "exit": 42
+    },
+    {
       "name": "exec_std",
       "path": "src/exec/exec_std.emx",
       "exit": 63,

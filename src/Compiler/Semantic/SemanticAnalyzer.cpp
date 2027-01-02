@@ -1840,15 +1840,28 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
     }
 
     auto it = m_Semantic.Variables.find(name);
-
     if (it != m_Semantic.Variables.end())
     {
+        // O tipo do buffer mantem-se na expressao; qualquer conversao para
+        // ponteiro e decidida no local de uso, onde o tamanho da regiao e o tipo
+        // alvo sao conhecidos.
+        variable.EvaluatedType = it->second;
+        return variable.EvaluatedType;
     }
 
-    // O tipo do buffer mantem-se na expressao; qualquer conversao para
-    // ponteiro e decidida no local de uso, onde o tamanho da regiao e o tipo
-    // alvo sao conhecidos.
-    variable.EvaluatedType = it->second;
+    if (const auto element = m_Semantic.EnumElements.find(name);
+        element != m_Semantic.EnumElements.end() && element->second.Type.IsValid())
+    {
+        variable.EvaluatedType = element->second.Type;
+        return variable.EvaluatedType;
+    }
+
+    m_Diagnostics.Add(
+        DiagnosticCode::E0201_UndefinedSymbol,
+        variable.Name.Location,
+        "Variable '" + name + "' not defined."
+    );
+    variable.EvaluatedType = Type::MakeInvalid();
     return variable.EvaluatedType;
 }
 
@@ -4617,6 +4630,11 @@ void SemanticAnalyzer::AnalyzeAssignment(
                 diagnosed = true;
             }
         }
+        else if (IsStructType(targetType) &&
+                 (targetType == exprType || targetType.CanAssignFrom(exprType)))
+        {
+            compatible = true;
+        }
         else if (!IsStructType(targetType) && exprType.IsBuffer())
         {
             // Alvo buffer: uma expressao cujo tipo e uma regiao (struct ou
@@ -4910,7 +4928,11 @@ Type SemanticAnalyzer::AnalyzeUnary(
         {
             Node& operand = *node.Children[0];
 
-            if (operand.GetType() != NodeType::VariableCall)
+            const bool isAddressable =
+                operand.GetType() == NodeType::VariableCall ||
+                operand.GetType() == NodeType::MemberAccess ||
+                operand.GetType() == NodeType::Index;
+            if (!isAddressable)
             {
                 m_Diagnostics.Add(
                     DiagnosticLevel::Error,

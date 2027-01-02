@@ -1116,6 +1116,12 @@ ExprResult LowerUnary(UnaryNode& node, LoweringContext& ctx)
 
     if (node.Operation == UnaryOperation::AddressOf)
     {
+        if (childNode.GetType() == NodeType::MemberAccess ||
+            childNode.GetType() == NodeType::Index)
+        {
+            return GetAddress(childNode, ctx);
+        }
+
         if (childNode.GetType() == NodeType::VariableCall)
         {
             auto& varCall = static_cast<VariableCallNode&>(childNode);
@@ -3174,6 +3180,34 @@ ExprResult GetAddress(Node& node, LoweringContext& ctx)
         }
 
         return baseAddr;
+    }
+
+    if (node.GetType() == NodeType::Index)
+    {
+        auto& indexNode = static_cast<IndexNode&>(node);
+        if (indexNode.Children.size() >= 2 && indexNode.Children[0] && indexNode.Children[1])
+        {
+            const Type& baseType = indexNode.Children[0]->EvaluatedType;
+            ExprResult baseAddr = (baseType.IsPointer() && !baseType.IsArray())
+                ? GetValue(*indexNode.Children[0], ctx)
+                : GetAddress(*indexNode.Children[0], ctx);
+            ExprResult idxVal = GetValue(*indexNode.Children[1], ctx);
+            const Type addrType = Type::MakeUnsigned(ctx.pointerBits);
+            idxVal = Coerce(idxVal, addrType, ctx);
+
+            const Type elemType = indexNode.EvaluatedType.IsValid()
+                ? indexNode.EvaluatedType
+                : Type::MakeUnsigned(8);
+            const std::uint32_t scale = baseType.IsBuffer()
+                ? 1u
+                : std::max<std::uint32_t>(elemType.Representation().GetByteSize(), 1u);
+            return EmitGep(
+                baseAddr,
+                idxVal,
+                scale,
+                Type::MakePointer(elemType, ctx.pointerBits),
+                ctx);
+        }
     }
 
     // Fallback: avalia a expressao normalmente

@@ -1,0 +1,35 @@
+// case: exec_std_status_strcmp - std::status nominal [[restrict]] e strcmp 2 fases (Q9, Q14)
+#include "status.emx"
+#include "str.emx"
+
+[Main]
+import std
+
+global Start() i32 {
+    local ok : std::status = std::status_ok()
+    local err : std::status = std::status_err(std::status_facility::io, 13)
+
+    if (!ok.is_ok()) { return 1 }
+    if (ok.is_err()) { return 2 }
+    if (!err.is_err()) { return 3 }
+    if (err.severity() != 1) { return 4 }
+    if (err.facility() != std::status_facility::io) { return 5 }
+    if (err.code() != 13) { return 6 }
+
+    // Fase 1 + Fase 2: "abc" (B3) vs "abc\0\0" (B5) => iguais (0)
+    local a : B3 = "abc"
+    local b : B5 = "abc"
+    if (std::strcmp(a, b) != 0) { return 7 }
+
+    // Cauda com byte != 0 => diferentes
+    local c : B5 = "abc"
+    c[4] = 120 // 'x'
+    if (std::strcmp(a, c) == 0) { return 8 }
+
+    // Prefixos diferentes => diferentes
+    local d : B3 = "abd"
+    if (std::strcmp(a, d) >= 0) { return 9 }
+
+    // 13 + 29 = 42
+    return static_cast<i32>(err.code()) + 29
+}

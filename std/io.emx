@@ -5,6 +5,7 @@
 #ifndef EMUX_STD_IO
 #define EMUX_STD_IO
 
+#include "status.emx"
 #include "windows.emx"
 
 [std]
@@ -12,6 +13,151 @@
 import windows
 
 [[const]] global Newline : B2 = "\r\n"
+
+// ---------------------------------------------------------------------------
+// Streams thread-safe (Q3-Q8, Q14, Q18, Q20):
+//   - cout / cin: buffer estatico B4096 (4 KiB), sem flush em '\n'
+//   - cerr: unbuffered (escrita direta protegida por atomic<u32>)
+//   - lock() retorna out_guard separado; compativel com LockNode estrutural:
+//       lock std::cout() {
+//           .write("valor = ")
+//           .write_int(42)
+//           .flush()
+//       }
+// ---------------------------------------------------------------------------
+
+global struct stream {
+    lock_flag : atomic<u32>
+    handle    : u32
+    buf       : B4096
+    len       : usize
+    buffered  : bool
+}
+
+global struct out_guard {
+    s : stream*
+}
+
+global g_cout : stream
+global g_cerr : stream
+global g_io_inited : atomic<u32>
+
+global io_init() void {
+    local prev : u32 = g_io_inited.exchange(1)
+    if (prev != 0) {
+        return
+    }
+    g_cout.handle = 1 // stdout
+    g_cout.len = 0
+    g_cout.buffered = 1
+    g_cerr.handle = 2 // stderr
+    g_cerr.len = 0
+    g_cerr.buffered = 0
+}
+
+global cout() stream* {
+    io_init()
+    return &g_cout
+}
+
+global cerr() stream* {
+    io_init()
+    return &g_cerr
+}
+
+global (s : stream*) write_raw_os(ptr : u8*, count : u32) status {
+    if (count == 0) {
+        return status_ok()
+    }
+    local written : i32 = 0
+    if (s.handle == 2) {
+        written = windows::console_err(ptr, count)
+    } else {
+        written = windows::console_out(ptr, count)
+    }
+    if (written < 0) {
+        return status_err(status_facility::io, 1)
+    }
+    return status_ok()
+}
+
+global (s : stream*) flush_unsafe() status {
+    if (s.len == 0) {
+        return status_ok()
+    }
+    local n : u32 = static_cast<u32>(s.len)
+    s.len = 0
+    return s.write_raw_os(&s.buf[0], n)
+}
+
+global (s : stream*) write_bytes_unsafe(ptr : u8*, count : usize) status {
+    if (count == 0) {
+        return status_ok()
+    }
+    if (!s.buffered) {
+        return s.write_raw_os(ptr, static_cast<u32>(count))
+    }
+
+    local cap : usize = 4096
+    local off : usize = 0
+    while (off < count) {
+        local avail : usize = cap - s.len
+        local rem : usize = count - off
+        local chunk : usize = rem
+        if (avail < chunk) { chunk = avail }
+
+        local dst : usize = 0
+        while (dst < chunk) {
+            s.buf[s.len + dst] = ptr[off + dst]
+            dst = dst + 1
+        }
+        s.len = s.len + chunk
+        off = off + chunk
+
+        if (s.len >= cap) {
+            local st : status = s.flush_unsafe()
+            if (st.is_err()) { return st }
+        }
+    }
+    return status_ok()
+}
+
+global (s : stream*) write_unsafe(ptr : u8*, count : usize) status {
+    return s.write_bytes_unsafe(ptr, count)
+}
+
+global (s : stream*) lock() out_guard {
+    while (s.lock_flag.exchange(1) != 0) {
+        yield
+    }
+    local g : out_guard
+    g.s = s
+    return g
+}
+
+global (s : stream*) unlock() void {
+    s.lock_flag.exchange(0)
+}
+
+global (g : out_guard*) write_bytes(ptr : u8*, count : usize) status {
+    return g.s.write_bytes_unsafe(ptr, count)
+}
+
+global (g : out_guard*) write(ptr : u8*, count : usize) status {
+    return g.s.write_bytes_unsafe(ptr, count)
+}
+
+global (g : out_guard*) flush() status {
+    return g.s.flush_unsafe()
+}
+
+global (g : out_guard*) unlock() void {
+    g.s.unlock()
+}
+
+// ---------------------------------------------------------------------------
+// Helpers legados (mantidos para compatibilidade)
+// ---------------------------------------------------------------------------
 
 // Escreve uma string (buffer) no stdout. Usa bytesof para o tamanho.
 global print(text : b(auto)) i32 {

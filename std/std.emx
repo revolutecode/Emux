@@ -9,6 +9,7 @@
 #define false 0
 #define null reinterpret_cast<u8*>(static_cast<usize>(0))
 
+#include "status.emx"
 #include "windows.emx"
 #include "io.emx"
 #include "file.emx"
