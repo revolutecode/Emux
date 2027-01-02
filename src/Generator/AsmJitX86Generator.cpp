@@ -89,6 +89,33 @@ bool IsWide(const Exir::Type& type)
     return WidthOf(type) > 32;
 }
 
+bool IsNativeSseFloat(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    if (!repr.IsFloat())
+    {
+        return false;
+    }
+
+    const std::uint32_t expBits = repr.FloatExponentBits();
+    return (repr.Bits == 32 && expBits == 8) ||
+        (repr.Bits == 64 && expBits == 11);
+}
+
+bool IsNativeFloatIntSrc32(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    return !repr.IsFloat() && !repr.IsFixed() && repr.IsValid() &&
+        (repr.IsSigned() ? repr.Bits <= 32 : repr.Bits < 32);
+}
+
+bool IsNativeFloatIntDst32(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    return !repr.IsFloat() && !repr.IsFixed() && repr.IsValid() &&
+        (repr.IsSigned() ? repr.Bits <= 32 : repr.Bits < 32);
+}
+
 std::uint32_t AtomicBytes(const Exir::Type& type)
 {
     if (!type.IsValid())
@@ -1539,6 +1566,54 @@ void EmitBinary(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
     const Exir::Type type = inst.ResultTy;
 
+    if (IsNativeSseFloat(type))
+    {
+        const bool isF64 = type.Representation().Bits == 64;
+        if (isF64)
+        {
+            const Address a = MaterializeWide(e, inst.Operands[0], kScratchLow, state);
+            const Address b = MaterializeWide(e, inst.Operands[1], kScratchRight, state);
+            x86::Mem aMem = AddrMem(e, a, 0); aMem.set_size(8);
+            x86::Mem bMem = AddrMem(e, b, 0); bMem.set_size(8);
+            EMUX_ASM(e.Asm->movq(x86::xmm0, aMem));
+            EMUX_ASM(e.Asm->movq(x86::xmm1, bMem));
+            switch (inst.Op)
+            {
+                case Exir::OpCode::Add: EMUX_ASM(e.Asm->addsd(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Sub: EMUX_ASM(e.Asm->subsd(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Mul: EMUX_ASM(e.Asm->mulsd(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::UDiv:
+                case Exir::OpCode::SDiv: EMUX_ASM(e.Asm->divsd(x86::xmm0, x86::xmm1)); break;
+                default:
+                    throw std::runtime_error(std::string("unsupported float binary op in asmjit x86: ") + OpName(inst.Op));
+            }
+            EMUX_ASM(e.Asm->sub(x86::esp, 8));
+            EMUX_ASM(e.Asm->movq(x86::qword_ptr(x86::esp), x86::xmm0));
+            EMUX_ASM(e.Asm->pop(x86::eax));
+            EMUX_ASM(e.Asm->pop(x86::edx));
+        }
+        else
+        {
+            LoadScalar(e, inst.Operands[0], x86::eax, state);
+            LoadScalar(e, inst.Operands[1], x86::ecx, state);
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->movd(x86::xmm1, x86::ecx));
+            switch (inst.Op)
+            {
+                case Exir::OpCode::Add: EMUX_ASM(e.Asm->addss(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Sub: EMUX_ASM(e.Asm->subss(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::Mul: EMUX_ASM(e.Asm->mulss(x86::xmm0, x86::xmm1)); break;
+                case Exir::OpCode::UDiv:
+                case Exir::OpCode::SDiv: EMUX_ASM(e.Asm->divss(x86::xmm0, x86::xmm1)); break;
+                default:
+                    throw std::runtime_error(std::string("unsupported float binary op in asmjit x86: ") + OpName(inst.Op));
+            }
+            EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+        }
+        StoreResult(e, inst, state);
+        return;
+    }
+
     if (IsWide(type))
     {
         const Address a = MaterializeWide(e, inst.Operands[0], kScratchLow, state);
@@ -1743,6 +1818,26 @@ void EmitShift(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 void EmitUnary(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
     const Exir::Type type = inst.ResultTy;
+    if (IsNativeSseFloat(type))
+    {
+        if (inst.Op != Exir::OpCode::Neg)
+        {
+            throw std::runtime_error(std::string("unsupported float unary op in asmjit x86: ") + OpName(inst.Op));
+        }
+        if (type.Representation().Bits == 64)
+        {
+            LoadWide(e, inst.Operands[0], x86::eax, x86::edx, state);
+            EMUX_ASM(e.Asm->xor_(x86::edx, 0x80000000u));
+        }
+        else
+        {
+            LoadScalar(e, inst.Operands[0], x86::eax, state);
+            EMUX_ASM(e.Asm->xor_(x86::eax, 0x80000000u));
+        }
+        StoreResult(e, inst, state);
+        return;
+    }
+
     if (IsWide(type))
     {
         LoadWide(e, inst.Operands[0], x86::eax, x86::edx, state);
@@ -1771,6 +1866,68 @@ void EmitCompare(Emitter& e, const Exir::Instruction& inst, FunctionState& state
 {
     const Exir::Type leftType = inst.Operands[0].Ty;
     const Exir::Type rightType = inst.Operands[1].Ty;
+
+    if (IsNativeSseFloat(leftType) || IsNativeSseFloat(rightType))
+    {
+        const Exir::Type valueType = IsNativeSseFloat(leftType) ? leftType : rightType;
+        const bool isF64 = valueType.Representation().Bits == 64;
+        const bool swapOperands =
+            inst.Op == Exir::OpCode::CmpSlt || inst.Op == Exir::OpCode::CmpUlt ||
+            inst.Op == Exir::OpCode::CmpSle || inst.Op == Exir::OpCode::CmpUle;
+        const Exir::Value& lhs = inst.Operands[swapOperands ? 1 : 0];
+        const Exir::Value& rhs = inst.Operands[swapOperands ? 0 : 1];
+
+        if (isF64)
+        {
+            const Address a = MaterializeWide(e, lhs, kScratchLow, state);
+            const Address b = MaterializeWide(e, rhs, kScratchRight, state);
+            x86::Mem aMem = AddrMem(e, a, 0); aMem.set_size(8);
+            x86::Mem bMem = AddrMem(e, b, 0); bMem.set_size(8);
+            EMUX_ASM(e.Asm->movq(x86::xmm0, aMem));
+            EMUX_ASM(e.Asm->movq(x86::xmm1, bMem));
+            EMUX_ASM(e.Asm->ucomisd(x86::xmm0, x86::xmm1));
+        }
+        else
+        {
+            LoadScalar(e, lhs, x86::eax, state);
+            LoadScalar(e, rhs, x86::ecx, state);
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->movd(x86::xmm1, x86::ecx));
+            EMUX_ASM(e.Asm->ucomiss(x86::xmm0, x86::xmm1));
+        }
+
+        switch (inst.Op)
+        {
+            case Exir::OpCode::CmpEq:
+                EMUX_ASM(e.Asm->sete(x86::al));
+                EMUX_ASM(e.Asm->setnp(x86::cl));
+                EMUX_ASM(e.Asm->and_(x86::al, x86::cl));
+                break;
+            case Exir::OpCode::CmpNe:
+                EMUX_ASM(e.Asm->setne(x86::al));
+                EMUX_ASM(e.Asm->setp(x86::cl));
+                EMUX_ASM(e.Asm->or_(x86::al, x86::cl));
+                break;
+            case Exir::OpCode::CmpSgt:
+            case Exir::OpCode::CmpUgt:
+            case Exir::OpCode::CmpSlt:
+            case Exir::OpCode::CmpUlt:
+                EMUX_ASM(e.Asm->seta(x86::al));
+                break;
+            case Exir::OpCode::CmpSge:
+            case Exir::OpCode::CmpUge:
+            case Exir::OpCode::CmpSle:
+            case Exir::OpCode::CmpUle:
+                EMUX_ASM(e.Asm->setae(x86::al));
+                break;
+            default:
+                throw std::runtime_error(std::string("unsupported float compare in asmjit x86: ") + OpName(inst.Op));
+        }
+
+        EMUX_ASM(e.Asm->movzx(x86::eax, x86::al));
+        StoreResult(e, inst, state);
+        return;
+    }
 
     if (IsWide(leftType) || IsWide(rightType))
     {
@@ -1869,6 +2026,82 @@ void EmitConversion(Emitter& e, const Exir::Instruction& inst, FunctionState& st
     const std::uint32_t toBits = WidthOf(to);
     const bool toWide = toBits > 32;
     const bool fromWide = fromBits > 32;
+
+    const bool fromNativeFloat = IsNativeSseFloat(from);
+    const bool toNativeFloat = IsNativeSseFloat(to);
+
+    if (fromNativeFloat && toNativeFloat)
+    {
+        if (fromBits == 32 && toBits == 64)
+        {
+            LoadScalar(e, inst.Operands[0], x86::eax, state);
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->cvtss2sd(x86::xmm0, x86::xmm0));
+            EMUX_ASM(e.Asm->sub(x86::esp, 8));
+            EMUX_ASM(e.Asm->movq(x86::qword_ptr(x86::esp), x86::xmm0));
+            EMUX_ASM(e.Asm->pop(x86::eax));
+            EMUX_ASM(e.Asm->pop(x86::edx));
+        }
+        else if (fromBits == 64 && toBits == 32)
+        {
+            const Address a = MaterializeWide(e, inst.Operands[0], kScratchLow, state);
+            x86::Mem aMem = AddrMem(e, a, 0); aMem.set_size(8);
+            EMUX_ASM(e.Asm->movq(x86::xmm0, aMem));
+            EMUX_ASM(e.Asm->cvtsd2ss(x86::xmm0, x86::xmm0));
+            EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+        }
+        else if (fromBits == 64)
+        {
+            LoadWide(e, inst.Operands[0], x86::eax, x86::edx, state);
+        }
+        else
+        {
+            LoadScalar(e, inst.Operands[0], x86::eax, state);
+        }
+        StoreResult(e, inst, state);
+        return;
+    }
+
+    if (toNativeFloat && IsNativeFloatIntSrc32(from))
+    {
+        LoadScalar(e, inst.Operands[0], x86::eax, state);
+        IsolateScalar(e, fromBits, SignedLike(from), x86::eax);
+        if (toBits == 32)
+        {
+            EMUX_ASM(e.Asm->cvtsi2ss(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->movd(x86::eax, x86::xmm0));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->cvtsi2sd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->sub(x86::esp, 8));
+            EMUX_ASM(e.Asm->movq(x86::qword_ptr(x86::esp), x86::xmm0));
+            EMUX_ASM(e.Asm->pop(x86::eax));
+            EMUX_ASM(e.Asm->pop(x86::edx));
+        }
+        StoreResult(e, inst, state);
+        return;
+    }
+
+    if (fromNativeFloat && IsNativeFloatIntDst32(to))
+    {
+        if (fromBits == 32)
+        {
+            LoadScalar(e, inst.Operands[0], x86::eax, state);
+            EMUX_ASM(e.Asm->movd(x86::xmm0, x86::eax));
+            EMUX_ASM(e.Asm->cvttss2si(x86::eax, x86::xmm0));
+        }
+        else
+        {
+            const Address a = MaterializeWide(e, inst.Operands[0], kScratchLow, state);
+            x86::Mem aMem = AddrMem(e, a, 0); aMem.set_size(8);
+            EMUX_ASM(e.Asm->movq(x86::xmm0, aMem));
+            EMUX_ASM(e.Asm->cvttsd2si(x86::eax, x86::xmm0));
+        }
+        IsolateScalar(e, toBits, SignedLike(to), x86::eax);
+        StoreResult(e, inst, state);
+        return;
+    }
 
     if (from.IsFloat() || from.IsFixed() || to.IsFloat() || to.IsFixed())
     {

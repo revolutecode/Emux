@@ -309,7 +309,17 @@ bool RequiresX64Runtime(const Type& type)
 {
     const Type repr = type.Representation();
 
-    if (IsWideInteger(repr) || repr.IsFloat() || repr.IsFixed())
+    if (repr.IsFloat())
+    {
+        // IEEE-754 f32/f64 tem caminho nativo SSE2 em x86 e x86_64.
+        if (repr.Bits == 32 || repr.Bits == 64)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    if (IsWideInteger(repr) || repr.IsFixed())
     {
         return true;
     }
