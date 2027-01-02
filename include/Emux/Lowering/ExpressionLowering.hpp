@@ -103,7 +103,11 @@ inline bool ScalarUsesPointer(const Type& type, std::uint32_t pointerBits)
         return false;
     }
 
-    return repr.GetByteSize() > pointerBits / 8;
+    // Escalares ate 64 bits (i64, u64, f64, q64.s) viajam por valor mesmo em
+    // x86 (2 slots de 32 bits em cdecl/stdcall), alinhando com a ABI C e com
+    // NonNativeLowering (que passa spec/packed como ConstU64).
+    const std::uint32_t maxScalarBytes = std::max<std::uint32_t>(pointerBits / 8, 8);
+    return repr.GetByteSize() > maxScalarBytes;
 }
 
 // Decisao unica da ABI interna: agregados grandes e escalares largos partilham

@@ -305,30 +305,10 @@ bool IsWideInteger(const Type& type)
     return type.IsInteger() && type.Bits > 64;
 }
 
-bool RequiresX64Runtime(const Type& type)
+bool RequiresX64Runtime(const Type& /*type*/)
 {
-    const Type repr = type.Representation();
-
-    if (repr.IsFloat())
-    {
-        // IEEE-754 f32/f64 tem caminho nativo SSE2 em x86 e x86_64.
-        if (repr.Bits == 32 || repr.Bits == 64)
-        {
-            return false;
-        }
-        return true;
-    }
-
-    if (IsWideInteger(repr) || repr.IsFixed())
-    {
-        return true;
-    }
-
-    if (repr.IsPointer() && repr.SubType)
-    {
-        return RequiresX64Runtime(*repr.SubType);
-    }
-
+    // O runtime numerico (runtime.emx) e SSE2 f32/f64 agora sao suportados
+    // tanto em x86 quanto em x86_64.
     return false;
 }
 

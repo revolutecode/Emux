@@ -72,11 +72,18 @@ std::uint32_t WidthOf(const Exir::Type& type)
 
 std::uint32_t BytesOf(const Exir::Type& type)
 {
-    if (!type.IsValid())
+    const Exir::Type repr = type.Representation();
+    if (!repr.IsValid())
     {
         return 4;
     }
-    return std::max<std::uint32_t>(type.GetByteSize(), 1);
+    return std::max<std::uint32_t>(repr.GetByteSize(), 1);
+}
+
+bool IsRegion(const Exir::Type& type)
+{
+    const Exir::Type repr = type.Representation();
+    return repr.IsValid() && repr.GetByteSize() > 8;
 }
 
 std::uint32_t SlotBytes(const Exir::Type& type)
@@ -1132,10 +1139,43 @@ void EmitGep(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     StoreScalarAt(e, x86::ptr(x86::ebp, state.Slots.Temp(inst.DstId, 8)), 4, x86::eax);
 }
 
+void EmitByteFillX86(
+    Emitter& e,
+    const x86::Gp& baseReg,
+    std::uint32_t startOffset,
+    std::uint32_t endOffset,
+    const x86::Gp& fillByteReg
+)
+{
+    if (startOffset >= endOffset)
+    {
+        return;
+    }
+    for (std::uint32_t off = startOffset; off < endOffset; ++off)
+    {
+        EMUX_ASM(e.Asm->mov(x86::byte_ptr(baseReg, static_cast<std::int32_t>(off)), fillByteReg));
+    }
+}
+
 void EmitLoad(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
 {
     const Exir::Type type = inst.ResultTy;
     const Exir::Value& pointer = inst.Operands[0];
+
+    if (IsRegion(type))
+    {
+        const std::uint32_t copyBytes = BytesOf(type);
+        const std::int32_t dstOffset = state.Slots.Temp(inst.DstId, copyBytes);
+        EMUX_ASM(e.Asm->push(x86::esi));
+        EMUX_ASM(e.Asm->push(x86::edi));
+        LoadPointerInto(e, x86::esi, pointer, state);
+        EMUX_ASM(e.Asm->lea(x86::edi, x86::ptr(x86::ebp, dstOffset)));
+        EMUX_ASM(e.Asm->mov(x86::ecx, copyBytes));
+        EMUX_ASM(e.Asm->rep().movsb());
+        EMUX_ASM(e.Asm->pop(x86::edi));
+        EMUX_ASM(e.Asm->pop(x86::esi));
+        return;
+    }
 
     Address base;
     const std::uint32_t bytes = BytesOf(type);
@@ -1172,6 +1212,69 @@ void EmitStore(Emitter& e, const Exir::Instruction& inst, FunctionState& state)
     const Exir::Type type = inst.ResultTy;
     const Exir::Value& value = inst.Operands[0];
     const Exir::Value& pointer = inst.Operands[1];
+
+    if (IsRegion(type))
+    {
+        const std::uint32_t dstBytes = BytesOf(type);
+        if (IsRegion(value.Ty))
+        {
+            const std::uint32_t srcBytes = BytesOf(value.Ty);
+            const std::uint32_t copyBytes = std::min(srcBytes, dstBytes);
+            const Address srcAddr = ValueAddress(e, value, state);
+
+            EMUX_ASM(e.Asm->push(x86::esi));
+            EMUX_ASM(e.Asm->push(x86::edi));
+            LoadPointerInto(e, x86::edi, pointer, state);
+            EMUX_ASM(e.Asm->lea(x86::esi, AddrMem(e, srcAddr)));
+            if (srcBytes < dstBytes)
+            {
+                if (SignedLike(value.Ty))
+                {
+                    EMUX_ASM(e.Asm->movzx(x86::eax,
+                        x86::byte_ptr(x86::esi, static_cast<std::int32_t>(srcBytes - 1))));
+                    EMUX_ASM(e.Asm->sar(x86::al, 7));
+                }
+                else
+                {
+                    EMUX_ASM(e.Asm->xor_(x86::eax, x86::eax));
+                }
+                EmitByteFillX86(e, x86::edi, srcBytes, dstBytes, x86::al);
+            }
+            EMUX_ASM(e.Asm->mov(x86::ecx, copyBytes));
+            EMUX_ASM(e.Asm->rep().movsb());
+            EMUX_ASM(e.Asm->pop(x86::edi));
+            EMUX_ASM(e.Asm->pop(x86::esi));
+            return;
+        }
+
+        // Valor escalar/largo (<= 8 bytes) gravado em regiao (> 8 bytes).
+        const std::int32_t stashOffset = state.Slots.Temp(kScratchRight, 8);
+        LoadPointerInto(e, x86::ecx, pointer, state);
+        EMUX_ASM(e.Asm->mov(x86::dword_ptr(x86::ebp, stashOffset), x86::ecx));
+        if (IsWide(value.Ty))
+        {
+            LoadWide(e, value, x86::eax, x86::edx, state);
+        }
+        else
+        {
+            LoadScalar(e, value, x86::eax, state);
+            if (SignedLike(value.Ty)) EMUX_ASM(e.Asm->cdq());
+            else EMUX_ASM(e.Asm->xor_(x86::edx, x86::edx));
+        }
+        EMUX_ASM(e.Asm->mov(x86::ecx, x86::dword_ptr(x86::ebp, stashOffset)));
+        EMUX_ASM(e.Asm->mov(x86::dword_ptr(x86::ecx, 0), x86::eax));
+        EMUX_ASM(e.Asm->mov(x86::dword_ptr(x86::ecx, 4), x86::edx));
+        if (SignedLike(value.Ty))
+        {
+            EMUX_ASM(e.Asm->sar(x86::edx, 31));
+        }
+        else
+        {
+            EMUX_ASM(e.Asm->xor_(x86::edx, x86::edx));
+        }
+        EmitByteFillX86(e, x86::ecx, 8, dstBytes, x86::dl);
+        return;
+    }
 
     Address base;
     const std::uint32_t bytes = BytesOf(type);
@@ -2103,7 +2206,8 @@ void EmitConversion(Emitter& e, const Exir::Instruction& inst, FunctionState& st
         return;
     }
 
-    if (from.IsFloat() || from.IsFixed() || to.IsFloat() || to.IsFixed())
+    if (inst.Op == Exir::OpCode::Conv &&
+        (from.IsFloat() || from.IsFixed() || to.IsFloat() || to.IsFixed()))
     {
         throw std::runtime_error("float/fixed conversion requires x86_64; no runtime on x86.");
     }
@@ -2558,7 +2662,7 @@ void ReserveSlots(const Exir::Function& function, FunctionState& state)
             if (inst.Op != Exir::OpCode::AtomicStore &&
                 inst.ResultTy.IsValid() && !inst.ResultTy.IsVoid())
             {
-                state.Slots.Temp(inst.DstId, 8);
+                state.Slots.Temp(inst.DstId, std::max<std::uint32_t>(BytesOf(inst.ResultTy), 8));
             }
         }
     }
