@@ -1,0 +1,116 @@
+// file_stream no mesmo modelo de std/io.emx (Q3-Q8, Q14, Q18, Q20):
+//   - atomic<u32> spinlock + buffer estatico B4096
+//   - lock() retorna file_guard (compativel com LockNode estrutural)
+//   - flush() explicito, buffer cheio ou close()
+
+#ifndef EMUX_STD_FS
+#define EMUX_STD_FS
+
+#include "status.emx"
+#include "sys/win32.emx"
+
+[std]
+
+global struct file_stream {
+    lock_flag : atomic<u32>
+    handle    : usize
+    buf       : B4096
+    len       : usize
+    is_open   : bool
+}
+
+global struct file_guard {
+    fs : file_stream*
+}
+
+global file_stream_open(path : u8*, mode : open_mode, out_fs : file_stream*) status {
+    local h : usize = 0
+    local st : status = sys_open(path, mode, &h)
+    if (st.is_err()) {
+        out_fs.is_open = 0
+        return st
+    }
+    out_fs.handle = h
+    out_fs.len = 0
+    out_fs.is_open = 1
+    return status_ok()
+}
+
+global (fs : file_stream*) flush_unsafe() status {
+    if (!fs.is_open || fs.len == 0) {
+        return status_ok()
+    }
+    local n : u32 = static_cast<u32>(fs.len)
+    local written : u32 = 0
+    fs.len = 0
+    local st : status = sys_write(fs.handle, &fs.buf[0], n, &written)
+    if (st.is_err()) { return st }
+    return sys_flush(fs.handle)
+}
+
+global (fs : file_stream*) write_unsafe(ptr : u8*, count : usize) status {
+    if (!fs.is_open) {
+        return status_err(status_facility::fs, 9) // EBADF
+    }
+    local cap : usize = 4096
+    local off : usize = 0
+    while (off < count) {
+        local avail : usize = cap - fs.len
+        local rem : usize = count - off
+        local chunk : usize = rem
+        if (avail < chunk) { chunk = avail }
+
+        local i : usize = 0
+        while (i < chunk) {
+            fs.buf[fs.len + i] = ptr[off + i]
+            i = i + 1
+        }
+        fs.len = fs.len + chunk
+        off = off + chunk
+
+        if (fs.len >= cap) {
+            local st : status = fs.flush_unsafe()
+            if (st.is_err()) { return st }
+        }
+    }
+    return status_ok()
+}
+
+global (fs : file_stream*) close() status {
+    if (!fs.is_open) {
+        return status_ok()
+    }
+    local st : status = fs.flush_unsafe()
+    local st2 : status = sys_close(fs.handle)
+    fs.handle = 0
+    fs.is_open = 0
+    if (st.is_err()) { return st }
+    return st2
+}
+
+global (fs : file_stream*) lock() file_guard {
+    while (fs.lock_flag.exchange(1) != 0) {
+        yield
+    }
+    local g : file_guard
+    g.fs = fs
+    return g
+}
+
+global (fs : file_stream*) unlock() void {
+    fs.lock_flag.exchange(0)
+}
+
+global (g : file_guard*) write(ptr : u8*, count : usize) status {
+    return g.fs.write_unsafe(ptr, count)
+}
+
+global (g : file_guard*) flush() status {
+    return g.fs.flush_unsafe()
+}
+
+global (g : file_guard*) unlock() void {
+    g.fs.unlock()
+}
+
+#endif

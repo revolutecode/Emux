@@ -1,0 +1,55 @@
+// String interner da STD: deduplica identificadores/texto em sym_id (u32),
+// armazenando as copias imutaveis numa arena dedicada.
+
+#ifndef EMUX_STD_INTERN
+#define EMUX_STD_INTERN
+
+#include "alloc.emx"
+#include "hashmap.emx"
+
+[std]
+
+global struct string_interner {
+    pool    : arena
+    table   : str_hashmap
+    next_id : u32
+}
+
+global string_interner_init() string_interner {
+    local it : string_interner
+    it.pool = arena_init(65536)
+    it.table = str_hashmap_init(64)
+    it.next_id = 1
+    return it
+}
+
+global (it : string_interner*) intern(ptr : u8*, len : usize) u32 {
+    local existing : u64 = 0
+    if (it.table.get(ptr, len, &existing)) {
+        return static_cast<u32>(existing)
+    }
+
+    local copy : u8* = it.pool.alloc_unsafe(len + 1, 1)
+    if (copy == reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        return 0
+    }
+    local i : usize = 0
+    while (i < len) {
+        copy[i] = ptr[i]
+        i = i + 1
+    }
+    copy[len] = 0
+
+    local id : u32 = it.next_id
+    it.next_id = it.next_id + 1
+    it.table.set(copy, len, static_cast<u64>(id))
+    return id
+}
+
+global (it : string_interner*) destroy() void {
+    it.table.destroy()
+    it.pool.destroy()
+    it.next_id = 1
+}
+
+#endif

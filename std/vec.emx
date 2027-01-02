@@ -1,0 +1,110 @@
+// Array dinamico generico da STD (decisao Q11).
+// Recebe tamanho explicito do elemento nas operacoes para evitar dependencias
+// de layout antes de monomorfizacao completa de metodos genericos.
+
+#ifndef EMUX_STD_VEC
+#define EMUX_STD_VEC
+
+#include "status.emx"
+#include "alloc.emx"
+
+[std]
+
+global struct vec<T> {
+    data : T*
+    len  : usize
+    cap  : usize
+}
+
+global struct raw_vec {
+    data      : u8*
+    len       : usize
+    cap       : usize
+    elem_size : usize
+}
+
+global raw_vec_init(elem_size : usize, initial_cap : usize) raw_vec {
+    local v : raw_vec
+    local es : usize = elem_size
+    if (es == 0) { es = 1 }
+    v.elem_size = es
+    v.len = 0
+    v.cap = 0
+    v.data = reinterpret_cast<u8*>(static_cast<usize>(0))
+
+    if (initial_cap > 0) {
+        local mem : u8* = alloc_unsafe(initial_cap * es)
+        if (mem != reinterpret_cast<u8*>(static_cast<usize>(0))) {
+            v.data = mem
+            v.cap = initial_cap
+        }
+    }
+    return v
+}
+
+global (v : raw_vec*) destroy() void {
+    if (v.data != reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        free_raw(v.data)
+    }
+    v.data = reinterpret_cast<u8*>(static_cast<usize>(0))
+    v.len = 0
+    v.cap = 0
+}
+
+global (v : raw_vec*) reserve(min_cap : usize) status {
+    if (min_cap <= v.cap) {
+        return status_ok()
+    }
+    local new_cap : usize = v.cap * 2
+    if (new_cap < 8) { new_cap = 8 }
+    if (new_cap < min_cap) { new_cap = min_cap }
+
+    local new_bytes : usize = new_cap * v.elem_size
+    local new_data : u8* = alloc_unsafe(new_bytes)
+    if (new_data == reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        return status_err(status_facility::mem, 20)
+    }
+
+    local old_bytes : usize = v.len * v.elem_size
+    local i : usize = 0
+    while (i < old_bytes) {
+        new_data[i] = v.data[i]
+        i = i + 1
+    }
+
+    if (v.data != reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        free_raw(v.data)
+    }
+    v.data = new_data
+    v.cap = new_cap
+    return status_ok()
+}
+
+global (v : raw_vec*) push_bytes(src : u8*) status {
+    if (v.len >= v.cap) {
+        local st : status = v.reserve(v.len + 1)
+        if (st.is_err()) { return st }
+    }
+    local off : usize = v.len * v.elem_size
+    local i : usize = 0
+    while (i < v.elem_size) {
+        v.data[off + i] = src[i]
+        i = i + 1
+    }
+    v.len = v.len + 1
+    return status_ok()
+}
+
+global (v : raw_vec*) at_ptr(index : usize) u8* {
+    if (index >= v.len) {
+        return reinterpret_cast<u8*>(static_cast<usize>(0))
+    }
+    local base : usize = reinterpret_cast<usize>(v.data)
+    return reinterpret_cast<u8*>(base + index * v.elem_size)
+}
+
+global (v : raw_vec*) clear() void {
+    v.len = 0
+}
+
+#endif

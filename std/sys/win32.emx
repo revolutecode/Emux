@@ -1,0 +1,108 @@
+// Camada fina de abstracao de SO (Windows) para a STD Emux (decisao Q12).
+// Expoe a mesma interface basica que std/sys/linux.emx.
+
+#ifndef EMUX_STD_SYS_WIN32
+#define EMUX_STD_SYS_WIN32
+
+#include "../status.emx"
+#include "../windows.emx"
+
+[std]
+
+import windows
+
+enum open_mode : u32 {
+    read      = 1,
+    write     = 2,
+    append    = 3,
+    readwrite = 4
+}
+
+global sys_heap_alloc(bytes : usize) u8* {
+    local heap : usize = windows::GetProcessHeap()
+    if (heap == 0) {
+        return reinterpret_cast<u8*>(static_cast<usize>(0))
+    }
+    return windows::HeapAlloc(heap, 8, bytes) // HEAP_ZERO_MEMORY
+}
+
+global sys_heap_free(ptr : u8*) status {
+    if (ptr == reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        return status_ok()
+    }
+    local heap : usize = windows::GetProcessHeap()
+    local ok : i32 = windows::HeapFree(heap, 0, ptr)
+    if (ok == 0) {
+        return status_err(status_facility::os, windows::GetLastError())
+    }
+    return status_ok()
+}
+
+global sys_open(path : u8*, mode : open_mode, out_handle : usize*) status {
+    local access : u32 = 0x80000000 // GENERIC_READ
+    local share : u32 = 1           // FILE_SHARE_READ
+    local creation : u32 = 3        // OPEN_EXISTING
+
+    local m : u32 = static_cast<u32>(mode)
+    if (m == 2) { // write (truncate/create)
+        access = 0x40000000
+        share = 0
+        creation = 2 // CREATE_ALWAYS
+    } else if (m == 3) { // append
+        access = 0x00000004 // FILE_APPEND_DATA
+        share = 1
+        creation = 4 // OPEN_ALWAYS
+    } else if (m == 4) { // readwrite
+        access = 0xC0000000
+        share = 1
+        creation = 4 // OPEN_ALWAYS
+    }
+
+    local h : usize = windows::CreateFileA(path, access, share, 0, creation, 0x80, 0)
+    if (h == 0 || h == static_cast<usize>(-1)) {
+        return status_err(status_facility::fs, windows::GetLastError())
+    }
+    *out_handle = h
+    return status_ok()
+}
+
+global sys_read(handle : usize, buf : u8*, len : u32, out_read : u32*) status {
+    local read_count : u32 = 0
+    local ok : i32 = windows::ReadFile(handle, buf, len, &read_count, 0)
+    if (ok == 0) {
+        return status_err(status_facility::io, windows::GetLastError())
+    }
+    *out_read = read_count
+    return status_ok()
+}
+
+global sys_write(handle : usize, buf : u8*, len : u32, out_written : u32*) status {
+    local written_count : u32 = 0
+    local ok : i32 = windows::WriteFile(handle, buf, len, &written_count, 0)
+    if (ok == 0) {
+        return status_err(status_facility::io, windows::GetLastError())
+    }
+    *out_written = written_count
+    return status_ok()
+}
+
+global sys_close(handle : usize) status {
+    if (handle == 0 || handle == static_cast<usize>(-1)) {
+        return status_ok()
+    }
+    local ok : i32 = windows::CloseHandle(handle)
+    if (ok == 0) {
+        return status_err(status_facility::fs, windows::GetLastError())
+    }
+    return status_ok()
+}
+
+global sys_flush(handle : usize) status {
+    local ok : i32 = windows::FlushFileBuffers(handle)
+    if (ok == 0) {
+        return status_err(status_facility::io, windows::GetLastError())
+    }
+    return status_ok()
+}
+
+#endif

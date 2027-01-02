@@ -1,0 +1,165 @@
+// Gerenciamento explicito de memoria da STD:
+//   - allocator    : interface de alocacao por ponteiros de funcao
+//   - arena        : alocador linear em blocos encadeados (reset() / destroy())
+//   - alloc_unsafe : alocacao crua de tamanho dinamico (u8*)
+
+#ifndef EMUX_STD_ALLOC
+#define EMUX_STD_ALLOC
+
+#include "status.emx"
+#include "sys/win32.emx"
+
+[std]
+
+global struct allocator {
+    alloc_fn : ^(usize, usize) u8*
+    free_fn  : ^(u8*) status
+}
+
+global heap_alloc_impl(bytes : usize, align : usize) u8* {
+    (align)
+    return sys_heap_alloc(bytes)
+}
+
+global heap_free_impl(ptr : u8*) status {
+    return sys_heap_free(ptr)
+}
+
+global make_heap_allocator() allocator {
+    local a : allocator
+    a.alloc_fn = &heap_alloc_impl
+    a.free_fn = &heap_free_impl
+    return a
+}
+
+// Alocacao crua dinamica (sem tamanho constante em comptime).
+global alloc_unsafe(bytes : usize) u8* {
+    return sys_heap_alloc(bytes)
+}
+
+global free_raw(ptr : u8*) status {
+    return sys_heap_free(ptr)
+}
+
+// Bloco encadeado de uma arena.
+global struct arena_chunk {
+    next : arena_chunk*
+    data : u8*
+    used : usize
+    cap  : usize
+}
+
+global struct arena {
+    head          : arena_chunk*
+    current       : arena_chunk*
+    default_bytes : usize
+}
+
+global arena_align_up(value : usize, align : usize) usize {
+    local a : usize = align
+    if (a == 0) { a = 8 }
+    local mask : usize = a - 1
+    return (value + mask) & (~mask)
+}
+
+global arena_init(default_chunk_bytes : usize) arena {
+    local ar : arena
+    local null_chunk : arena_chunk* = reinterpret_cast<arena_chunk*>(static_cast<usize>(0))
+    ar.head = null_chunk
+    ar.current = null_chunk
+    if (default_chunk_bytes == 0) {
+        ar.default_bytes = 65536
+    } else {
+        ar.default_bytes = default_chunk_bytes
+    }
+    return ar
+}
+
+global (ar : arena*) add_chunk(min_bytes : usize) status {
+    local cap : usize = ar.default_bytes
+    if (min_bytes > cap) {
+        cap = min_bytes
+    }
+
+    local chunk_mem : u8* = sys_heap_alloc(bytesof(arena_chunk))
+    if (chunk_mem == reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        return status_err(status_facility::mem, 1)
+    }
+    local data_mem : u8* = sys_heap_alloc(cap)
+    if (data_mem == reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        sys_heap_free(chunk_mem)
+        return status_err(status_facility::mem, 2)
+    }
+
+    local ch : arena_chunk* = reinterpret_cast<arena_chunk*>(chunk_mem)
+    local null_chunk : arena_chunk* = reinterpret_cast<arena_chunk*>(static_cast<usize>(0))
+    ch.next = null_chunk
+    ch.data = data_mem
+    ch.used = 0
+    ch.cap = cap
+
+    if (ar.head == null_chunk) {
+        ar.head = ch
+        ar.current = ch
+    } else {
+        ar.current.next = ch
+        ar.current = ch
+    }
+    return status_ok()
+}
+
+global (ar : arena*) alloc_unsafe(bytes : usize, align : usize) u8* {
+    local null_u8 : u8* = reinterpret_cast<u8*>(static_cast<usize>(0))
+    local null_chunk : arena_chunk* = reinterpret_cast<arena_chunk*>(static_cast<usize>(0))
+    local size : usize = bytes
+    if (size == 0) { size = 1 }
+
+    if (ar.current == null_chunk) {
+        local st : status = ar.add_chunk(size + align)
+        if (st.is_err()) { return null_u8 }
+    }
+
+    local aligned : usize = arena_align_up(ar.current.used, align)
+    if (aligned + size > ar.current.cap) {
+        // Reutiliza proximo bloco ja existente apos reset() se couber.
+        if (ar.current.next != null_chunk && ar.current.next.cap >= size) {
+            ar.current = ar.current.next
+            ar.current.used = 0
+            aligned = 0
+        } else {
+            local st : status = ar.add_chunk(size + align)
+            if (st.is_err()) { return null_u8 }
+            aligned = 0
+        }
+    }
+
+    local base : usize = reinterpret_cast<usize>(ar.current.data)
+    local ptr : u8* = reinterpret_cast<u8*>(base + aligned)
+    ar.current.used = aligned + size
+    return ptr
+}
+
+global (ar : arena*) reset() void {
+    local null_chunk : arena_chunk* = reinterpret_cast<arena_chunk*>(static_cast<usize>(0))
+    local ch : arena_chunk* = ar.head
+    while (ch != null_chunk) {
+        ch.used = 0
+        ch = ch.next
+    }
+    ar.current = ar.head
+}
+
+global (ar : arena*) destroy() void {
+    local null_chunk : arena_chunk* = reinterpret_cast<arena_chunk*>(static_cast<usize>(0))
+    local ch : arena_chunk* = ar.head
+    while (ch != null_chunk) {
+        local nxt : arena_chunk* = ch.next
+        sys_heap_free(ch.data)
+        sys_heap_free(reinterpret_cast<u8*>(ch))
+        ch = nxt
+    }
+    ar.head = null_chunk
+    ar.current = null_chunk
+}
+
+#endif

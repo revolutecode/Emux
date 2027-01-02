@@ -1,0 +1,70 @@
+// case: exec_std_core_v2 - testa arena, str_hashmap, string_interner, raw_vec e file_stream
+#include "alloc.emx"
+#include "hashmap.emx"
+#include "intern.emx"
+#include "vec.emx"
+#include "fs.emx"
+
+[Main]
+import std
+
+global k_foo : B3 = "foo"
+global k_bar : B3 = "bar"
+global k_baz : B3 = "baz"
+global fpath : B24 = "tests/out/std_v2_fs.tmp"
+global fmsg  : B5 = "EMUX!"
+
+global Start() i32 {
+    // 1. Arena: alocacao alinhada + reset + destroy
+    local ar : std::arena = std::arena_init(256)
+    local p1 : u8* = ar.alloc_unsafe(16, 8)
+    local p2 : u8* = ar.alloc_unsafe(24, 8)
+    if (p1 == reinterpret_cast<u8*>(static_cast<usize>(0))) { return 1 }
+    if (p2 == reinterpret_cast<u8*>(static_cast<usize>(0))) { return 2 }
+    p1[0] = 10
+    p2[0] = 20
+    local sum : i32 = static_cast<i32>(p1[0] + p2[0]) // 30
+    ar.reset()
+    ar.destroy()
+
+    // 2. String interner (usa arena + str_hashmap FNV-1a)
+    local interner : std::string_interner = std::string_interner_init()
+    local id1 : u32 = interner.intern(&k_foo[0], bytesof(k_foo))
+    local id2 : u32 = interner.intern(&k_bar[0], bytesof(k_bar))
+    local id3 : u32 = interner.intern(&k_foo[0], bytesof(k_foo))
+    local id4 : u32 = interner.intern(&k_baz[0], bytesof(k_baz))
+    if (id1 == 0 || id2 == 0 || id4 == 0) { return 3 }
+    if (id1 != id3) { return 4 }
+    if (id1 == id2) { return 5 }
+    interner.destroy()
+
+    // 3. raw_vec
+    local v : std::raw_vec = std::raw_vec_init(4, 2)
+    local n1 : i32 = 5
+    local n2 : i32 = 7
+    local st : std::status = v.push_bytes(reinterpret_cast<u8*>(&n1))
+    if (st.is_err()) { return 6 }
+    st = v.push_bytes(reinterpret_cast<u8*>(&n2))
+    if (st.is_err()) { return 7 }
+    local r1 : i32* = reinterpret_cast<i32*>(v.at_ptr(0))
+    local r2 : i32* = reinterpret_cast<i32*>(v.at_ptr(1))
+    local vec_sum : i32 = *r1 + *r2
+    if (vec_sum != 12) { return 8 }
+    v.destroy()
+
+    // 4. file_stream com LockNode estrutural (.)
+    local fs : std::file_stream
+    st = std::file_stream_open(&fpath[0], std::open_mode::write, &fs)
+    if (st.is_err()) { return 9 }
+    lock fs {
+        st = .write(&fmsg[0], bytesof(fmsg))
+        if (st.is_err()) { return 10 }
+        st = .flush()
+        if (st.is_err()) { return 11 }
+    }
+    st = fs.close()
+    if (st.is_err()) { return 12 }
+
+    // 30 + 12 = 42
+    return sum + vec_sum
+}

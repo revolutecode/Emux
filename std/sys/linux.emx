@@ -1,0 +1,62 @@
+// Contrato da camada de SO para Linux (decisao Q12).
+// Mantem a mesma assinatura de std/sys/win32.emx para portabilidade futura
+// com libc/syscalls ELF64.
+
+#ifndef EMUX_STD_SYS_LINUX
+#define EMUX_STD_SYS_LINUX
+
+#include "../status.emx"
+
+[std]
+
+enum open_mode : u32 {
+    read      = 1,
+    write     = 2,
+    append    = 3,
+    readwrite = 4
+}
+
+global sys_heap_alloc(bytes : usize) u8* {
+    (bytes)
+    return reinterpret_cast<u8*>(static_cast<usize>(0))
+}
+
+global sys_heap_free(ptr : u8*) status {
+    (ptr)
+    return status_err(status_facility::os, 38) // ENOSYS
+}
+
+global sys_open(path : u8*, mode : open_mode, out_handle : usize*) status {
+    (path)
+    (mode)
+    (out_handle)
+    return status_err(status_facility::fs, 38) // ENOSYS
+}
+
+global sys_read(handle : usize, buf : u8*, len : u32, out_read : u32*) status {
+    (handle)
+    (buf)
+    (len)
+    (out_read)
+    return status_err(status_facility::io, 38) // ENOSYS
+}
+
+global sys_write(handle : usize, buf : u8*, len : u32, out_written : u32*) status {
+    (handle)
+    (buf)
+    (len)
+    (out_written)
+    return status_err(status_facility::io, 38) // ENOSYS
+}
+
+global sys_close(handle : usize) status {
+    (handle)
+    return status_err(status_facility::fs, 38) // ENOSYS
+}
+
+global sys_flush(handle : usize) status {
+    (handle)
+    return status_err(status_facility::io, 38) // ENOSYS
+}
+
+#endif

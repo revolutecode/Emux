@@ -1,0 +1,144 @@
+// Tabela hash open-addressing (FNV-1a) para str_view -> u64.
+// Ideal para string interning e tabelas de simbolos do frontend Emux.
+
+#ifndef EMUX_STD_HASHMAP
+#define EMUX_STD_HASHMAP
+
+#include "status.emx"
+#include "str.emx"
+#include "alloc.emx"
+
+[std]
+
+global fnv1a_64(ptr : u8*, len : usize) u64 {
+    local h : u64 = 14695981039346656037
+    local i : usize = 0
+    while (i < len) {
+        local b : u64 = static_cast<u64>(ptr[i])
+        h = h ^ b
+        h = h * 1099511628211
+        i = i + 1
+    }
+    return h
+}
+
+global struct map_entry {
+    key_ptr  : u8*
+    key_len  : usize
+    hash     : u64
+    value    : u64
+    occupied : u8
+}
+
+global struct str_hashmap {
+    entries : map_entry*
+    cap     : usize
+    len     : usize
+}
+
+global map_keys_equal(a_ptr : u8*, a_len : usize, b_ptr : u8*, b_len : usize) bool {
+    if (a_len != b_len) { return 0 }
+    local i : usize = 0
+    while (i < a_len) {
+        if (a_ptr[i] != b_ptr[i]) { return 0 }
+        i = i + 1
+    }
+    return 1
+}
+
+global str_hashmap_init(initial_cap : usize) str_hashmap {
+    local m : str_hashmap
+    local cap : usize = initial_cap
+    if (cap < 16) { cap = 16 }
+    local bytes : usize = cap * bytesof(map_entry)
+    local raw : u8* = alloc_unsafe(bytes)
+    m.entries = reinterpret_cast<map_entry*>(raw)
+    if (raw != reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        m.cap = cap
+    } else {
+        m.cap = 0
+    }
+    m.len = 0
+    return m
+}
+
+global (m : str_hashmap*) destroy() void {
+    if (m.entries != reinterpret_cast<map_entry*>(static_cast<usize>(0))) {
+        free_raw(reinterpret_cast<u8*>(m.entries))
+    }
+    m.entries = reinterpret_cast<map_entry*>(static_cast<usize>(0))
+    m.cap = 0
+    m.len = 0
+}
+
+global (m : str_hashmap*) grow() status {
+    local new_cap : usize = m.cap * 2
+    if (new_cap < 16) { new_cap = 16 }
+    local raw : u8* = alloc_unsafe(new_cap * bytesof(map_entry))
+    if (raw == reinterpret_cast<u8*>(static_cast<usize>(0))) {
+        return status_err(status_facility::mem, 10)
+    }
+    local new_entries : map_entry* = reinterpret_cast<map_entry*>(raw)
+    local i : usize = 0
+    while (i < m.cap) {
+        if (m.entries[i].occupied != 0) {
+            local idx : usize = static_cast<usize>(m.entries[i].hash % static_cast<u64>(new_cap))
+            while (new_entries[idx].occupied != 0) {
+                idx = (idx + 1) % new_cap
+            }
+            new_entries[idx] = m.entries[i]
+        }
+        i = i + 1
+    }
+    if (m.entries != reinterpret_cast<map_entry*>(static_cast<usize>(0))) {
+        free_raw(reinterpret_cast<u8*>(m.entries))
+    }
+    m.entries = new_entries
+    m.cap = new_cap
+    return status_ok()
+}
+
+global (m : str_hashmap*) set(key_ptr : u8*, key_len : usize, value : u64) status {
+    if (m.cap == 0 || (m.len + 1) * 10 >= m.cap * 7) {
+        local st : status = m.grow()
+        if (st.is_err()) { return st }
+    }
+
+    local h : u64 = fnv1a_64(key_ptr, key_len)
+    local idx : usize = static_cast<usize>(h % static_cast<u64>(m.cap))
+    while (m.entries[idx].occupied != 0) {
+        if (m.entries[idx].hash == h &&
+            map_keys_equal(m.entries[idx].key_ptr, m.entries[idx].key_len, key_ptr, key_len)) {
+            m.entries[idx].value = value
+            return status_ok()
+        }
+        idx = (idx + 1) % m.cap
+    }
+
+    m.entries[idx].key_ptr = key_ptr
+    m.entries[idx].key_len = key_len
+    m.entries[idx].hash = h
+    m.entries[idx].value = value
+    m.entries[idx].occupied = 1
+    m.len = m.len + 1
+    return status_ok()
+}
+
+global (m : str_hashmap*) get(key_ptr : u8*, key_len : usize, out_value : u64*) bool {
+    if (m.cap == 0) { return 0 }
+    local h : u64 = fnv1a_64(key_ptr, key_len)
+    local idx : usize = static_cast<usize>(h % static_cast<u64>(m.cap))
+    local probes : usize = 0
+    while (probes < m.cap && m.entries[idx].occupied != 0) {
+        if (m.entries[idx].hash == h &&
+            map_keys_equal(m.entries[idx].key_ptr, m.entries[idx].key_len, key_ptr, key_len)) {
+            *out_value = m.entries[idx].value
+            return 1
+        }
+        idx = (idx + 1) % m.cap
+        probes = probes + 1
+    }
+    return 0
+}
+
+#endif
