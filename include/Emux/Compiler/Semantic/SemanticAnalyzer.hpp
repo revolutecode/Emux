@@ -449,6 +449,31 @@ private:
     // alvo quando e maior que zero; os 'if' no caminho nao a alteram.
     int m_LoopDepth = 0;
 
+    // Estados de variaveis em tempo de compilacao (Q19 - versao minima).
+    enum class VarState : std::uint8_t
+    {
+        Normal,
+        BorrowedRead,
+        BorrowedMut,
+        Locked,
+        SharedThread,
+        Moved
+    };
+    bool m_CurrentFunctionUnsafe = false;
+    std::unordered_map<std::string, VarState> m_VarStates;
+    std::unordered_map<std::string, std::string> m_VarStateOwners;
+    std::vector<std::string> m_PendingThreadBorrows;
+
+    bool IsThreadSafeType(const Type& type) const;
+    void CheckVarReadable(const std::string& name, const SourceLocation& location);
+    void CheckVarWritable(const std::string& name, const SourceLocation& location);
+    void CheckCallBorrows(
+        const FunctionCallNode& call,
+        const std::vector<AttrList>* paramAttrs = nullptr
+    );
+    void ReleaseThreadBorrows(const std::string& futureName);
+    static std::string ExtractAddressOfVar(const Node* node);
+
     // Contexto para TypeAnalyzer e ComptimeResolver (delegado para TypeAnalyzer).
     TypeAnalyzer::ResolveContext MakeTypeResolverContext(std::string_view scopePrefix);
     ComptimeResolver::Context MakeComptimeContext(std::string_view scopePrefix);

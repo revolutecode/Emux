@@ -1,0 +1,29 @@
+// case: exec_var_states - testa [[unsafe]] e shared_thread liberado por join() (Q19)
+[Main]
+
+global add_both(a : i32*, b : i32*) i32 {
+    return *a + *b
+}
+
+[[unsafe]]
+global test_unsafe_alias(x : i32) i32 {
+    local v : i32 = x
+    return add_both(&v, &v)
+}
+
+global worker(p : i32*) i32 {
+    *p = 22
+    return 0
+}
+
+global Start() i32 {
+    // 1. [[unsafe]] contorna verificacao de alias mutavel duplo: 10 + 10 = 20
+    local a : i32 = test_unsafe_alias(10)
+
+    // 2. shared_thread e liberado apos f.join(): 22
+    local y : i32 = 0
+    local f : future<i32> = thread worker(&y)
+    f.join()
+
+    return a + y // 20 + 22 = 42
+}

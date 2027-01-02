@@ -854,6 +854,23 @@
       "exit": 42
     },
     {
+      "name": "exec_var_states",
+      "path": "src/exec/exec_var_states.emx",
+      "exit": 42
+    },
+    {
+      "name": "err_var_states",
+      "path": "src/error/err_var_states.emx",
+      "errors": [
+        "error"
+      ],
+      "messages": [
+        "already mutably borrowed in this call",
+        "already locked in an enclosing scope",
+        "is shared with thread"
+      ]
+    },
+    {
       "name": "exec_atomic_exchange",
       "path": "src/exec/exec_atomic_exchange.emx",
       "exit": 0,

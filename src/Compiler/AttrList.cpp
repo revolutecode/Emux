@@ -59,6 +59,10 @@ std::uint32_t AllowedTargets(AttrId id)
             return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Struct) |
                    TargetBit(AttrTarget::Field) | TargetBit(AttrTarget::Variable);
 
+        case AttrId::Unsafe:
+            return TargetBit(AttrTarget::Section) | TargetBit(AttrTarget::Function) |
+                   TargetBit(AttrTarget::Variable) | TargetBit(AttrTarget::Parameter);
+
         default:
             return kAllTargets;
     }
@@ -78,6 +82,7 @@ const char* AttrName(AttrId id)
         case AttrId::Packed: return "packed";
         case AttrId::Align: return "align";
         case AttrId::Inline: return "inline";
+        case AttrId::Unsafe: return "unsafe";
         default: return "unknown";
     }
 }

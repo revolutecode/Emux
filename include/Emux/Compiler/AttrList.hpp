@@ -41,6 +41,8 @@ enum class AttrId : uint8_t
     Align,
     // Controlo de inlining na ExirOptimizer: [[inline(on/true)]], [[inline(off/false)]], [[inline]].
     Inline,
+    // Escape hatch do verificador de estados de variaveis (Q19): [[unsafe]].
+    Unsafe,
     Count
 };
 
@@ -155,6 +157,7 @@ inline const std::unordered_map<std::string, AttrId> kAttrTable = {
     {"packed", AttrId::Packed},
     {"align", AttrId::Align},
     {"inline", AttrId::Inline},
+    {"unsafe", AttrId::Unsafe},
 };
 
 } // namespace Emux

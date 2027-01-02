@@ -1306,6 +1306,20 @@ void SemanticAnalyzer::AnalyzeDeclaration(
             }
         }
     }
+
+    // Vincula emprestimos pendentes de 'thread fn(&x)' a esta variavel future<T> (Q19).
+    if (!m_PendingThreadBorrows.empty())
+    {
+        if (type && type->IsValid() && type->IsFuture())
+        {
+            for (const std::string& borrowed : m_PendingThreadBorrows)
+            {
+                m_VarStates[borrowed] = VarState::SharedThread;
+                m_VarStateOwners[borrowed] = name;
+            }
+        }
+        m_PendingThreadBorrows.clear();
+    }
 }
 
 void SemanticAnalyzer::ValidateInitializer(
@@ -1842,6 +1856,7 @@ Type SemanticAnalyzer::AnalyzeVariableCall(
     auto it = m_Semantic.Variables.find(name);
     if (it != m_Semantic.Variables.end())
     {
+        CheckVarReadable(name, variable.Name.Location);
         // O tipo do buffer mantem-se na expressao; qualquer conversao para
         // ponteiro e decidida no local de uso, onde o tamanho da regiao e o tipo
         // alvo sao conhecidos.
@@ -2523,6 +2538,10 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
     m_BodyLocals.clear();
     m_CurrentFrameBytes = 0;
     m_LoopDepth = 0;
+    m_CurrentFunctionUnsafe = function.Attrs.Has(AttrId::Unsafe);
+    m_VarStates.clear();
+    m_VarStateOwners.clear();
+    m_PendingThreadBorrows.clear();
 
     // [[frame(off)]] recusa locais por completo (modo frameless).
     bool noFrame = false;
@@ -2586,6 +2605,10 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
 
     m_BodyLocals.clear();
     m_CurrentFunctionNoFrame = false;
+    m_CurrentFunctionUnsafe = false;
+    m_VarStates.clear();
+    m_VarStateOwners.clear();
+    m_PendingThreadBorrows.clear();
 
     for (auto it = parameterVariables.rbegin(); it != parameterVariables.rend(); ++it)
     {
@@ -2603,6 +2626,158 @@ void SemanticAnalyzer::AnalyzeFunctionBody(
     m_CurrentReturnType.reset();
     m_CurrentFunctionName.clear();
     m_CurrentScopePrefix.clear();
+}
+
+bool SemanticAnalyzer::IsThreadSafeType(const Type& type) const
+{
+    if (!type.IsValid()) return false;
+    if (type.IsAtomic()) return true;
+    const Type base = type.IsPointer() && type.Pointee() ? *type.Pointee() : type;
+    if (base.IsAtomic()) return true;
+    if (const StructInfo* st = FindStruct(base))
+    {
+        bool hasLock = false;
+        bool hasUnlock = false;
+        for (const auto& m : st->Methods)
+        {
+            if (m.Name == "lock") hasLock = true;
+            if (m.Name == "unlock") hasUnlock = true;
+        }
+        if (hasLock && hasUnlock) return true;
+    }
+    return false;
+}
+
+std::string SemanticAnalyzer::ExtractAddressOfVar(const Node* node)
+{
+    if (!node) return {};
+    if (node->GetType() == NodeType::Unary)
+    {
+        const auto& u = static_cast<const UnaryNode&>(*node);
+        if (u.Operation == UnaryOperation::AddressOf &&
+            !u.Children.empty() && u.Children[0] &&
+            u.Children[0]->GetType() == NodeType::VariableCall)
+        {
+            return static_cast<const VariableCallNode&>(*u.Children[0]).Name.Text;
+        }
+    }
+    return {};
+}
+
+void SemanticAnalyzer::CheckVarReadable(const std::string& name, const SourceLocation& location)
+{
+    if (m_CurrentFunctionUnsafe) return;
+    auto it = m_VarStates.find(name);
+    if (it == m_VarStates.end()) return;
+    if (it->second == VarState::SharedThread)
+    {
+        auto ownerIt = m_VarStateOwners.find(name);
+        const std::string owner = ownerIt != m_VarStateOwners.end() ? ownerIt->second : "<future>";
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            location,
+            "Variable '" + name + "' is shared with thread '" + owner +
+                "'; call '" + owner + ".join()' before accessing it."
+        );
+    }
+    else if (it->second == VarState::Moved)
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            location,
+            "Variable '" + name + "' has been moved and cannot be used."
+        );
+    }
+}
+
+void SemanticAnalyzer::CheckVarWritable(const std::string& name, const SourceLocation& location)
+{
+    if (m_CurrentFunctionUnsafe) return;
+    auto it = m_VarStates.find(name);
+    if (it == m_VarStates.end()) return;
+    if (it->second == VarState::SharedThread)
+    {
+        auto ownerIt = m_VarStateOwners.find(name);
+        const std::string owner = ownerIt != m_VarStateOwners.end() ? ownerIt->second : "<future>";
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            location,
+            "Variable '" + name + "' is shared with thread '" + owner +
+                "'; call '" + owner + ".join()' before modifying it."
+        );
+    }
+    else if (it->second == VarState::Locked)
+    {
+        m_Diagnostics.Add(
+            DiagnosticLevel::Error,
+            location,
+            "Variable '" + name + "' is currently locked and cannot be reassigned."
+        );
+    }
+    else if (it->second == VarState::Moved)
+    {
+        // Reatribuicao restaura uma variavel movida para Normal.
+        it->second = VarState::Normal;
+    }
+}
+
+void SemanticAnalyzer::CheckCallBorrows(
+    const FunctionCallNode& call,
+    const std::vector<AttrList>* paramAttrs
+)
+{
+    if (m_CurrentFunctionUnsafe) return;
+    std::unordered_set<std::string> mutBorrowed;
+    std::unordered_set<std::string> readBorrowed;
+
+    for (std::size_t i = 0; i < call.Children.size(); ++i)
+    {
+        const std::string varName = ExtractAddressOfVar(call.Children[i].get());
+        if (varName.empty()) continue;
+
+        const bool isConstParam = paramAttrs && i < paramAttrs->size() &&
+                                  (*paramAttrs)[i].Has(AttrId::Const);
+        if (isConstParam)
+        {
+            if (mutBorrowed.contains(varName))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    call.Children[i]->GetLocation(),
+                    "Variable '" + varName + "' is already mutably borrowed in this call."
+                );
+            }
+            readBorrowed.insert(varName);
+        }
+        else
+        {
+            if (mutBorrowed.contains(varName) || readBorrowed.contains(varName))
+            {
+                m_Diagnostics.Add(
+                    DiagnosticLevel::Error,
+                    call.Children[i]->GetLocation(),
+                    "Variable '" + varName + "' is already mutably borrowed in this call."
+                );
+            }
+            mutBorrowed.insert(varName);
+        }
+    }
+}
+
+void SemanticAnalyzer::ReleaseThreadBorrows(const std::string& futureName)
+{
+    for (auto it = m_VarStateOwners.begin(); it != m_VarStateOwners.end(); )
+    {
+        if (it->second == futureName)
+        {
+            m_VarStates.erase(it->first);
+            it = m_VarStateOwners.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
 }
 
 std::string SemanticAnalyzer::RestrictedBufferName(
@@ -3730,6 +3905,15 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
                         return function.EvaluatedType;
                     }
                     
+                    // join() libera emprestimos shared_thread associados a este future (Q19).
+                    if (member->Children.size() >= 1 &&
+                        member->Children[0] &&
+                        member->Children[0]->GetType() == NodeType::VariableCall)
+                    {
+                        const auto& futureVar = static_cast<const VariableCallNode&>(*member->Children[0]);
+                        ReleaseThreadBorrows(futureVar.Name.Text);
+                    }
+
                     // join() retorna T (o tipo interno do future)
                     if (receiverType.SubType && receiverType.SubType->IsValid())
                     {
@@ -4238,6 +4422,8 @@ Type SemanticAnalyzer::AnalyzeFunctionCall(
 
     m_Semantic.FunctionCalls[name].emplace_back(std::move(signature));
 
+    CheckCallBorrows(function);
+
     auto it = m_Semantic.Functions.find(name);
     if (it != m_Semantic.Functions.end())
     {
@@ -4370,6 +4556,7 @@ void SemanticAnalyzer::AnalyzeAssignment(
         else
         {
             targetType = it->second;
+            CheckVarWritable(name, node.Name.Location);
             if (m_Semantic.ConstVariables.contains(name))
             {
                 m_Diagnostics.Add(
@@ -6433,10 +6620,43 @@ Type SemanticAnalyzer::AnalyzeExpression(
                 {
                     auto& concNode = static_cast<ConcurrencyNode&>(node);
                     Type targetType = Type::MakeInvalid();
+                    std::string lockedVarName;
                     if (concNode.Children.size() >= 1 && concNode.Children[0])
                     {
+                        if (concNode.Children[0]->GetType() == NodeType::VariableCall)
+                        {
+                            lockedVarName = static_cast<const VariableCallNode&>(*concNode.Children[0]).Name.Text;
+                        }
                         targetType = AnalyzeExpression(*concNode.Children[0]);
                     }
+
+                    // Verificador de estados (Q19): impede re-lock imediato da mesma variavel.
+                    bool hadPrevState = false;
+                    VarState prevState = VarState::Normal;
+                    if (!lockedVarName.empty())
+                    {
+                        auto stIt = m_VarStates.find(lockedVarName);
+                        if (stIt != m_VarStates.end())
+                        {
+                            hadPrevState = true;
+                            prevState = stIt->second;
+                            if (!m_CurrentFunctionUnsafe && stIt->second == VarState::Locked)
+                            {
+                                m_Diagnostics.Add(
+                                    DiagnosticLevel::Error,
+                                    concNode.GetLocation(),
+                                    "Variable '" + lockedVarName + "' is already locked in an enclosing scope."
+                                );
+                            }
+                        }
+                        m_VarStates[lockedVarName] = VarState::Locked;
+                    }
+                    auto restoreLockState = [&]()
+                    {
+                        if (lockedVarName.empty()) return;
+                        if (hadPrevState) m_VarStates[lockedVarName] = prevState;
+                        else m_VarStates.erase(lockedVarName);
+                    };
 
                     // Lock estrutural (Q20): se o alvo for uma struct (ou ponteiro
                     // para struct) com metodos lock() e unlock(), guarda o retorno
@@ -6532,6 +6752,7 @@ Type SemanticAnalyzer::AnalyzeExpression(
 
                                 if (hadPrev) m_Semantic.Variables["__emux_lock_target"] = prevType;
                                 else m_Semantic.Variables.erase("__emux_lock_target");
+                                restoreLockState();
                                 break;
                             }
                         }
@@ -6541,6 +6762,7 @@ Type SemanticAnalyzer::AnalyzeExpression(
                     {
                         AnalyzeStatements(static_cast<BlockNode*>(concNode.Children[1].get())->Statements);
                     }
+                    restoreLockState();
                     break;
                 }
 
@@ -6656,6 +6878,26 @@ Type SemanticAnalyzer::AnalyzeExpression(
                                     "Thread function cannot return void; use a function that returns a value for future<T>."
                                 );
                                 return Type::MakeVoid();
+                            }
+                        }
+
+                        // Coleta variaveis passadas por endereco (&x) nao thread-safe para
+                        // rastrear estado shared_thread ate f.join() (Q19).
+                        m_PendingThreadBorrows.clear();
+                        if (!m_CurrentFunctionUnsafe &&
+                            node.Children[0]->GetType() == NodeType::FunctionCall &&
+                            callNode)
+                        {
+                            for (const auto& arg : callNode->Children)
+                            {
+                                const std::string varName = ExtractAddressOfVar(arg.get());
+                                if (varName.empty()) continue;
+                                auto vIt = m_Semantic.Variables.find(varName);
+                                if (vIt != m_Semantic.Variables.end() && IsThreadSafeType(vIt->second))
+                                {
+                                    continue;
+                                }
+                                m_PendingThreadBorrows.push_back(varName);
                             }
                         }
 
